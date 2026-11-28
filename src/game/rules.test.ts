@@ -1,0 +1,425 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  applyMoveSequence,
+  applyMoveStep,
+  createEmptyPoints,
+  createInitialGameState,
+  evaluateWinCondition,
+  getLegalMoveOptionsForSource,
+  getLegalNextSteps,
+  getPipCount,
+  startTurnWithDice,
+  undoLastMoveStep,
+  violatesSixBlock,
+} from './rules';
+import { chooseAITurnMoves } from './ai';
+import { GameConfig, GameState } from './types';
+
+function makeState(overrides: Partial<GameState> & { config?: GameConfig }): GameState {
+  const base = createInitialGameState(
+    overrides.config ?? { mode: 'short', opponent: 'local', aiDifficulty: 'medium' }
+  );
+  return {
+    ...base,
+    ...overrides,
+  };
+}
+
+test('Short Backgammon initial setup has 15 checkers per side and 167 pip count', () => {
+  const state = createInitialGameState({
+    mode: 'short',
+    opponent: 'ai',
+    aiDifficulty: 'medium',
+  });
+  assert.equal(getPipCount(state, 'white'), 167);
+  assert.equal(getPipCount(state, 'black'), 167);
+});
+
+test('Long Narde initial setup has 15 checkers on heads and 360 pip count', () => {
+  const state = createInitialGameState({
+    mode: 'long',
+    opponent: 'local',
+    aiDifficulty: 'medium',
+  });
+  assert.equal(state.points[24].owner, 'white');
+  assert.equal(state.points[24].count, 15);
+  assert.equal(state.points[12].owner, 'black');
+  assert.equal(state.points[12].count, 15);
+  assert.equal(getPipCount(state, 'white'), 360);
+  assert.equal(getPipCount(state, 'black'), 360);
+});
+
+test('Short Backgammon forces re-entry from Bar before any other checker can move', () => {
+  const points = createEmptyPoints();
+  points[6] = { owner: 'white', count: 14 };
+  points[22] = { owner: 'black', count: 2 }; // blocks 22 (die 3)
+  points[24] = { owner: 'black', count: 1 }; // blot on 24 (die 1)
+
+  let state = makeState({
+    points,
+    bar: { white: 1, black: 0 },
+    currentPlayer: 'white',
+  });
+
+  state = startTurnWithDice(state, 1, 3);
+  const legal = getLegalNextSteps(state);
+
+  assert.equal(legal.length > 0, true);
+  for (const step of legal) {
+    assert.equal(step.from, 'bar');
+    assert.equal(step.to, 24);
+    assert.equal(step.isHit, true);
+  }
+});
+
+test('Short Backgammon enforces mandatory max dice and larger-die rule', () => {
+  const points = createEmptyPoints();
+  // White has 1 checker on 10; Black blocks 7 (10-3) and 5 (10-5)
+  // Wait: if Black blocks 7 and 4, and we roll (3, 5):
+  // With 5 -> lands on 5 (open), then 3 -> lands on 2 (open). Both dice playable!
+  // Now test larger-die rule: White on 10, Black blocks 2 (so 5->3 fails) AND blocks 4 (so 3->5 fails)?
+  // Specifically: White on 10; Black blocks 2 (so 10->5->2 blocked, 10->7->2 blocked);
+  // 10-5=5 open, 10-3=7 open, 5-3=2 blocked, 7-5=2 blocked -> max 1 die playable!
+  points[10] = { owner: 'white', count: 1 };
+  points[2] = { owner: 'black', count: 2 };
+  // Also prevent bearing off check issues by keeping borneOff at 14
+  let state = makeState({
+    points,
+    borneOff: { white: 14, black: 0 },
+    currentPlayer: 'white',
+  });
+
+  state = startTurnWithDice(state, 3, 5);
+  const legal = getLegalNextSteps(state);
+  assert.equal(legal.length, 1);
+  assert.equal(legal[0].dieValue, 5);
+  assert.equal(legal[0].to, 5);
+});
+
+test('Short Backgammon allows bearing off with higher die when no higher checkers exist', () => {
+  const points = createEmptyPoints();
+  points[3] = { owner: 'white', count: 2 };
+  let state = makeState({
+    points,
+    borneOff: { white: 13, black: 0 },
+    currentPlayer: 'white',
+  });
+
+  state = startTurnWithDice(state, 5, 6);
+  const legal = getLegalNextSteps(state);
+  assert.equal(legal.some((m) => m.from === 3 && m.to === 'off'), true);
+});
+
+test('Long Narde wraps Black counter-clockwise across 1 -> 24 and forbids hitting', () => {
+  const points = createEmptyPoints();
+  points[2] = { owner: 'black', count: 2 };
+  points[23] = { owner: 'white', count: 1 }; // 2 -> 1 -> 24 -> 23 (distance 3) is occupied by single white!
+
+  let state = makeState({
+    config: { mode: 'long', opponent: 'local', aiDifficulty: 'medium' },
+    points,
+    borneOff: { white: 14, black: 13 },
+    currentPlayer: 'black',
+    isFirstTurnForPlayer: { white: false, black: false },
+  });
+
+  state = startTurnWithDice(state, 3, 4);
+  const legal = getLegalNextSteps(state);
+  // 2 -> 23 (die 3) MUST be illegal because white has 1 checker on 23
+  assert.equal(legal.some((m) => m.to === 23), false);
+  // 2 -> 22 (die 4) MUST be legal
+  assert.equal(legal.some((m) => m.to === 22), true);
+});
+
+test('Long Narde Head rule allows 1 off head normally and 2 on first-turn 6-6/4-4/3-3', () => {
+  const normalState = startTurnWithDice(
+    makeState({
+      config: { mode: 'long', opponent: 'local', aiDifficulty: 'medium' },
+      isFirstTurnForPlayer: { white: false, black: false },
+    }),
+    6,
+    6
+  );
+  const firstStep = getLegalNextSteps(normalState)[0];
+  assert.equal(firstStep.from, 24);
+  const afterOne = applyMoveStep(normalState, firstStep);
+  const secondSteps = getLegalNextSteps(afterOne);
+  // Cannot take a second checker from Head 24 on a normal turn
+  assert.equal(secondSteps.some((s) => s.from === 24), false);
+
+  // First turn with 6-6 allows taking 2 from Head
+  const firstTurnState = startTurnWithDice(
+    createInitialGameState({ mode: 'long', opponent: 'local', aiDifficulty: 'medium' }),
+    6,
+    6
+  );
+  const s1 = getLegalNextSteps(firstTurnState)[0];
+  const afterFirst = applyMoveStep(firstTurnState, s1);
+  const s2Options = getLegalNextSteps(afterFirst);
+  assert.equal(s2Options.some((s) => s.from === 24), true);
+});
+
+test('Long Narde 6-in-a-row block rule forbids trapping all opponent checkers', () => {
+  const points = createEmptyPoints();
+  // Black is on 12 (head, oppRem = 24)
+  points[12] = { owner: 'black', count: 15 };
+  // White has checkers on 10, 9, 8, 7, 6 (oppRem 22..18) and 11->? Wait: 10..6 is 5 points.
+  // Adding a checker to 5 creates 6 consecutive points 10,9,8,7,6,5 ahead of Black on 12!
+  points[10] = { owner: 'white', count: 2 };
+  points[9] = { owner: 'white', count: 2 };
+  points[8] = { owner: 'white', count: 2 };
+  points[7] = { owner: 'white', count: 2 };
+  points[6] = { owner: 'white', count: 2 };
+  points[5] = { owner: 'white', count: 1 };
+
+  assert.equal(violatesSixBlock(points, { white: 0, black: 0 }, 'white'), true);
+
+  // If Black has 1 checker ahead at point 4 (oppRem = 16), the 6-block is legal!
+  points[12] = { owner: 'black', count: 14 };
+  points[4] = { owner: 'black', count: 1 };
+  assert.equal(violatesSixBlock(points, { white: 0, black: 0 }, 'white'), false);
+});
+
+test('Undo restores exact state before move step', () => {
+  let state = createInitialGameState({
+    mode: 'short',
+    opponent: 'local',
+    aiDifficulty: 'medium',
+  });
+  state = startTurnWithDice(state, 3, 1);
+  const pipBefore = getPipCount(state, 'white');
+  const step = getLegalNextSteps(state)[0];
+  const moved = applyMoveStep(state, step);
+  assert.equal(getPipCount(moved, 'white') < pipBefore, true);
+
+  const undone = undoLastMoveStep(moved);
+  assert.equal(getPipCount(undone, 'white'), pipBefore);
+  assert.equal(undone.diceSlots.every((s) => !s.used), true);
+});
+
+test('Victory detection distinguishes Oin and Mars (no Koks)', () => {
+  const points = createEmptyPoints();
+  points[12] = { owner: 'black', count: 15 };
+  const marsState = makeState({
+    points,
+    borneOff: { white: 15, black: 0 },
+  });
+  assert.equal(evaluateWinCondition(marsState)?.rank, 'mars');
+
+  // Even if loser has a checker on Bar or in winner's home with 0 borne off, it is still Mars
+  const homePoints = createEmptyPoints();
+  homePoints[12] = { owner: 'black', count: 14 };
+  homePoints[3] = { owner: 'black', count: 1 };
+  const homeState = makeState({
+    points: homePoints,
+    bar: { white: 0, black: 0 },
+    borneOff: { white: 15, black: 0 },
+  });
+  assert.equal(evaluateWinCondition(homeState)?.rank, 'mars');
+
+  const oinState = makeState({
+    points,
+    borneOff: { white: 15, black: 1 },
+  });
+  assert.equal(evaluateWinCondition(oinState)?.rank, 'oin');
+});
+
+test('AI chooses valid full-turn move sequences in both modes', () => {
+  const shortState = startTurnWithDice(
+    createInitialGameState({ mode: 'short', opponent: 'ai', aiDifficulty: 'medium' }),
+    6,
+    1
+  );
+  const shortMoves = chooseAITurnMoves(shortState, 'medium');
+  assert.equal(shortMoves.length, 2);
+
+  const longState = startTurnWithDice(
+    createInitialGameState({ mode: 'long', opponent: 'ai', aiDifficulty: 'easy' }),
+    5,
+    2
+  );
+  const longMoves = chooseAITurnMoves(longState, 'easy');
+  assert.equal(longMoves.length, 2);
+});
+
+test('Multi-step move options support +3, +5, +8 and respect blocked intermediate points', () => {
+  const points = createEmptyPoints();
+  points[20] = { owner: 'white', count: 1 };
+  points[6] = { owner: 'white', count: 14 };
+  // Both intermediate points 17 (20-3) and 15 (20-5) open -> +3, +5, +8 available
+  let state = makeState({ points, currentPlayer: 'white' });
+  state = startTurnWithDice(state, 3, 5);
+
+  let options = getLegalMoveOptionsForSource(state, 20);
+  const targets = options.map((o) => o.to).sort((a, b) => Number(a) - Number(b));
+  assert.deepEqual(targets, [12, 15, 17]);
+
+  // Block 17 (20-3), keep 15 (20-5) open -> 15 and 12 (+8 via 15) still available
+  const ptsOneBlocked = createEmptyPoints();
+  ptsOneBlocked[20] = { owner: 'white', count: 1 };
+  ptsOneBlocked[6] = { owner: 'white', count: 14 };
+  ptsOneBlocked[17] = { owner: 'black', count: 2 };
+  let stateOneBlocked = makeState({ points: ptsOneBlocked, currentPlayer: 'white' });
+  stateOneBlocked = startTurnWithDice(stateOneBlocked, 3, 5);
+  options = getLegalMoveOptionsForSource(stateOneBlocked, 20);
+  assert.equal(options.some((o) => o.to === 12), true);
+  assert.equal(options.some((o) => o.to === 17), false);
+
+  // Block BOTH 17 and 15 -> 12 (+8) must NOT be available
+  const ptsBothBlocked = createEmptyPoints();
+  ptsBothBlocked[20] = { owner: 'white', count: 1 };
+  ptsBothBlocked[6] = { owner: 'white', count: 14 };
+  ptsBothBlocked[17] = { owner: 'black', count: 2 };
+  ptsBothBlocked[15] = { owner: 'black', count: 2 };
+  let stateBothBlocked = makeState({ points: ptsBothBlocked, currentPlayer: 'white' });
+  stateBothBlocked = startTurnWithDice(stateBothBlocked, 3, 5);
+  options = getLegalMoveOptionsForSource(stateBothBlocked, 20);
+  assert.equal(options.some((o) => o.to === 12), false);
+});
+
+test('Multi-step move hits intermediate blot on the way and Undo reverts the entire sequence', () => {
+  const points = createEmptyPoints();
+  points[20] = { owner: 'white', count: 1 };
+  points[6] = { owner: 'white', count: 14 };
+  points[17] = { owner: 'black', count: 1 }; // blot on 20-3
+  points[15] = { owner: 'black', count: 2 }; // 20-5 blocked
+
+  let state = makeState({ points, currentPlayer: 'white' });
+  state = startTurnWithDice(state, 3, 5);
+
+  const options = getLegalMoveOptionsForSource(state, 20);
+  const opt12 = options.find((o) => o.to === 12);
+  assert.ok(opt12);
+  assert.equal(opt12.steps.length, 2);
+  assert.equal(opt12.hitsCount, 1);
+  assert.equal(opt12.totalDieValue, 8);
+
+  const after = applyMoveSequence(state, opt12.steps);
+  assert.equal(after.points[20].count, 0);
+  assert.equal(after.points[17].count, 0);
+  assert.equal(after.points[12].owner, 'white');
+  assert.equal(after.points[12].count, 1);
+  assert.equal(after.bar.black, 1);
+  assert.equal(after.diceSlots.every((s) => s.used), true);
+
+  // Single Undo reverts the entire compound move and restores Black's blot from Bar
+  const undone = undoLastMoveStep(after);
+  assert.equal(undone.points[20].owner, 'white');
+  assert.equal(undone.points[20].count, 1);
+  assert.equal(undone.points[17].owner, 'black');
+  assert.equal(undone.points[17].count, 1);
+  assert.equal(undone.points[12].count, 0);
+  assert.equal(undone.bar.black, 0);
+  assert.equal(undone.diceSlots.every((s) => !s.used), true);
+});
+
+test('Multi-step doubles (1-1) offer +1, +2, +3, +4 and Long Narde Head chain', () => {
+  const points = createEmptyPoints();
+  points[10] = { owner: 'white', count: 1 };
+  points[6] = { owner: 'white', count: 14 };
+  let shortDouble = makeState({ points, currentPlayer: 'white' });
+  shortDouble = startTurnWithDice(shortDouble, 1, 1);
+
+  const shortOpts = getLegalMoveOptionsForSource(shortDouble, 10);
+  assert.deepEqual(
+    shortOpts.map((o) => o.to).sort((a, b) => Number(a) - Number(b)),
+    [6, 7, 8, 9]
+  );
+
+  // Long Narde: 1 checker leaving Head (24) with 1-1 can reach 23, 22, 21, 20
+  let longDouble = createInitialGameState({
+    mode: 'long',
+    opponent: 'local',
+    aiDifficulty: 'medium',
+  });
+  longDouble = startTurnWithDice(longDouble, 1, 1);
+  const longOpts = getLegalMoveOptionsForSource(longDouble, 24);
+  assert.deepEqual(
+    longOpts.map((o) => o.to).sort((a, b) => Number(a) - Number(b)),
+    [20, 21, 22, 23]
+  );
+  const opt20 = longOpts.find((o) => o.to === 20)!;
+  const afterLong = applyMoveSequence(longDouble, opt20.steps);
+  assert.equal(afterLong.points[24].count, 14);
+  assert.equal(afterLong.points[20].count, 1);
+  assert.equal(afterLong.headMovesThisTurn, 1);
+});
+
+import {
+  calculateRoundPoints,
+  createMatchRoom,
+  resolveRoundWin,
+  startNextRoundInRoom,
+  startRematchInRoom,
+  surrenderCurrentRound,
+} from '../services/matchService';
+import { createDefaultProfile } from '../services/profileService';
+
+test('Match series scoring awards 1 point for wins mode and 1/2 points for Oin/Mars', () => {
+  assert.equal(calculateRoundPoints('oin', 'wins'), 1);
+  assert.equal(calculateRoundPoints('mars', 'wins'), 1);
+
+  assert.equal(calculateRoundPoints('oin', 'points'), 1);
+  assert.equal(calculateRoundPoints('mars', 'points'), 2);
+});
+
+test('Series match transitions from round_over to next round and match_over at targetScore 5', () => {
+  const profile = createDefaultProfile();
+  let room = createMatchRoom({
+    mode: 'short',
+    opponent: 'ai',
+    aiDifficulty: 'medium',
+    targetScore: 5,
+    scoringMode: 'points',
+    profile,
+  });
+
+  assert.equal(room.status, 'playing');
+  assert.deepEqual(room.scores, { white: 0, black: 0 });
+
+  // White wins round 1 by Mars -> +2 points -> score 2:0, still round_over (< 5)
+  room = resolveRoundWin(
+    room,
+    { winner: 'white', rank: 'mars', loserBorneOff: 0, loserPipCount: 120 },
+    false
+  );
+  assert.equal(room.status, 'round_over');
+  assert.deepEqual(room.scores, { white: 2, black: 0 });
+
+  // Start round 2 -> White wins by Mars (+2 -> 4:0)
+  room = startNextRoundInRoom(room);
+  assert.equal(room.status, 'playing');
+  assert.equal(room.roundNumber, 2);
+  room = resolveRoundWin(
+    room,
+    { winner: 'white', rank: 'mars', loserBorneOff: 0, loserPipCount: 100 },
+    false
+  );
+  assert.equal(room.status, 'round_over');
+  assert.deepEqual(room.scores, { white: 4, black: 0 });
+
+  // Start round 3 -> White surrenders round 3 -> Black gets 1 point -> 4:1, round_over
+  room = startNextRoundInRoom(room);
+  room = surrenderCurrentRound(room, 'white');
+  assert.equal(room.status, 'round_over');
+  assert.deepEqual(room.scores, { white: 4, black: 1 });
+
+  // Start round 4 & White wins by Oin -> +1 point -> 5:1 -> match_over!
+  room = startNextRoundInRoom(room);
+  room = resolveRoundWin(
+    room,
+    { winner: 'white', rank: 'oin', loserBorneOff: 5, loserPipCount: 40 },
+    false
+  );
+  assert.equal(room.status, 'match_over');
+  assert.deepEqual(room.scores, { white: 5, black: 1 });
+
+  // Rematch resets scores and round number
+  const rematch = startRematchInRoom(room);
+  assert.equal(rematch.status, 'playing');
+  assert.deepEqual(rematch.scores, { white: 0, black: 0 });
+  assert.equal(rematch.roundNumber, 1);
+});
+
+

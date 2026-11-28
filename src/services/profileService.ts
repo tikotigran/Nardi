@@ -1,0 +1,157 @@
+import { PlayerAvatar, PlayerProfile, PresetAvatarId } from '../game/types';
+
+const PROFILE_STORAGE_KEY = 'narde_player_profile_v1';
+
+export const PRESET_AVATARS: { id: PresetAvatarId; label: string }[] = [
+  { id: 'crown', label: 'Корона' },
+  { id: 'knight', label: 'Конь' },
+  { id: 'dice', label: 'Зары' },
+  { id: 'owl', label: 'Сова' },
+  { id: 'lion', label: 'Лев' },
+  { id: 'falcon', label: 'Сокол' },
+  { id: 'lotus', label: 'Лотос' },
+  { id: 'compass', label: 'Компас' },
+];
+
+export function createDefaultProfile(): PlayerProfile {
+  return {
+    id: `player_${Math.random().toString(36).slice(2, 10)}`,
+    name: 'Игрок',
+    country: '',
+    preferredMode: 'short',
+    avatar: { type: 'preset', id: 'crown' },
+    rating: 1200,
+    stats: {
+      matchesPlayed: 0,
+      wins: 0,
+      losses: 0,
+      marsWins: 0,
+      currentStreak: 0,
+      bestStreak: 0,
+    },
+  };
+}
+
+export function loadPlayerProfile(): PlayerProfile {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return createDefaultProfile();
+  }
+  try {
+    const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (!raw) {
+      const fresh = createDefaultProfile();
+      savePlayerProfile(fresh);
+      return fresh;
+    }
+    const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
+    const defaults = createDefaultProfile();
+    return {
+      id: typeof parsed.id === 'string' && parsed.id ? parsed.id : defaults.id,
+      name:
+        typeof parsed.name === 'string' && parsed.name.trim()
+          ? parsed.name.trim().slice(0, 24)
+          : defaults.name,
+      country:
+        typeof parsed.country === 'string'
+          ? parsed.country.trim().slice(0, 24)
+          : '',
+      preferredMode:
+        parsed.preferredMode === 'long' ? 'long' : 'short',
+      avatar: isValidAvatar(parsed.avatar) ? parsed.avatar : defaults.avatar,
+      rating: typeof parsed.rating === 'number' ? parsed.rating : 1200,
+      stats: {
+        matchesPlayed: parsed.stats?.matchesPlayed ?? 0,
+        wins: parsed.stats?.wins ?? 0,
+        losses: parsed.stats?.losses ?? 0,
+        marsWins: parsed.stats?.marsWins ?? 0,
+        currentStreak: parsed.stats?.currentStreak ?? 0,
+        bestStreak: parsed.stats?.bestStreak ?? 0,
+      },
+    };
+  } catch {
+    return createDefaultProfile();
+  }
+}
+
+function isValidAvatar(avatar: unknown): avatar is PlayerAvatar {
+  if (!avatar || typeof avatar !== 'object') return false;
+  const a = avatar as Record<string, unknown>;
+  if (a.type === 'preset' && typeof a.id === 'string') {
+    return PRESET_AVATARS.some((p) => p.id === a.id);
+  }
+  if (a.type === 'custom' && typeof a.dataUrl === 'string') {
+    return a.dataUrl.startsWith('data:image/');
+  }
+  return false;
+}
+
+export function savePlayerProfile(profile: PlayerProfile): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function recordMatchOutcome(
+  profile: PlayerProfile,
+  outcome: { won: boolean; wonByMars: boolean }
+): PlayerProfile {
+  const nextStreak = outcome.won ? profile.stats.currentStreak + 1 : 0;
+  const nextRating = Math.max(
+    800,
+    profile.rating + (outcome.won ? 18 : -14)
+  );
+
+  const updated: PlayerProfile = {
+    ...profile,
+    rating: nextRating,
+    stats: {
+      matchesPlayed: profile.stats.matchesPlayed + 1,
+      wins: profile.stats.wins + (outcome.won ? 1 : 0),
+      losses: profile.stats.losses + (outcome.won ? 0 : 1),
+      marsWins:
+        profile.stats.marsWins +
+        (outcome.won && outcome.wonByMars ? 1 : 0),
+      currentStreak: nextStreak,
+      bestStreak: Math.max(profile.stats.bestStreak, nextStreak),
+    },
+  };
+
+  savePlayerProfile(updated);
+  return updated;
+}
+
+/**
+ * Compresses and center-crops an uploaded image file to a 128x128 JPEG data URL
+ * so it fits comfortably in localStorage and future online player payloads.
+ */
+export function compressAvatarImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Не удалось прочитать файл'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Неподдерживаемый формат изображения'));
+      img.onload = () => {
+        const size = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas недоступен'));
+          return;
+        }
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}

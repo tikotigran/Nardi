@@ -1,0 +1,161 @@
+export type GameMode = 'short' | 'long';
+export type Player = 'white' | 'black';
+export type OpponentType = 'ai' | 'local' | 'online';
+export type AIDifficulty = 'easy' | 'medium';
+export type TargetScore = 1 | 5;
+export type ScoringMode = 'wins' | 'points';
+
+export type PresetAvatarId =
+  | 'crown'
+  | 'knight'
+  | 'dice'
+  | 'owl'
+  | 'lion'
+  | 'falcon'
+  | 'lotus'
+  | 'compass';
+
+export type PlayerAvatar =
+  | { type: 'preset'; id: PresetAvatarId }
+  | { type: 'custom'; dataUrl: string };
+
+export interface PlayerStats {
+  matchesPlayed: number;
+  wins: number;
+  losses: number;
+  marsWins: number;
+  currentStreak: number;
+  bestStreak: number;
+}
+
+export interface PlayerProfile {
+  id: string;
+  name: string;
+  country: string;
+  preferredMode: GameMode;
+  avatar: PlayerAvatar;
+  rating: number;
+  stats: PlayerStats;
+}
+
+export interface PointData {
+  owner: Player | null;
+  count: number;
+}
+
+export interface DieSlot {
+  value: number;
+  used: boolean;
+}
+
+export interface MoveStep {
+  from: number | 'bar';
+  to: number | 'off';
+  dieValue: number;
+  dieSlotIndex: number;
+  isHit: boolean;
+}
+
+export interface MoveOption {
+  from: number | 'bar';
+  to: number | 'off';
+  steps: MoveStep[];
+  totalDieValue: number;
+  hitsCount: number;
+}
+
+export interface TurnSnapshot {
+  points: PointData[];
+  bar: Record<Player, number>;
+  borneOff: Record<Player, number>;
+  diceSlots: DieSlot[];
+  headMovesThisTurn: number;
+  lastMove: MoveStep | null;
+}
+
+export type VictoryRank = 'oin' | 'mars';
+
+export interface WinInfo {
+  winner: Player;
+  rank: VictoryRank;
+  loserBorneOff: number;
+  loserPipCount: number;
+}
+
+export type TurnPhase = 'waiting_roll' | 'moving' | 'no_moves' | 'game_over';
+
+export interface GameConfig {
+  mode: GameMode;
+  opponent: OpponentType;
+  aiDifficulty: AIDifficulty;
+  targetScore?: TargetScore;
+  scoringMode?: ScoringMode;
+}
+
+export interface GameState {
+  config: GameConfig;
+  points: PointData[]; // 1-indexed: length 25 (indices 1..24)
+  bar: Record<Player, number>;
+  borneOff: Record<Player, number>;
+  currentPlayer: Player;
+  turnPhase: TurnPhase;
+  dice: [number, number] | null;
+  diceSlots: DieSlot[];
+  isFirstTurnForPlayer: Record<Player, boolean>;
+  headMovesThisTurn: number;
+  undoStack: TurnSnapshot[];
+  turnNumber: number;
+  lastMove: MoveStep | null;
+  winInfo: WinInfo | null;
+}
+
+export interface MatchPlayer {
+  id: string;
+  side: Player;
+  name: string;
+  country?: string;
+  avatar: PlayerAvatar;
+  rating: number;
+  isBot: boolean;
+}
+
+export interface RoundResult {
+  roundNumber: number;
+  winner: Player;
+  rank: VictoryRank;
+  pointsAwarded: number;
+  bySurrender: boolean;
+  loserBorneOff: number;
+}
+
+export type OnlineRoomStatus =
+  | 'idle'
+  | 'searching'
+  | 'waiting_code'
+  | 'connected'
+  | 'disconnected';
+
+export type RoomMatchStatus =
+  | 'lobby'
+  | 'playing'
+  | 'round_over'
+  | 'match_over';
+
+export interface RoomState {
+  roomId: string;
+  roomCode: string | null;
+  status: RoomMatchStatus;
+  onlineStatus: OnlineRoomStatus;
+  mode: GameMode;
+  opponent: OpponentType;
+  aiDifficulty: AIDifficulty;
+  targetScore: TargetScore;
+  scoringMode: ScoringMode;
+  players: Record<Player, MatchPlayer>;
+  scores: Record<Player, number>;
+  roundNumber: number;
+  lastRoundResult: RoundResult | null;
+  boardState: GameState;
+  turnDeadline: number | null;
+  turnDurationSec: number;
+}

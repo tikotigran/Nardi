@@ -1,0 +1,6 @@
+{
+  "name": "Нарды — Короткие и Длинные",
+  "description": "Классическая настольная игра Нарды (Короткие и Длинные) с умным ИИ-соперником, режимом для двух игроков и премиальной деревянной доской.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Cormorant Garamond', Georgia, serif;
+    --font-sans: 'Manrope', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #140f0b;
+    color: #f3ead8;
+    margin: 0;
+    padding: 0;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle woodgrain surface styling */
+.wood-table-bg {
+  background:
+    radial-gradient(ellipse at 50% 35%, rgba(88, 54, 30, 0.34) 0%, rgba(28, 18, 12, 0.92) 68%, #110c09 100%);
+}
+
+.wood-frame {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 215, 170, 0.015) 0px,
+      rgba(255, 215, 170, 0.015) 2px,
+      transparent 2px,
+      transparent 9px
+    ),
+    linear-gradient(145deg, #4b2d1a 0%, #311c0f 52%, #24130a 100%);
+}
+
+.wood-field {
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(120, 74, 38, 0.04) 0px,
+      rgba(120, 74, 38, 0.04) 3px,
+      transparent 3px,
+      transparent 11px
+    ),
+    linear-gradient(180deg, #dfcaa7 0%, #d2b98e 50%, #c9ad7d 100%);
+}
+
+.wood-bar {
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 220, 180, 0.025) 0px,
+      rgba(255, 220, 180, 0.025) 2px,
+      transparent 2px,
+      transparent 8px
+    ),
+    linear-gradient(90deg, #2b180d 0%, #3d2415 50%, #26150b 100%);
+}
+
+/* 3D Dice tumble animation */
+@keyframes dice-tumble {
+  0% {
+    transform: translateY(-10px) rotate(-18deg) scale(0.92);
+  }
+  35% {
+    transform: translateY(4px) rotate(14deg) scale(1.06);
+  }
+  70% {
+    transform: translateY(-4px) rotate(-7deg) scale(1.01);
+  }
+  100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+}
+
+.animate-dice-tumble {
+  animation: dice-tumble 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes checker-arrive {
+  0% {
+    transform: scale(1.12);
+    opacity: 0.78;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-checker-arrive {
+  animation: checker-arrive 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-dice-tumble,
+  .animate-checker-arrive {
+    animation: none !important;
+  }
+}
