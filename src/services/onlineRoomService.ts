@@ -72,12 +72,12 @@ export function getOppositeSide(side: Player): Player {
 
 export function sanitizeAvatarForFirestore(avatar: PlayerAvatar): PlayerAvatar {
   if (avatar.type === 'custom') {
-    if (avatar.dataUrl.length <= 32768) {
+    if (avatar.dataUrl && avatar.dataUrl.length > 0 && avatar.dataUrl.length <= 32768) {
       return { type: 'custom', dataUrl: avatar.dataUrl };
     }
     return { type: 'preset', id: 'crown' };
   }
-  return { type: 'preset', id: avatar.id };
+  return { type: 'preset', id: avatar.id || 'crown' };
 }
 
 export function buildSanitizedPlayer(
