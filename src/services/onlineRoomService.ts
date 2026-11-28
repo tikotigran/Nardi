@@ -1,0 +1,533 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { createInitialGameState } from '../game/rules';
+import {
+  GameConfig,
+  GameMode,
+  GameState,
+  MatchPlayer,
+  Player,
+  PlayerAvatar,
+  PlayerProfile,
+  RoomState,
+  RoundResult,
+  ScoringMode,
+  TableColorChoice,
+  TargetScore,
+} from '../game/types';
+import {
+  OperationType,
+  db,
+  handleFirestoreError,
+} from '../firebase';
+import {
+  DEFAULT_TURN_DURATION_SEC,
+  generateRoomCode,
+} from './matchService';
+
+export interface FirestoreRoomDoc {
+  roomId: string;
+  roomCode: string;
+  hostUid: string;
+  guestUid: string | null;
+  hostSide: Player;
+  colorChoice: TableColorChoice;
+  isPublic: boolean;
+  status: 'waiting' | 'playing' | 'round_over' | 'match_over' | 'abandoned';
+  mode: GameMode;
+  targetScore: TargetScore;
+  scoringMode: ScoringMode;
+  players: Record<Player, MatchPlayer>;
+  scores: Record<Player, number>;
+  roundNumber: number;
+  lastRoundResult: RoundResult | null;
+  boardState: GameState;
+  turnDeadline: number | null;
+  turnDurationSec: number;
+  createdAtMs?: number;
+}
+
+export function resolveHostSide(colorChoice: TableColorChoice): Player {
+  if (colorChoice === 'white' || colorChoice === 'black') {
+    return colorChoice;
+  }
+  return Math.random() < 0.5 ? 'white' : 'black';
+}
+
+export function getOppositeSide(side: Player): Player {
+  return side === 'white' ? 'black' : 'white';
+}
+
+export function sanitizeAvatarForFirestore(avatar: PlayerAvatar): PlayerAvatar {
+  if (avatar.type === 'custom') {
+    if (avatar.dataUrl.length <= 32768) {
+      return { type: 'custom', dataUrl: avatar.dataUrl };
+    }
+    return { type: 'preset', id: 'crown' };
+  }
+  return { type: 'preset', id: avatar.id };
+}
+
+export function buildSanitizedPlayer(
+  profile: PlayerProfile,
+  side: Player,
+  uid: string
+): MatchPlayer {
+  const cleanName = (profile.name || 'Игрок').trim().slice(0, 32) || 'Игрок';
+  const entry: MatchPlayer = {
+    id: uid,
+    side,
+    name: cleanName,
+    avatar: sanitizeAvatarForFirestore(profile.avatar),
+    rating: Math.max(0, Math.min(10000, Math.round(profile.rating || 1200))),
+    isBot: false,
+  };
+  if (profile.country && profile.country.trim()) {
+    entry.country = profile.country.trim().slice(0, 32);
+  }
+  return entry;
+}
+
+export function buildWaitingPlayerSlot(side: Player): MatchPlayer {
+  return {
+    id: 'waiting_guest',
+    side,
+    name: 'Ждём соперника…',
+    avatar: { type: 'preset', id: 'falcon' },
+    rating: 1200,
+    isBot: false,
+  };
+}
+
+export function sanitizeBoardStateForFirestore(board: GameState): GameState {
+  return {
+    config: {
+      mode: board.config.mode,
+      opponent: 'online',
+      aiDifficulty: board.config.aiDifficulty,
+      targetScore: board.config.targetScore ?? 1,
+      scoringMode: board.config.scoringMode ?? 'wins',
+    },
+    points: board.points.map((pt) => ({
+      owner: pt.owner ?? null,
+      count: pt.count,
+    })),
+    bar: { white: board.bar.white, black: board.bar.black },
+    borneOff: { white: board.borneOff.white, black: board.borneOff.black },
+    currentPlayer: board.currentPlayer,
+    turnPhase: board.turnPhase,
+    dice: board.dice ? [board.dice[0], board.dice[1]] : null,
+    diceSlots: board.diceSlots.slice(0, 4).map((s) => ({
+      value: s.value,
+      used: s.used,
+    })),
+    isFirstTurnForPlayer: {
+      white: board.isFirstTurnForPlayer.white,
+      black: board.isFirstTurnForPlayer.black,
+    },
+    headMovesThisTurn: board.headMovesThisTurn,
+    undoStack: board.undoStack.slice(-4).map((snap) => ({
+      points: snap.points.map((pt) => ({
+        owner: pt.owner ?? null,
+        count: pt.count,
+      })),
+      bar: { white: snap.bar.white, black: snap.bar.black },
+      borneOff: { white: snap.borneOff.white, black: snap.borneOff.black },
+      diceSlots: snap.diceSlots.slice(0, 4).map((s) => ({
+        value: s.value,
+        used: s.used,
+      })),
+      headMovesThisTurn: snap.headMovesThisTurn,
+      lastMove: snap.lastMove ? { ...snap.lastMove } : null,
+    })),
+    turnNumber: board.turnNumber,
+    lastMove: board.lastMove ? { ...board.lastMove } : null,
+    winInfo: board.winInfo ? { ...board.winInfo } : null,
+  };
+}
+
+export function normalizeRoomCode(raw: string): string {
+  return raw.trim().toUpperCase();
+}
+
+export function isValidRoomCodeFormat(code: string): boolean {
+  return /^[A-Z0-9-]{4,16}$/.test(code);
+}
+
+export function firestoreDocToRoomState(
+  docData: FirestoreRoomDoc,
+  currentUid: string
+): RoomState {
+  const hostSide: Player = docData.hostSide === 'black' ? 'black' : 'white';
+  const localSide: Player =
+    docData.hostUid === currentUid ? hostSide : getOppositeSide(hostSide);
+
+  return {
+    roomId: docData.roomId,
+    roomCode: docData.roomCode,
+    status: docData.status === 'waiting' ? 'lobby' : docData.status,
+    onlineStatus:
+      docData.status === 'waiting'
+        ? 'waiting_code'
+        : docData.status === 'abandoned'
+        ? 'disconnected'
+        : 'connected',
+    mode: docData.mode,
+    opponent: 'online',
+    aiDifficulty: 'medium',
+    targetScore: docData.targetScore,
+    scoringMode: docData.scoringMode,
+    players: docData.players,
+    scores: docData.scores,
+    roundNumber: docData.roundNumber,
+    lastRoundResult: docData.lastRoundResult,
+    boardState: docData.boardState,
+    turnDeadline: docData.turnDeadline,
+    turnDurationSec: docData.turnDurationSec,
+    hostUid: docData.hostUid,
+    guestUid: docData.guestUid,
+    localSide,
+    hostSide,
+    colorChoice: docData.colorChoice ?? 'auto',
+  };
+}
+
+export function buildNewOnlineRoomPayload(params: {
+  mode: GameMode;
+  targetScore: TargetScore;
+  scoringMode: ScoringMode;
+  colorChoice?: TableColorChoice;
+  profile: PlayerProfile;
+  hostUid: string;
+  isPublic?: boolean;
+  customCode?: string;
+}): FirestoreRoomDoc {
+  const code = params.customCode
+    ? normalizeRoomCode(params.customCode)
+    : generateRoomCode();
+  const colorChoice: TableColorChoice = params.colorChoice ?? 'auto';
+  const hostSide = resolveHostSide(colorChoice);
+  const oppSide = getOppositeSide(hostSide);
+
+  const gameConfig: GameConfig = {
+    mode: params.mode,
+    opponent: 'online',
+    aiDifficulty: 'medium',
+    targetScore: params.targetScore,
+    scoringMode: params.scoringMode,
+  };
+
+  const hostPlayer = buildSanitizedPlayer(params.profile, hostSide, params.hostUid);
+  const waitingPlayer = buildWaitingPlayerSlot(oppSide);
+
+  const players: Record<Player, MatchPlayer> =
+    hostSide === 'white'
+      ? { white: hostPlayer, black: waitingPlayer }
+      : { white: waitingPlayer, black: hostPlayer };
+
+  return {
+    roomId: `room_${Math.random().toString(36).slice(2, 10)}`,
+    roomCode: code,
+    hostUid: params.hostUid,
+    guestUid: null,
+    hostSide,
+    colorChoice,
+    isPublic: params.isPublic ?? true,
+    status: 'waiting',
+    mode: params.mode,
+    targetScore: params.targetScore,
+    scoringMode: params.scoringMode,
+    players,
+    scores: { white: 0, black: 0 },
+    roundNumber: 1,
+    lastRoundResult: null,
+    boardState: sanitizeBoardStateForFirestore(
+      createInitialGameState(gameConfig)
+    ),
+    turnDeadline: null,
+    turnDurationSec: DEFAULT_TURN_DURATION_SEC,
+  };
+}
+
+export async function createOnlineRoom(params: {
+  mode: GameMode;
+  targetScore: TargetScore;
+  scoringMode: ScoringMode;
+  colorChoice?: TableColorChoice;
+  profile: PlayerProfile;
+  hostUid: string;
+  isPublic: boolean;
+  customCode?: string;
+}): Promise<FirestoreRoomDoc> {
+  const docPayload = buildNewOnlineRoomPayload(params);
+  const roomPath = `rooms/${docPayload.roomCode}`;
+  const roomRef = doc(db, 'rooms', docPayload.roomCode);
+
+  try {
+    await setDoc(roomRef, {
+      ...docPayload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return docPayload;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, roomPath);
+  }
+}
+
+export async function listOpenOnlineRooms(): Promise<FirestoreRoomDoc[]> {
+  const roomsPath = 'rooms';
+  const q = query(
+    collection(db, roomsPath),
+    where('isPublic', '==', true),
+    where('status', '==', 'waiting'),
+    limit(30)
+  );
+
+  try {
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as FirestoreRoomDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, roomsPath);
+  }
+}
+
+export function subscribeToOpenOnlineRooms(
+  onRoomsUpdate: (rooms: FirestoreRoomDoc[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const roomsPath = 'rooms';
+  const q = query(
+    collection(db, roomsPath),
+    where('isPublic', '==', true),
+    where('status', '==', 'waiting'),
+    limit(30)
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs.map((d) => d.data() as FirestoreRoomDoc);
+      onRoomsUpdate(rows);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, roomsPath);
+      } catch (wrapped) {
+        if (onError) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+      }
+    }
+  );
+}
+
+export async function joinOnlineRoomByCode(params: {
+  roomCode: string;
+  profile: PlayerProfile;
+  guestUid: string;
+}): Promise<{ kind: 'joined' | 'reconnected' | 'waiting_own'; room: FirestoreRoomDoc }> {
+  const code = normalizeRoomCode(params.roomCode);
+  if (!isValidRoomCodeFormat(code)) {
+    throw new Error('Некорректный идентификатор стола.');
+  }
+
+  const roomPath = `rooms/${code}`;
+  const roomRef = doc(db, 'rooms', code);
+
+  let snap;
+  try {
+    snap = await getDoc(roomRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, roomPath);
+  }
+
+  if (!snap.exists()) {
+    throw new Error('Этот стол уже закрыт или удалён.');
+  }
+
+  const existing = snap.data() as FirestoreRoomDoc;
+
+  if (existing.status === 'abandoned') {
+    throw new Error('Этот стол уже закрыт.');
+  }
+
+  if (existing.hostUid === params.guestUid) {
+    if (existing.status === 'waiting') {
+      return { kind: 'waiting_own', room: existing };
+    }
+    return { kind: 'reconnected', room: existing };
+  }
+
+  if (existing.guestUid === params.guestUid) {
+    return { kind: 'reconnected', room: existing };
+  }
+
+  if (existing.status !== 'waiting' || existing.guestUid !== null) {
+    throw new Error('За этим столом уже играют два игрока.');
+  }
+
+  const hostSide: Player = existing.hostSide === 'black' ? 'black' : 'white';
+  const guestSide: Player = getOppositeSide(hostSide);
+  const guestPlayer = buildSanitizedPlayer(
+    params.profile,
+    guestSide,
+    params.guestUid
+  );
+
+  const updatedPlayers: Record<Player, MatchPlayer> =
+    guestSide === 'black'
+      ? { white: existing.players.white, black: guestPlayer }
+      : { white: guestPlayer, black: existing.players.black };
+
+  const deadline = Date.now() + existing.turnDurationSec * 1000;
+
+  try {
+    await updateDoc(roomRef, {
+      guestUid: params.guestUid,
+      players: updatedPlayers,
+      status: 'playing',
+      turnDeadline: deadline,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, roomPath);
+  }
+
+  return {
+    kind: 'joined',
+    room: {
+      ...existing,
+      guestUid: params.guestUid,
+      players: updatedPlayers,
+      status: 'playing',
+      turnDeadline: deadline,
+    },
+  };
+}
+
+export function subscribeToOnlineRoom(
+  roomCode: string,
+  onRoomUpdate: (room: FirestoreRoomDoc | null) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const cleanCode = normalizeRoomCode(roomCode);
+  const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  return onSnapshot(
+    roomRef,
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onRoomUpdate(null);
+        return;
+      }
+      onRoomUpdate(snapshot.data() as FirestoreRoomDoc);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, roomPath);
+      } catch (wrapped) {
+        if (onError) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+      }
+    }
+  );
+}
+
+export async function pushOnlineMove(
+  roomCode: string,
+  boardState: GameState,
+  turnDeadline: number | null
+): Promise<void> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  const roomPath = `rooms/${cleanCode}`;
+  try {
+    await updateDoc(doc(db, 'rooms', cleanCode), {
+      boardState: sanitizeBoardStateForFirestore(boardState),
+      turnDeadline,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, roomPath);
+  }
+}
+
+export async function pushOnlineRoundResolution(
+  roomCode: string,
+  room: RoomState
+): Promise<void> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  const roomPath = `rooms/${cleanCode}`;
+  try {
+    await updateDoc(doc(db, 'rooms', cleanCode), {
+      boardState: sanitizeBoardStateForFirestore(room.boardState),
+      turnDeadline: room.turnDeadline,
+      status: room.status,
+      scores: room.scores,
+      lastRoundResult: room.lastRoundResult
+        ? { ...room.lastRoundResult }
+        : null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, roomPath);
+  }
+}
+
+export async function pushOnlineNextRoundOrRematch(
+  roomCode: string,
+  room: RoomState
+): Promise<void> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  const roomPath = `rooms/${cleanCode}`;
+  try {
+    await updateDoc(doc(db, 'rooms', cleanCode), {
+      status: 'playing',
+      scores: room.scores,
+      roundNumber: room.roundNumber,
+      lastRoundResult: null,
+      boardState: sanitizeBoardStateForFirestore(room.boardState),
+      turnDeadline: room.turnDeadline,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, roomPath);
+  }
+}
+
+export async function deleteWaitingOnlineRoom(roomCode: string): Promise<void> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  const roomPath = `rooms/${cleanCode}`;
+  try {
+    await deleteDoc(doc(db, 'rooms', cleanCode));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, roomPath);
+  }
+}
+
+export async function abandonOnlineRoom(roomCode: string): Promise<void> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  try {
+    await updateDoc(doc(db, 'rooms', cleanCode), {
+      status: 'abandoned',
+      turnDeadline: null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Best-effort cleanup when leaving an online table
+  }
+}

@@ -55,19 +55,31 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
   onOpenRules,
 }) => {
   const { boardState, players, scores, targetScore, mode, scoringMode } = room;
+  const localSide: Player = room.localSide ?? 'white';
   const activePlayer: Player = boardState.currentPlayer;
-  const isOpponentTurn = activePlayer === 'black' && room.status === 'playing';
-  const isPlayerTurn = activePlayer === 'white' && room.status === 'playing';
+  const isOnline = room.opponent === 'online';
+  const isBlackTurn = activePlayer === 'black' && room.status === 'playing';
+  const isWhiteTurn = activePlayer === 'white' && room.status === 'playing';
 
-  const opponentStatusText = isOpponentTurn
-    ? players.black.isBot
-      ? 'Думает…'
-      : 'Ходит'
-    : players.black.isBot
-    ? 'Бот'
-    : 'Ждёт хода';
+  const getSideStatusText = (side: Player) => {
+    const isTurn = side === 'black' ? isBlackTurn : isWhiteTurn;
+    const player = players[side];
+    if (room.status === 'lobby' && isOnline && side !== localSide) {
+      return 'Ждём соперника...';
+    }
+    if (room.status === 'abandoned') {
+      return isOnline && side !== localSide ? 'Вышел из игры' : 'Матч завершён';
+    }
+    if (isTurn) {
+      if (player.isBot) return 'Думает…';
+      return side === localSide ? 'Ваш ход' : 'Ходит';
+    }
+    if (player.isBot) return 'Бот';
+    return 'Ждёт хода';
+  };
 
-  const playerStatusText = isPlayerTurn ? 'Ваш ход' : 'Ждёт хода';
+  const blackStatusText = getSideStatusText('black');
+  const whiteStatusText = getSideStatusText('white');
 
   const formatLabel =
     targetScore === 1
@@ -83,10 +95,10 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         className="hidden lg:flex lg:flex-col lg:w-[264px] h-full min-h-0 shrink-0 rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 p-2.5 justify-between gap-2 shadow-xl overflow-y-auto"
         data-testid="desktop-sidebar"
       >
-        {/* Top Block — Opponent Card */}
+        {/* Top Block — Black Player Card */}
         <section
           className={`rounded-xl border p-2.5 transition-colors ${
-            isOpponentTurn
+            isBlackTurn
               ? 'border-[#d4a359] bg-[#2a1b12]'
               : 'border-[#3a2618] bg-[#20150e]'
           }`}
@@ -97,24 +109,25 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               avatar={players.black.avatar}
               name={players.black.name}
               size="md"
-              activeRing={isOpponentTurn}
+              activeRing={isBlackTurn}
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-[#1a1310] border border-[#725b4c] shrink-0" />
                 <span className="text-sm font-bold text-[#faf2e4] truncate">
                   {players.black.name}
+                  {isOnline && localSide === 'black' ? ' (Вы)' : ''}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 mt-0.5 text-xs">
                 <span
                   className={
-                    isOpponentTurn
+                    isBlackTurn
                       ? 'text-[#e5b869] font-semibold'
                       : 'text-[#a89073]'
                   }
                 >
-                  {opponentStatusText}
+                  {blackStatusText}
                 </span>
                 <span className="font-mono-tabular text-[#8f775b]">
                   {players.black.rating}
@@ -137,18 +150,30 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               <span className="text-[#a89073]">Таймер:</span>
               <span
                 className={`font-mono-tabular font-semibold ${
-                  isOpponentTurn && secondsLeft !== null && secondsLeft <= 10
+                  isBlackTurn && secondsLeft !== null && secondsLeft <= 10
                     ? 'text-[#f87171]'
-                    : isOpponentTurn
+                    : isBlackTurn
                     ? 'text-[#e5b869]'
                     : 'text-[#846e54]'
                 }`}
                 data-testid="turn-timer-black"
               >
-                {isOpponentTurn ? formatSeconds(secondsLeft) : '—'}
+                {isBlackTurn ? formatSeconds(secondsLeft) : '—'}
               </span>
             </div>
           </div>
+
+          {localSide === 'black' && (
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              data-testid="sidebar-profile-btn"
+              className="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#4d3421] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#ecdcc4] transition-colors cursor-pointer"
+            >
+              <UserCog className="w-3.5 h-3.5 text-[#e5b869]" />
+              <span>Профиль / Анкета</span>
+            </button>
+          )}
         </section>
 
         {/* Center Block — Match Score & Controls */}
@@ -157,7 +182,9 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             <div className="text-[11px] font-semibold tracking-wider uppercase text-[#b59b79]">
               {mode === 'short' ? 'Короткие нарды' : 'Длинные нарды'}
             </div>
-            <div className="text-[11px] text-[#91785b]">{formatLabel}</div>
+            <div className="text-[11px] text-[#91785b]">
+              {formatLabel}
+            </div>
           </div>
 
           {/* Series Score */}
@@ -270,16 +297,16 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#3d281a] bg-[#21160f] hover:bg-[#2d1e14] text-[#dfd1bc] font-semibold text-xs transition-colors cursor-pointer"
               >
                 <Home className="w-3.5 h-3.5 text-[#cbb699]" />
-                <span>Меню</span>
+                <span>{isOnline ? 'Лобби' : 'Меню'}</span>
               </button>
             </div>
           </div>
         </section>
 
-        {/* Bottom Block — Player Card */}
+        {/* Bottom Block — White Player Card */}
         <section
           className={`rounded-xl border p-2.5 transition-colors ${
-            isPlayerTurn
+            isWhiteTurn
               ? 'border-[#d4a359] bg-[#2a1b12]'
               : 'border-[#3a2618] bg-[#20150e]'
           }`}
@@ -290,24 +317,25 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               avatar={players.white.avatar}
               name={players.white.name}
               size="md"
-              activeRing={isPlayerTurn}
+              activeRing={isWhiteTurn}
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-[#f4ebd9] border border-[#a88e67] shrink-0" />
                 <span className="text-sm font-bold text-[#faf2e4] truncate">
                   {players.white.name}
+                  {isOnline && localSide === 'white' ? ' (Вы)' : ''}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 mt-0.5 text-xs">
                 <span
                   className={
-                    isPlayerTurn
+                    isWhiteTurn
                       ? 'text-[#e5b869] font-semibold'
                       : 'text-[#a89073]'
                   }
                 >
-                  {playerStatusText}
+                  {whiteStatusText}
                 </span>
                 <span className="font-mono-tabular text-[#8f775b]">
                   {players.white.rating}
@@ -330,32 +358,34 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               <span className="text-[#a89073]">Таймер:</span>
               <span
                 className={`font-mono-tabular font-semibold ${
-                  isPlayerTurn && secondsLeft !== null && secondsLeft <= 10
+                  isWhiteTurn && secondsLeft !== null && secondsLeft <= 10
                     ? 'text-[#f87171]'
-                    : isPlayerTurn
+                    : isWhiteTurn
                     ? 'text-[#e5b869]'
                     : 'text-[#846e54]'
                 }`}
                 data-testid="turn-timer-white"
               >
-                {isPlayerTurn ? formatSeconds(secondsLeft) : '—'}
+                {isWhiteTurn ? formatSeconds(secondsLeft) : '—'}
               </span>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenProfile}
-            data-testid="sidebar-profile-btn"
-            className="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#4d3421] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#ecdcc4] transition-colors cursor-pointer"
-          >
-            <UserCog className="w-3.5 h-3.5 text-[#e5b869]" />
-            <span>Профиль / Анкета</span>
-          </button>
+          {localSide === 'white' && (
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              data-testid="sidebar-profile-btn"
+              className="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#4d3421] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#ecdcc4] transition-colors cursor-pointer"
+            >
+              <UserCog className="w-3.5 h-3.5 text-[#e5b869]" />
+              <span>Профиль / Анкета</span>
+            </button>
+          )}
         </section>
       </aside>
 
-      {/* Mobile Top Strip (< lg) — Opponent + Match Score + Quick Icons */}
+      {/* Mobile Top Strip (< lg) — Black Player + Match Score + Quick Icons */}
       <div
         className="lg:hidden flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#1b120c]/95 border border-[#49301d] shadow-md"
         data-testid="mobile-top-hud"
@@ -365,15 +395,16 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             avatar={players.black.avatar}
             name={players.black.name}
             size="sm"
-            activeRing={isOpponentTurn}
+            activeRing={isBlackTurn}
           />
           <div className="min-w-0">
             <div className="text-xs font-bold text-[#faf2e4] truncate">
               {players.black.name}
+              {isOnline && localSide === 'black' ? ' (Вы)' : ''}
             </div>
             <div className="text-[11px] text-[#bfa98a] font-mono-tabular">
               Pip {blackPip} ·{' '}
-              {isOpponentTurn ? formatSeconds(secondsLeft) : opponentStatusText}
+              {isBlackTurn ? formatSeconds(secondsLeft) : blackStatusText}
             </div>
           </div>
         </div>
@@ -421,7 +452,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         </div>
       </div>
 
-      {/* Mobile Bottom Player Strip (< lg) */}
+      {/* Mobile Bottom White Player Strip (< lg) */}
       <div
         className="lg:hidden order-last flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#1b120c]/95 border border-[#49301d] shadow-md"
         data-testid="mobile-bottom-hud"
@@ -435,15 +466,16 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             avatar={players.white.avatar}
             name={players.white.name}
             size="sm"
-            activeRing={isPlayerTurn}
+            activeRing={isWhiteTurn}
           />
           <div className="min-w-0">
             <div className="text-xs font-bold text-[#faf2e4] truncate">
               {players.white.name}
+              {isOnline && localSide === 'white' ? ' (Вы)' : ''}
             </div>
             <div className="text-[11px] text-[#bfa98a] font-mono-tabular">
               Pip {whitePip} ·{' '}
-              {isPlayerTurn ? formatSeconds(secondsLeft) : playerStatusText}
+              {isWhiteTurn ? formatSeconds(secondsLeft) : whiteStatusText}
             </div>
           </div>
         </button>

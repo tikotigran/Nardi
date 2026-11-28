@@ -272,12 +272,13 @@ export function syncProfileToRoom(
   room: RoomState,
   profile: PlayerProfile
 ): RoomState {
+  const localSide = room.localSide ?? 'white';
   return {
     ...room,
     players: {
       ...room.players,
-      white: {
-        ...room.players.white,
+      [localSide]: {
+        ...room.players[localSide],
         id: profile.id,
         name: profile.name || 'Игрок',
         country: profile.country,

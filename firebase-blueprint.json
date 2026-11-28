@@ -1,0 +1,175 @@
+{
+  "entities": {
+    "OnlineRoom": {
+      "title": "OnlineRoom",
+      "description": "Multiplayer Backgammon / Narde room document synchronizing players, scores, and board state.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "guestUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "hostSide": {
+          "type": "string",
+          "enum": ["white", "black"]
+        },
+        "colorChoice": {
+          "type": "string",
+          "enum": ["auto", "white", "black"]
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "round_over", "match_over", "abandoned"]
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["short", "long"]
+        },
+        "targetScore": {
+          "type": "integer"
+        },
+        "scoringMode": {
+          "type": "string",
+          "enum": ["wins", "points"]
+        },
+        "players": {
+          "type": "object"
+        },
+        "scores": {
+          "type": "object"
+        },
+        "roundNumber": {
+          "type": "integer"
+        },
+        "lastRoundResult": {
+          "type": "object"
+        },
+        "boardState": {
+          "type": "object"
+        },
+        "turnDeadline": {
+          "type": "integer"
+        },
+        "turnDurationSec": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "roomId",
+        "roomCode",
+        "hostUid",
+        "hostSide",
+        "colorChoice",
+        "isPublic",
+        "status",
+        "mode",
+        "targetScore",
+        "scoringMode",
+        "players",
+        "scores",
+        "roundNumber",
+        "boardState",
+        "turnDurationSec",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered player account profile, avatar, rating, and match statistics.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "preferredMode": {
+          "type": "string",
+          "enum": ["short", "long"]
+        },
+        "avatar": {
+          "type": "object"
+        },
+        "rating": {
+          "type": "integer"
+        },
+        "stats": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "country",
+        "preferredMode",
+        "avatar",
+        "rating",
+        "stats",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomCode}": {
+      "schema": {
+        "$ref": "#/entities/OnlineRoom"
+      },
+      "description": "Real-time online Narde rooms keyed by uppercase room code (e.g., NRD-7K2M)."
+    },
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Registered player profiles keyed by Firebase Auth UID."
+    }
+  }
+}

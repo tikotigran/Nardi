@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { User } from 'firebase/auth';
 import { Dices, Undo2 } from 'lucide-react';
 import {
   playBearOffSound,
@@ -8,13 +9,23 @@ import {
   playNoMovesSound,
   playVictorySound,
 } from './audio/soundEffects';
+import { AccountPage } from './components/AccountPage';
 import { BackgammonBoard } from './components/BackgammonBoard';
 import { DiceTray } from './components/DiceTray';
 import { GameOverModal } from './components/GameOverModal';
 import { GameSidebar } from './components/GameSidebar';
 import { ProfileModal } from './components/ProfileModal';
+import {
+  RegistrationFormValues,
+  RegistrationModal,
+} from './components/RegistrationModal';
 import { RulesModal } from './components/RulesModal';
 import { TitleScreen } from './components/TitleScreen';
+import {
+  signInWithGoogle,
+  signOutFirebase,
+  subscribeToAuth,
+} from './firebase';
 import { chooseAITurnMoves } from './game/ai';
 import {
   applyMoveSequence,
@@ -44,10 +55,28 @@ import {
   updateBoardInRoom,
 } from './services/matchService';
 import {
+  FirestoreRoomDoc,
+  abandonOnlineRoom,
+  createOnlineRoom,
+  deleteWaitingOnlineRoom,
+  findOrCreateQuickMatch,
+  firestoreDocToRoomState,
+  joinOnlineRoomByCode,
+  normalizeRoomCode,
+  pushOnlineMove,
+  pushOnlineNextRoundOrRematch,
+  pushOnlineRoundResolution,
+  subscribeToOnlineRoom,
+} from './services/onlineRoomService';
+import {
   loadPlayerProfile,
   recordMatchOutcome,
   savePlayerProfile,
 } from './services/profileService';
+import {
+  fetchCloudUserProfile,
+  saveCloudUserProfile,
+} from './services/userProfileService';
 
 function getInitialAutostart(): boolean {
   if (typeof window === 'undefined') return false;
@@ -55,20 +84,28 @@ function getInitialAutostart(): boolean {
   return params.get('autostart') === '1';
 }
 
+function getInitialRoomParam(): string {
+  if (typeof window === 'undefined') return '';
+  const raw = new URLSearchParams(window.location.search).get('room');
+  return raw ? normalizeRoomCode(raw) : '';
+}
+
 export default function App() {
+  const initialRoomParam = useMemo(() => getInitialRoomParam(), []);
+
   const [profile, setProfile] = useState<PlayerProfile>(() =>
     loadPlayerProfile()
   );
 
   const [lobbyConfig, setLobbyConfig] = useState<GameConfig>(() => ({
     mode: loadPlayerProfile().preferredMode,
-    opponent: 'ai',
+    opponent: getInitialRoomParam() ? 'online' : 'ai',
     aiDifficulty: 'medium',
     targetScore: 1,
     scoringMode: 'wins',
   }));
 
-  const [screen, setScreen] = useState<'title' | 'playing'>(() =>
+  const [screen, setScreen] = useState<'title' | 'playing' | 'account'>(() =>
     getInitialAutostart() ? 'playing' : 'title'
   );
 
@@ -83,6 +120,20 @@ export default function App() {
     })
   );
 
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [guestEntered, setGuestEntered] = useState<boolean>(() =>
+    getInitialAutostart()
+  );
+  const [cloudProfileLoaded, setCloudProfileLoaded] = useState(false);
+  const [needsCloudRegistration, setNeedsCloudRegistration] = useState(false);
+  const [regBusy, setRegBusy] = useState(false);
+  const [waitingOnlineRoom, setWaitingOnlineRoom] =
+    useState<FirestoreRoomDoc | null>(null);
+  const [onlineBusy, setOnlineBusy] = useState(false);
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+
   const [selectedSource, setSelectedSource] = useState<number | 'bar' | null>(
     null
   );
@@ -96,6 +147,17 @@ export default function App() {
   const timersRef = useRef<number[]>([]);
   const aiRunningTurnRef = useRef<number | null>(null);
   const recordedMatchIdRef = useRef<string | null>(null);
+  const roomRef = useRef<RoomState>(room);
+  const screenRef = useRef(screen);
+  const mutedRef = useRef(muted);
+  const onlineUnsubRef = useRef<(() => void) | null>(null);
+  const activeOnlineCodeRef = useRef<string | null>(null);
+  const didAutoJoinUrlRef = useRef(false);
+  const pendingRegistrationRef = useRef<RegistrationFormValues | null>(null);
+
+  roomRef.current = room;
+  screenRef.current = screen;
+  mutedRef.current = muted;
 
   const gameState = room.boardState;
 
@@ -110,9 +172,177 @@ export default function App() {
     return id;
   }, []);
 
+  const detachOnlineRoom = useCallback(() => {
+    onlineUnsubRef.current?.();
+    onlineUnsubRef.current = null;
+    activeOnlineCodeRef.current = null;
+  }, []);
+
   useEffect(() => {
-    return () => clearScheduledTimers();
-  }, [clearScheduledTimers]);
+    return () => {
+      clearScheduledTimers();
+      detachOnlineRoom();
+    };
+  }, [clearScheduledTimers, detachOnlineRoom]);
+
+  // Subscribe to Firebase Auth state & sync cloud user profile
+  useEffect(() => {
+    let active = true;
+    const unsub = subscribeToAuth((user) => {
+      if (!active) return;
+      setAuthUser(user);
+      setAuthLoading(false);
+
+      if (!user) {
+        setCloudProfileLoaded(true);
+        setNeedsCloudRegistration(false);
+        return;
+      }
+
+      // If registration form explicitly triggered sign-in, let handleRegisterGoogle handle persistence
+      if (pendingRegistrationRef.current) {
+        return;
+      }
+
+      setCloudProfileLoaded(false);
+      void fetchCloudUserProfile(user.uid)
+        .then((cloudProfile) => {
+          if (!active) return;
+          if (cloudProfile) {
+            savePlayerProfile(cloudProfile);
+            setProfile(cloudProfile);
+            setLobbyConfig((prev) => ({
+              ...prev,
+              mode: cloudProfile.preferredMode,
+            }));
+            setNeedsCloudRegistration(false);
+          } else {
+            setNeedsCloudRegistration(true);
+          }
+        })
+        .catch((err) => {
+          if (!active) return;
+          console.error('Failed to fetch user profile:', err);
+          setNeedsCloudRegistration(false);
+        })
+        .finally(() => {
+          if (active) {
+            setCloudProfileLoaded(true);
+          }
+        });
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  const attachOnlineRoom = useCallback(
+    (code: string, currentUid: string) => {
+      detachOnlineRoom();
+      activeOnlineCodeRef.current = code;
+
+      onlineUnsubRef.current = subscribeToOnlineRoom(
+        code,
+        (docData) => {
+          if (!docData) {
+            setWaitingOnlineRoom(null);
+            detachOnlineRoom();
+            if (
+              screenRef.current === 'playing' &&
+              roomRef.current.opponent === 'online'
+            ) {
+              const abandonedRoom: RoomState = {
+                ...roomRef.current,
+                status: 'abandoned',
+                onlineStatus: 'disconnected',
+                turnDeadline: null,
+              };
+              roomRef.current = abandonedRoom;
+              setRoom(abandonedRoom);
+            }
+            return;
+          }
+
+          if (docData.status === 'waiting') {
+            setWaitingOnlineRoom(docData);
+            return;
+          }
+
+          setWaitingOnlineRoom(null);
+          const nextRoom = firestoreDocToRoomState(docData, currentUid);
+          const prevRoom = roomRef.current;
+
+          if (
+            screenRef.current === 'playing' &&
+            prevRoom.roomCode === nextRoom.roomCode
+          ) {
+            if (
+              (nextRoom.status === 'round_over' ||
+                nextRoom.status === 'match_over') &&
+              prevRoom.status === 'playing'
+            ) {
+              playVictorySound(mutedRef.current);
+            } else if (nextRoom.status === 'playing') {
+              const prevBoard = prevRoom.boardState;
+              const nextBoard = nextRoom.boardState;
+              if (
+                nextBoard.turnPhase === 'no_moves' &&
+                (prevBoard.turnPhase !== 'no_moves' ||
+                  prevBoard.turnNumber !== nextBoard.turnNumber)
+              ) {
+                playNoMovesSound(mutedRef.current);
+              } else if (
+                nextBoard.dice &&
+                nextBoard.turnPhase === 'moving' &&
+                (prevBoard.turnPhase === 'waiting_roll' ||
+                  prevBoard.turnNumber !== nextBoard.turnNumber)
+              ) {
+                playDiceRollSound(mutedRef.current);
+              } else if (
+                nextBoard.lastMove &&
+                JSON.stringify(nextBoard.lastMove) !==
+                  JSON.stringify(prevBoard.lastMove)
+              ) {
+                if (nextBoard.lastMove.to === 'off') {
+                  playBearOffSound(mutedRef.current);
+                } else if (nextBoard.lastMove.isHit) {
+                  playCheckerHitSound(mutedRef.current);
+                } else {
+                  playCheckerMoveSound(mutedRef.current);
+                }
+              }
+            }
+          }
+
+          if (
+            prevRoom.boardState.currentPlayer !==
+              nextRoom.boardState.currentPlayer ||
+            nextRoom.status !== 'playing'
+          ) {
+            setSelectedSource(null);
+            setDiceRolling(false);
+          }
+
+          roomRef.current = nextRoom;
+          setRoom(nextRoom);
+          if (screenRef.current !== 'playing') {
+            setNowMs(Date.now());
+            setScreen('playing');
+          }
+        },
+        (err) => {
+          setOnlineError(
+            err.message.includes('permission') ||
+              err.message.includes('PERMISSION_DENIED')
+              ? 'Нет доступа к комнате. Проверьте авторизацию Google.'
+              : 'Ошибка синхронизации онлайн-комнаты.'
+          );
+        }
+      );
+    },
+    [detachOnlineRoom]
+  );
 
   // Live 1s countdown clock for active turn timer
   useEffect(() => {
@@ -137,9 +367,13 @@ export default function App() {
 
   // Sync document.body.dataset.state
   useEffect(() => {
-    if (screen === 'title') {
+    if (screen === 'title' || screen === 'account') {
       document.body.dataset.state = 'title';
-    } else if (room.status === 'round_over' || room.status === 'match_over') {
+    } else if (
+      room.status === 'round_over' ||
+      room.status === 'match_over' ||
+      room.status === 'abandoned'
+    ) {
       document.body.dataset.state = 'gameover';
     } else {
       document.body.dataset.state = 'playing';
@@ -160,35 +394,67 @@ export default function App() {
     recordedMatchIdRef.current = matchKey;
 
     if (room.opponent !== 'local') {
-      const whiteWonMatch = room.scores.white >= room.scores.black;
-      const wonByMars = room.lastRoundResult.rank === 'mars';
+      const mySide = room.localSide ?? 'white';
+      const oppSide = mySide === 'white' ? 'black' : 'white';
+      const myWonMatch = room.scores[mySide] >= room.scores[oppSide];
+      const wonByMars =
+        myWonMatch && room.lastRoundResult.rank === 'mars';
       setProfile((prev) => {
         const updated = recordMatchOutcome(prev, {
-          won: whiteWonMatch,
+          won: myWonMatch,
           wonByMars,
         });
+        if (authUser && !needsCloudRegistration) {
+          void saveCloudUserProfile(authUser.uid, updated).catch((err) => {
+            console.error('Failed to sync match stats to cloud profile:', err);
+          });
+        }
         return updated;
       });
     }
   }, [
+    authUser,
+    needsCloudRegistration,
     room.lastRoundResult,
+    room.localSide,
     room.opponent,
     room.roomId,
     room.roundNumber,
-    room.scores.black,
-    room.scores.white,
+    room.scores,
     room.status,
     screen,
   ]);
 
   const applyBoardUpdate = useCallback(
     (updater: (prev: GameState) => GameState) => {
+      const currentRoom = roomRef.current;
+      if (currentRoom.status !== 'playing') return;
       const ts = Date.now();
-      setRoom((prevRoom) => {
-        if (prevRoom.status !== 'playing') return prevRoom;
-        const nextBoard = updater(prevRoom.boardState);
-        return updateBoardInRoom(prevRoom, nextBoard, ts);
-      });
+      const nextBoard = updater(currentRoom.boardState);
+      const nextRoom = updateBoardInRoom(currentRoom, nextBoard, ts);
+      roomRef.current = nextRoom;
+      setRoom(nextRoom);
+
+      if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
+        if (
+          nextRoom.status === 'round_over' ||
+          nextRoom.status === 'match_over'
+        ) {
+          void pushOnlineRoundResolution(currentRoom.roomCode, nextRoom).catch(
+            (err) => {
+              console.error('Failed to push round resolution:', err);
+            }
+          );
+        } else {
+          void pushOnlineMove(
+            currentRoom.roomCode,
+            nextRoom.boardState,
+            nextRoom.turnDeadline
+          ).catch((err) => {
+            console.error('Failed to push online move:', err);
+          });
+        }
+      }
     },
     []
   );
@@ -200,10 +466,19 @@ export default function App() {
     gameState.currentPlayer === 'black' &&
     !gameState.winInfo;
 
+  const localOnlineSide = room.localSide ?? 'white';
+  const isOnlineOpponentTurn =
+    screen === 'playing' &&
+    room.status === 'playing' &&
+    room.opponent === 'online' &&
+    gameState.currentPlayer !== localOnlineSide &&
+    !gameState.winInfo;
+
   const isHumanTurn =
     screen === 'playing' &&
     room.status === 'playing' &&
     !isAITurn &&
+    !isOnlineOpponentTurn &&
     !gameState.winInfo;
 
   const legalSteps = useMemo(
@@ -245,6 +520,290 @@ export default function App() {
     selectedSource,
   ]);
 
+  const handleSignInGoogle = useCallback(async () => {
+    setAuthError(null);
+    setRegBusy(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Не удалось войти через Google'
+      );
+    } finally {
+      setRegBusy(false);
+    }
+  }, []);
+
+  const handleRegisterGoogle = useCallback(
+    async (values: RegistrationFormValues) => {
+      setAuthError(null);
+      setRegBusy(true);
+      pendingRegistrationRef.current = values;
+      try {
+        const user = await signInWithGoogle();
+        const existingCloud = await fetchCloudUserProfile(user.uid);
+        const mergedProfile: PlayerProfile = {
+          ...(existingCloud ?? profile),
+          id: user.uid,
+          name: values.name,
+          country: values.country,
+          preferredMode: values.preferredMode,
+          avatar: values.avatar,
+        };
+        const saved = await saveCloudUserProfile(user.uid, mergedProfile);
+        savePlayerProfile(saved);
+        setProfile(saved);
+        setLobbyConfig((prev) => ({
+          ...prev,
+          mode: saved.preferredMode,
+        }));
+        setNeedsCloudRegistration(false);
+        setCloudProfileLoaded(true);
+      } catch (err) {
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : 'Не удалось завершить регистрацию'
+        );
+      } finally {
+        pendingRegistrationRef.current = null;
+        setRegBusy(false);
+      }
+    },
+    [profile]
+  );
+
+  const handleCompleteCloudRegistration = useCallback(
+    async (values: RegistrationFormValues) => {
+      if (!authUser) return;
+      setAuthError(null);
+      setRegBusy(true);
+      try {
+        const nextProfile: PlayerProfile = {
+          ...profile,
+          id: authUser.uid,
+          name: values.name,
+          country: values.country,
+          preferredMode: values.preferredMode,
+          avatar: values.avatar,
+        };
+        const saved = await saveCloudUserProfile(authUser.uid, nextProfile);
+        savePlayerProfile(saved);
+        setProfile(saved);
+        setLobbyConfig((prev) => ({
+          ...prev,
+          mode: saved.preferredMode,
+        }));
+        setNeedsCloudRegistration(false);
+        setCloudProfileLoaded(true);
+      } catch (err) {
+        setAuthError(
+          err instanceof Error ? err.message : 'Не удалось сохранить профиль'
+        );
+      } finally {
+        setRegBusy(false);
+      }
+    },
+    [authUser, profile]
+  );
+
+  const handleContinueAsGuest = useCallback(
+    (values: RegistrationFormValues) => {
+      setAuthError(null);
+      if (values.name && values.name !== 'Игрок') {
+        const updated: PlayerProfile = {
+          ...profile,
+          name: values.name,
+          country: values.country,
+          preferredMode: values.preferredMode,
+          avatar: values.avatar,
+        };
+        savePlayerProfile(updated);
+        setProfile(updated);
+        setLobbyConfig((prev) => ({
+          ...prev,
+          mode: updated.preferredMode,
+        }));
+      }
+      setGuestEntered(true);
+    },
+    [profile]
+  );
+
+  const handleSignOutGoogle = useCallback(async () => {
+    if (waitingOnlineRoom) {
+      const code = waitingOnlineRoom.roomCode;
+      detachOnlineRoom();
+      setWaitingOnlineRoom(null);
+      await deleteWaitingOnlineRoom(code).catch(() => {});
+    }
+    setOnlineError(null);
+    setGuestEntered(false);
+    setScreen('title');
+    await signOutFirebase();
+  }, [detachOnlineRoom, waitingOnlineRoom]);
+
+  const handleCreateOnlineRoom = useCallback(async () => {
+    if (!authUser) return;
+    setOnlineBusy(true);
+    setOnlineError(null);
+    try {
+      if (waitingOnlineRoom) {
+        detachOnlineRoom();
+        await deleteWaitingOnlineRoom(waitingOnlineRoom.roomCode).catch(
+          () => {}
+        );
+        setWaitingOnlineRoom(null);
+      }
+      const created = await createOnlineRoom({
+        mode: lobbyConfig.mode,
+        targetScore: lobbyConfig.targetScore ?? 1,
+        scoringMode: lobbyConfig.scoringMode ?? 'wins',
+        profile,
+        hostUid: authUser.uid,
+        isPublic: false,
+      });
+      setWaitingOnlineRoom(created);
+      attachOnlineRoom(created.roomCode, authUser.uid);
+    } catch (err) {
+      setOnlineError(
+        err instanceof Error ? err.message : 'Не удалось создать комнату'
+      );
+    } finally {
+      setOnlineBusy(false);
+    }
+  }, [
+    attachOnlineRoom,
+    authUser,
+    detachOnlineRoom,
+    lobbyConfig.mode,
+    lobbyConfig.scoringMode,
+    lobbyConfig.targetScore,
+    profile,
+    waitingOnlineRoom,
+  ]);
+
+  const handleJoinOnlineRoom = useCallback(
+    async (rawCode: string) => {
+      if (!authUser) return;
+      setOnlineBusy(true);
+      setOnlineError(null);
+      try {
+        const res = await joinOnlineRoomByCode({
+          roomCode: rawCode,
+          profile,
+          guestUid: authUser.uid,
+        });
+        if (res.kind === 'waiting_own') {
+          setWaitingOnlineRoom(res.room);
+          attachOnlineRoom(res.room.roomCode, authUser.uid);
+          setOnlineError(
+            'Это ваша собственная комната — она ждёт подключения друга.'
+          );
+          return;
+        }
+        setWaitingOnlineRoom(null);
+        const nextRoom = firestoreDocToRoomState(res.room, authUser.uid);
+        roomRef.current = nextRoom;
+        setRoom(nextRoom);
+        setNowMs(Date.now());
+        setScreen('playing');
+        attachOnlineRoom(res.room.roomCode, authUser.uid);
+      } catch (err) {
+        setOnlineError(
+          err instanceof Error
+            ? err.message
+            : 'Не удалось подключиться к комнате'
+        );
+      } finally {
+        setOnlineBusy(false);
+      }
+    },
+    [attachOnlineRoom, authUser, profile]
+  );
+
+  const handleQuickSearchOnline = useCallback(async () => {
+    if (!authUser) return;
+    setOnlineBusy(true);
+    setOnlineError(null);
+    try {
+      if (waitingOnlineRoom) {
+        detachOnlineRoom();
+        await deleteWaitingOnlineRoom(waitingOnlineRoom.roomCode).catch(
+          () => {}
+        );
+        setWaitingOnlineRoom(null);
+      }
+      const res = await findOrCreateQuickMatch({
+        mode: lobbyConfig.mode,
+        targetScore: lobbyConfig.targetScore ?? 1,
+        scoringMode: lobbyConfig.scoringMode ?? 'wins',
+        profile,
+        uid: authUser.uid,
+      });
+      if (res.kind === 'waiting') {
+        setWaitingOnlineRoom(res.room);
+        attachOnlineRoom(res.room.roomCode, authUser.uid);
+      } else {
+        setWaitingOnlineRoom(null);
+        const nextRoom = firestoreDocToRoomState(res.room, authUser.uid);
+        roomRef.current = nextRoom;
+        setRoom(nextRoom);
+        setNowMs(Date.now());
+        setScreen('playing');
+        attachOnlineRoom(res.room.roomCode, authUser.uid);
+      }
+    } catch (err) {
+      setOnlineError(
+        err instanceof Error ? err.message : 'Ошибка быстрого поиска'
+      );
+    } finally {
+      setOnlineBusy(false);
+    }
+  }, [
+    attachOnlineRoom,
+    authUser,
+    detachOnlineRoom,
+    lobbyConfig.mode,
+    lobbyConfig.scoringMode,
+    lobbyConfig.targetScore,
+    profile,
+    waitingOnlineRoom,
+  ]);
+
+  const handleCancelWaitingOnline = useCallback(async () => {
+    const code = waitingOnlineRoom?.roomCode;
+    detachOnlineRoom();
+    setWaitingOnlineRoom(null);
+    setOnlineError(null);
+    if (code) {
+      await deleteWaitingOnlineRoom(code).catch(() => {});
+    }
+  }, [detachOnlineRoom, waitingOnlineRoom]);
+
+  // Auto-join invite link (?room=NRD-XXXX) once user is signed in and registered
+  useEffect(() => {
+    if (
+      !initialRoomParam ||
+      !authUser ||
+      !cloudProfileLoaded ||
+      needsCloudRegistration ||
+      didAutoJoinUrlRef.current ||
+      screen !== 'title'
+    ) {
+      return;
+    }
+    didAutoJoinUrlRef.current = true;
+    void handleJoinOnlineRoom(initialRoomParam);
+  }, [
+    authUser,
+    cloudProfileLoaded,
+    handleJoinOnlineRoom,
+    initialRoomParam,
+    needsCloudRegistration,
+    screen,
+  ]);
+
   const handleStartMatch = useCallback(
     (options?: { roomCode?: string; onlineSparringBot?: boolean }) => {
       clearScheduledTimers();
@@ -252,6 +811,13 @@ export default function App() {
       recordedMatchIdRef.current = null;
       setDiceRolling(false);
       setSelectedSource(null);
+
+      if (waitingOnlineRoom) {
+        const waitingCode = waitingOnlineRoom.roomCode;
+        detachOnlineRoom();
+        setWaitingOnlineRoom(null);
+        void deleteWaitingOnlineRoom(waitingCode).catch(() => {});
+      }
 
       const newRoom = createMatchRoom({
         mode: lobbyConfig.mode,
@@ -274,6 +840,7 @@ export default function App() {
           : undefined,
       });
 
+      roomRef.current = newRoom;
       setRoom(newRoom);
       setNowMs(Date.now());
       setScreen('playing');
@@ -282,7 +849,13 @@ export default function App() {
         document.activeElement.blur();
       }
     },
-    [clearScheduledTimers, lobbyConfig, profile]
+    [
+      clearScheduledTimers,
+      detachOnlineRoom,
+      lobbyConfig,
+      profile,
+      waitingOnlineRoom,
+    ]
   );
 
   const handleBackToMenu = useCallback(() => {
@@ -290,16 +863,46 @@ export default function App() {
     aiRunningTurnRef.current = null;
     setDiceRolling(false);
     setSelectedSource(null);
+
+    const currentRoom = roomRef.current;
+    if (
+      currentRoom.opponent === 'online' &&
+      currentRoom.roomCode &&
+      currentRoom.status !== 'abandoned'
+    ) {
+      void abandonOnlineRoom(currentRoom.roomCode);
+    }
+    detachOnlineRoom();
+    setWaitingOnlineRoom(null);
+
+    if (
+      typeof window !== 'undefined' &&
+      window.location.search.includes('room=')
+    ) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+
     setScreen('title');
-  }, [clearScheduledTimers]);
+  }, [clearScheduledTimers, detachOnlineRoom]);
 
   const handleNextRound = useCallback(() => {
     clearScheduledTimers();
     aiRunningTurnRef.current = null;
     setDiceRolling(false);
     setSelectedSource(null);
-    setRoom((prev) => startNextRoundInRoom(prev, Date.now()));
+    const currentRoom = roomRef.current;
+    const nextRoom = startNextRoundInRoom(currentRoom, Date.now());
+    roomRef.current = nextRoom;
+    setRoom(nextRoom);
     setNowMs(Date.now());
+
+    if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
+      void pushOnlineNextRoundOrRematch(currentRoom.roomCode, nextRoom).catch(
+        (err) => {
+          console.error('Failed to start next online round:', err);
+        }
+      );
+    }
   }, [clearScheduledTimers]);
 
   const handleRematch = useCallback(() => {
@@ -308,26 +911,60 @@ export default function App() {
     recordedMatchIdRef.current = null;
     setDiceRolling(false);
     setSelectedSource(null);
-    setRoom((prev) => startRematchInRoom(prev, Date.now()));
+    const currentRoom = roomRef.current;
+    const nextRoom = startRematchInRoom(currentRoom, Date.now());
+    roomRef.current = nextRoom;
+    setRoom(nextRoom);
     setNowMs(Date.now());
+
+    if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
+      void pushOnlineNextRoundOrRematch(currentRoom.roomCode, nextRoom).catch(
+        (err) => {
+          console.error('Failed to start online rematch:', err);
+        }
+      );
+    }
   }, [clearScheduledTimers]);
 
   const handleSurrender = useCallback(() => {
-    if (screen !== 'playing' || room.status !== 'playing') return;
+    const currentRoom = roomRef.current;
+    if (screen !== 'playing' || currentRoom.status !== 'playing') return;
     clearScheduledTimers();
     aiRunningTurnRef.current = null;
     setDiceRolling(false);
     setSelectedSource(null);
     const surrenderingSide =
-      room.opponent === 'local' ? room.boardState.currentPlayer : 'white';
-    setRoom((prev) => surrenderCurrentRound(prev, surrenderingSide));
-  }, [clearScheduledTimers, room.boardState.currentPlayer, room.opponent, room.status, screen]);
+      currentRoom.opponent === 'online'
+        ? currentRoom.localSide ?? 'white'
+        : currentRoom.opponent === 'local'
+        ? currentRoom.boardState.currentPlayer
+        : 'white';
+    const nextRoom = surrenderCurrentRound(currentRoom, surrenderingSide);
+    roomRef.current = nextRoom;
+    setRoom(nextRoom);
 
-  const handleSaveProfile = useCallback((updated: PlayerProfile) => {
-    savePlayerProfile(updated);
-    setProfile(updated);
-    setRoom((prev) => syncProfileToRoom(prev, updated));
-  }, []);
+    if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
+      void pushOnlineRoundResolution(currentRoom.roomCode, nextRoom).catch(
+        (err) => {
+          console.error('Failed to push surrender:', err);
+        }
+      );
+    }
+  }, [clearScheduledTimers, screen]);
+
+  const handleSaveProfile = useCallback(
+    (updated: PlayerProfile) => {
+      savePlayerProfile(updated);
+      setProfile(updated);
+      setRoom((prev) => syncProfileToRoom(prev, updated));
+      if (authUser && !needsCloudRegistration) {
+        void saveCloudUserProfile(authUser.uid, updated).catch((err) => {
+          console.error('Failed to update cloud profile:', err);
+        });
+      }
+    },
+    [authUser, needsCloudRegistration]
+  );
 
   const playSoundForOption = useCallback(
     (option: MoveOption, nextWin: boolean) => {
@@ -457,6 +1094,7 @@ export default function App() {
   ]);
 
   // Auto-pass when no_moves right after dice roll
+  // In online mode, only the active player commits confirmTurn to avoid concurrent writes
   useEffect(() => {
     if (
       screen !== 'playing' ||
@@ -465,7 +1103,16 @@ export default function App() {
     ) {
       return;
     }
-    playNoMovesSound(muted);
+    const shouldCommitAutoPass =
+      room.opponent !== 'online' ||
+      gameState.currentPlayer === (room.localSide ?? 'white');
+
+    if (room.opponent !== 'online') {
+      playNoMovesSound(muted);
+    }
+
+    if (!shouldCommitAutoPass) return;
+
     const id = window.setTimeout(() => {
       setSelectedSource(null);
       applyBoardUpdate((prev) =>
@@ -473,7 +1120,16 @@ export default function App() {
       );
     }, 1150);
     return () => window.clearTimeout(id);
-  }, [applyBoardUpdate, gameState.turnPhase, muted, room.status, screen]);
+  }, [
+    applyBoardUpdate,
+    gameState.currentPlayer,
+    gameState.turnPhase,
+    muted,
+    room.localSide,
+    room.opponent,
+    room.status,
+    screen,
+  ]);
 
   // AI turn orchestration
   useEffect(() => {
@@ -542,6 +1198,14 @@ export default function App() {
     scheduleTimer,
   ]);
 
+  const showRegistrationGate =
+    !getInitialAutostart() &&
+    screen === 'title' &&
+    (authLoading ||
+      (authUser
+        ? !cloudProfileLoaded || needsCloudRegistration
+        : !guestEntered));
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -555,9 +1219,16 @@ export default function App() {
         return;
       }
 
+      if (screen === 'account') {
+        if (e.key === 'Escape') setScreen('title');
+        return;
+      }
+
       if (screen === 'title') {
+        if (showRegistrationGate) return;
         if (e.key === 'Enter') {
           if (
+            lobbyConfig.opponent === 'online' ||
             e.target instanceof HTMLInputElement ||
             (e.target instanceof HTMLButtonElement &&
               e.target.dataset.start !== 'true')
@@ -593,10 +1264,12 @@ export default function App() {
     handleRollDice,
     handleStartMatch,
     handleUndo,
+    lobbyConfig.opponent,
     profileOpen,
     room.status,
     rulesOpen,
     screen,
+    showRegistrationGate,
   ]);
 
   const whitePip = useMemo(
@@ -615,11 +1288,15 @@ export default function App() {
     !diceRolling;
 
   const turnStatusMessage = useMemo(() => {
+    if (room.status === 'abandoned') {
+      return 'Соперник покинул игру';
+    }
     if (room.status === 'round_over' || room.status === 'match_over') {
       return 'Партия завершена';
     }
     if (gameState.turnPhase === 'no_moves') return 'Нет доступных ходов';
     if (isAITurn) return 'Соперник думает…';
+    if (isOnlineOpponentTurn) return 'Ход соперника…';
     if (gameState.turnPhase === 'waiting_roll') {
       return autoRoll
         ? 'Автобросок кубиков…'
@@ -632,7 +1309,14 @@ export default function App() {
       return 'Выберите подсвеченный пункт назначения';
     }
     return 'Выберите подсвеченную шашку для хода';
-  }, [autoRoll, gameState, isAITurn, room.status, selectedSource]);
+  }, [
+    autoRoll,
+    gameState,
+    isAITurn,
+    isOnlineOpponentTurn,
+    room.status,
+    selectedSource,
+  ]);
 
   return (
     <div
@@ -642,14 +1326,53 @@ export default function App() {
           : 'min-h-screen w-full wood-table-bg text-[#f3ead8] flex flex-col'
       }
     >
-      {screen === 'title' ? (
+      {showRegistrationGate ? (
+        <RegistrationModal
+          authUser={authUser}
+          authLoading={authLoading || (Boolean(authUser) && !cloudProfileLoaded)}
+          authError={authError}
+          busy={regBusy}
+          initialProfile={profile}
+          inviteRoomCode={initialRoomParam || undefined}
+          onRegisterGoogle={handleRegisterGoogle}
+          onSignInGoogle={handleSignInGoogle}
+          onCompleteCloudRegistration={handleCompleteCloudRegistration}
+          onContinueAsGuest={handleContinueAsGuest}
+        />
+      ) : screen === 'account' ? (
+        <AccountPage
+          profile={profile}
+          authUser={authUser}
+          authError={authError}
+          busy={regBusy}
+          onBack={() => setScreen('title')}
+          onSaveProfile={handleSaveProfile}
+          onRegisterGoogle={handleRegisterGoogle}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOutGoogle={handleSignOutGoogle}
+        />
+      ) : screen === 'title' ? (
         <TitleScreen
           config={lobbyConfig}
           profile={profile}
+          authUser={authUser}
+          authLoading={authLoading}
+          authError={authError}
+          waitingOnlineRoom={waitingOnlineRoom}
+          initialJoinCode={initialRoomParam}
+          onlineBusy={onlineBusy}
+          onlineError={onlineError}
           onChangeConfig={setLobbyConfig}
           onStartGame={handleStartMatch}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOutGoogle={handleSignOutGoogle}
+          onCreateOnlineRoom={handleCreateOnlineRoom}
+          onJoinOnlineRoom={handleJoinOnlineRoom}
+          onQuickSearchOnline={handleQuickSearchOnline}
+          onCancelWaitingOnline={handleCancelWaitingOnline}
+          onOpenAuth={() => setGuestEntered(false)}
+          onOpenAccount={() => setScreen('account')}
           onOpenRules={() => setRulesOpen(true)}
-          onOpenProfile={() => setProfileOpen(true)}
         />
       ) : (
         <main className="flex-1 min-h-0 w-full max-w-[1140px] mx-auto p-2 sm:p-3 lg:max-h-[680px] lg:my-auto flex flex-col lg:flex-row items-stretch gap-2 lg:gap-4">
@@ -750,7 +1473,9 @@ export default function App() {
       />
 
       {screen === 'playing' &&
-        (room.status === 'round_over' || room.status === 'match_over') && (
+        (room.status === 'round_over' ||
+          room.status === 'match_over' ||
+          room.status === 'abandoned') && (
           <GameOverModal
             room={room}
             onNextRound={handleNextRound}

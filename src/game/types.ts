@@ -2,8 +2,11 @@ export type GameMode = 'short' | 'long';
 export type Player = 'white' | 'black';
 export type OpponentType = 'ai' | 'local' | 'online';
 export type AIDifficulty = 'easy' | 'medium';
-export type TargetScore = 1 | 5;
+export type TargetScore = 1 | 3 | 5;
 export type ScoringMode = 'wins' | 'points';
+export type TableColorChoice = 'auto' | 'white' | 'black';
+export type LobbyModeFilter = 'all' | 'short' | 'long';
+export type LobbyTransportKind = 'firebase' | 'local-tabs';
 
 export type PresetAvatarId =
   | 'crown'
@@ -139,7 +142,8 @@ export type RoomMatchStatus =
   | 'lobby'
   | 'playing'
   | 'round_over'
-  | 'match_over';
+  | 'match_over'
+  | 'abandoned';
 
 export interface RoomState {
   roomId: string;
@@ -158,4 +162,9 @@ export interface RoomState {
   boardState: GameState;
   turnDeadline: number | null;
   turnDurationSec: number;
+  hostUid?: string;
+  guestUid?: string | null;
+  localSide?: Player;
+  hostSide?: Player;
+  colorChoice?: TableColorChoice;
 }

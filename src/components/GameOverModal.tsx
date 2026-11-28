@@ -20,18 +20,26 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   const { status, lastRoundResult, players, scores, targetScore, mode, boardState } =
     room;
 
-  if (!lastRoundResult || (status !== 'round_over' && status !== 'match_over')) {
+  const isAbandoned = status === 'abandoned';
+  if (
+    !isAbandoned &&
+    (!lastRoundResult || (status !== 'round_over' && status !== 'match_over'))
+  ) {
     return null;
   }
 
   const isMatchOver = status === 'match_over';
-  const roundWinnerPlayer = players[lastRoundResult.winner];
+  const roundWinnerPlayer = lastRoundResult
+    ? players[lastRoundResult.winner]
+    : players.white;
   const matchWinnerSide = scores.white >= scores.black ? 'white' : 'black';
   const matchWinnerPlayer = players[matchWinnerSide];
 
-  const rankDescription = lastRoundResult.bySurrender
-    ? 'Соперник сдался'
-    : getVictoryRankLabel(lastRoundResult.rank);
+  const rankDescription = lastRoundResult
+    ? lastRoundResult.bySurrender
+      ? 'Соперник сдался'
+      : getVictoryRankLabel(lastRoundResult.rank)
+    : '';
 
   return (
     <div
@@ -47,7 +55,22 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             <Trophy className="w-7 h-7 text-[#e5b869]" />
           </div>
 
-          {isMatchOver ? (
+          {isAbandoned ? (
+            <>
+              <div className="text-xs font-semibold uppercase tracking-wider text-[#f87171]">
+                Онлайн-матч прерван
+              </div>
+              <h2
+                id="gameover-title"
+                className="font-display text-2xl sm:text-3xl font-bold text-[#faf2e4] mt-1"
+              >
+                Соперник покинул игру
+              </h2>
+              <p className="mt-1.5 text-sm text-[#cbb699]">
+                Стол закрыт. Вы можете вернуться в лобби и выбрать нового соперника.
+              </p>
+            </>
+          ) : isMatchOver ? (
             <>
               <div className="text-xs font-semibold uppercase tracking-wider text-[#d4a359]">
                 {targetScore === 1 ? 'Партия завершена' : 'Матч завершён'}
@@ -62,7 +85,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           ) : (
             <>
               <div className="text-xs font-semibold uppercase tracking-wider text-[#d4a359]">
-                Партия №{lastRoundResult.roundNumber} завершена
+                Партия №{lastRoundResult?.roundNumber} завершена
               </div>
               <h2
                 id="gameover-title"
@@ -73,15 +96,17 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             </>
           )}
 
-          <p className="mt-1.5 text-sm font-medium text-[#e5b869]">
-            {rankDescription} (+{lastRoundResult.pointsAwarded}{' '}
-            {lastRoundResult.pointsAwarded === 1
-              ? 'очко'
-              : lastRoundResult.pointsAwarded < 5
-              ? 'очка'
-              : 'очков'}
-            )
-          </p>
+          {!isAbandoned && lastRoundResult && (
+            <p className="mt-1.5 text-sm font-medium text-[#e5b869]">
+              {rankDescription} (+{lastRoundResult.pointsAwarded}{' '}
+              {lastRoundResult.pointsAwarded === 1
+                ? 'очко'
+                : lastRoundResult.pointsAwarded < 5
+                ? 'очка'
+                : 'очков'}
+              )
+            </p>
+          )}
         </div>
 
         {/* Series Scoreboard */}
@@ -118,29 +143,45 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           </div>
         </div>
 
-        <div className="mt-4 grid grid-cols-3 gap-3 border-y border-[#3b2718] py-3.5 text-center">
-          <div>
-            <div className="text-[11px] text-[#a99173]">Режим</div>
-            <div className="text-sm font-semibold text-[#f3ead8] mt-0.5">
-              {mode === 'short' ? 'Короткие' : 'Длинные'}
+        {!isAbandoned && lastRoundResult && (
+          <div className="mt-4 grid grid-cols-3 gap-3 border-y border-[#3b2718] py-3.5 text-center">
+            <div>
+              <div className="text-[11px] text-[#a99173]">Режим</div>
+              <div className="text-sm font-semibold text-[#f3ead8] mt-0.5">
+                {mode === 'short' ? 'Короткие' : 'Длинные'}
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] text-[#a99173]">Сброс проигр.</div>
+              <div className="font-mono-tabular text-sm font-semibold text-[#f3ead8] mt-0.5">
+                {lastRoundResult.loserBorneOff}/15
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] text-[#a99173]">Ходов в партии</div>
+              <div className="font-mono-tabular text-sm font-semibold text-[#f3ead8] mt-0.5">
+                {boardState.turnNumber}
+              </div>
             </div>
           </div>
-          <div>
-            <div className="text-[11px] text-[#a99173]">Сброс проигр.</div>
-            <div className="font-mono-tabular text-sm font-semibold text-[#f3ead8] mt-0.5">
-              {lastRoundResult.loserBorneOff}/15
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] text-[#a99173]">Ходов в партии</div>
-            <div className="font-mono-tabular text-sm font-semibold text-[#f3ead8] mt-0.5">
-              {boardState.turnNumber}
-            </div>
-          </div>
-        </div>
+        )}
 
         <div className="mt-5 flex flex-col sm:flex-row gap-3">
-          {isMatchOver ? (
+          {isAbandoned ? (
+            <button
+              type="button"
+              data-testid="back-to-settings-btn"
+              onClick={onBackToMenu}
+              className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] text-[#1a1008] font-bold text-sm transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Home className="w-4 h-4" />
+              <span>
+                {room.opponent === 'online'
+                  ? 'Выйти в лобби'
+                  : 'Вернуться в меню'}
+              </span>
+            </button>
+          ) : isMatchOver ? (
             <>
               <button
                 type="button"
@@ -159,7 +200,9 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-[#4c3320] bg-[#261911] hover:bg-[#322116] text-[#e8d9c3] font-semibold text-sm transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Home className="w-4 h-4" />
-                <span>Новые настройки</span>
+                <span>
+                  {room.opponent === 'online' ? 'Выйти в лобби' : 'Новые настройки'}
+                </span>
               </button>
             </>
           ) : (
@@ -180,7 +223,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-[#4c3320] bg-[#261911] hover:bg-[#322116] text-[#e8d9c3] font-semibold text-sm transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Home className="w-4 h-4" />
-                <span>Меню</span>
+                <span>{room.opponent === 'online' ? 'Лобби' : 'Меню'}</span>
               </button>
             </>
           )}

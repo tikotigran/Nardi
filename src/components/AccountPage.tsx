@@ -1,0 +1,528 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { User } from 'firebase/auth';
+import {
+  ArrowLeft,
+  Award,
+  Check,
+  Flame,
+  LogIn,
+  LogOut,
+  ShieldCheck,
+  Trophy,
+  Upload,
+  UserCheck,
+  UserPlus,
+} from 'lucide-react';
+import { GameMode, PlayerAvatar, PlayerProfile } from '../game/types';
+import {
+  PRESET_AVATARS,
+  compressAvatarImage,
+} from '../services/profileService';
+import { AvatarDisplay } from './AvatarDisplay';
+import { RegistrationFormValues } from './RegistrationModal';
+
+interface AccountPageProps {
+  profile: PlayerProfile;
+  authUser: User | null;
+  authError: string | null;
+  busy: boolean;
+  onBack: () => void;
+  onSaveProfile: (updated: PlayerProfile) => void;
+  onRegisterGoogle: (values: RegistrationFormValues) => Promise<void>;
+  onSignInGoogle: () => Promise<void>;
+  onSignOutGoogle: () => Promise<void>;
+}
+
+export const AccountPage: React.FC<AccountPageProps> = ({
+  profile,
+  authUser,
+  authError,
+  busy,
+  onBack,
+  onSaveProfile,
+  onRegisterGoogle,
+  onSignInGoogle,
+  onSignOutGoogle,
+}) => {
+  const [name, setName] = useState(profile.name);
+  const [country, setCountry] = useState(profile.country);
+  const [preferredMode, setPreferredMode] = useState<GameMode>(
+    profile.preferredMode
+  );
+  const [avatar, setAvatar] = useState<PlayerAvatar>(profile.avatar);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setName(profile.name);
+    setCountry(profile.country);
+    setPreferredMode(profile.preferredMode);
+    setAvatar(profile.avatar);
+  }, [profile]);
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setUploadError('Выберите изображение (PNG, JPG или WebP)');
+      return;
+    }
+
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const dataUrl = await compressAvatarImage(file);
+      setAvatar({ type: 'custom', dataUrl });
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Не удалось загрузить изображение'
+      );
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = name.trim().slice(0, 24) || 'Игрок';
+    const trimmedCountry = country.trim().slice(0, 24);
+    onSaveProfile({
+      ...profile,
+      name: trimmedName,
+      country: trimmedCountry,
+      preferredMode,
+      avatar,
+    });
+    setSaveNotice(
+      authUser
+        ? 'Изменения сохранены в вашем облачном аккаунте.'
+        : 'Локальный профиль обновлён.'
+    );
+    window.setTimeout(() => setSaveNotice(null), 2600);
+  };
+
+  const collectFormValues = (): RegistrationFormValues => ({
+    name: name.trim().slice(0, 24) || 'Игрок',
+    country: country.trim().slice(0, 24),
+    preferredMode,
+    avatar,
+  });
+
+  const winRate =
+    profile.stats.matchesPlayed > 0
+      ? Math.round((profile.stats.wins / profile.stats.matchesPlayed) * 100)
+      : 0;
+
+  return (
+    <main
+      className="min-h-screen w-full wood-table-bg px-4 py-5 sm:px-8 sm:py-7"
+      data-testid="account-page"
+    >
+      <div className="max-w-5xl mx-auto space-y-5">
+        {/* Top Navigation Bar */}
+        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 px-4 py-3 sm:px-5 shadow-lg">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onBack}
+              data-testid="account-back-btn"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#4e3421] bg-[#241810] hover:bg-[#322116] text-xs sm:text-sm font-semibold text-[#f3ead8] transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 text-[#d4a359]" />
+              <span>В лобби</span>
+            </button>
+            <div className="min-w-0">
+              <h1 className="font-display text-xl sm:text-2xl font-bold text-[#faf2e4] truncate">
+                Страница пользователя
+              </h1>
+            </div>
+          </div>
+
+          {authUser ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onSignOutGoogle()}
+              data-testid="account-logout-btn"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] disabled:opacity-50 text-xs sm:text-sm font-semibold text-[#fca5a5] transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Выйти из аккаунта</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onSignInGoogle()}
+              data-testid="account-header-login-btn"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs sm:text-sm font-bold text-[#1a1008] transition-colors cursor-pointer"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>Войти через Google</span>
+            </button>
+          )}
+        </header>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Left Column: Account Status + Match Stats */}
+          <div className="lg:col-span-5 space-y-5">
+            {/* Account Card */}
+            <section className="rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 p-5 space-y-4 shadow-xl">
+              <div className="flex items-center gap-4">
+                <AvatarDisplay
+                  avatar={avatar}
+                  name={name || 'Игрок'}
+                  size="xl"
+                  activeRing
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-lg font-bold text-[#faf2e4] truncate">
+                    {profile.name}
+                  </div>
+                  {profile.country && (
+                    <div className="text-xs text-[#bfa98a] truncate">
+                      {profile.country}
+                    </div>
+                  )}
+                  <div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#261910] border border-[#4c3422] text-xs font-semibold text-[#e5b869] font-mono-tabular">
+                    <Trophy className="w-3.5 h-3.5" />
+                    <span>Рейтинг: {profile.rating}</span>
+                  </div>
+                </div>
+              </div>
+
+              {authUser ? (
+                <div className="rounded-xl border border-[#2d4932] bg-[#142017] p-3.5 space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#86efac]">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span>Аккаунт Google подключён</span>
+                  </div>
+                  <div className="text-xs text-[#d6e5d9] truncate">
+                    {authUser.email}
+                  </div>
+                  <p className="text-[11px] text-[#9ebaa2] leading-relaxed">
+                    Профиль, аватар и статистика матчей синхронизируются с облаком и доступны для онлайн-игры с друзьями.
+                  </p>
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void onSignOutGoogle()}
+                      data-testid="account-card-logout-btn"
+                      className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg border border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] text-xs font-semibold text-[#fca5a5] transition-colors cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Выйти из аккаунта</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-[#4c3422] bg-[#21160f] p-3.5 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#e5b869]">
+                    <UserCheck className="w-4 h-4 shrink-0" />
+                    <span>Гостевой профиль</span>
+                  </div>
+                  <p className="text-[11px] text-[#bfa98a] leading-relaxed">
+                    Зарегистрируйтесь или войдите через Google, чтобы сохранить профиль в базе данных и играть онлайн на разных устройствах.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void onRegisterGoogle(collectFormValues())
+                      }
+                      data-testid="account-register-google-btn"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] text-xs font-bold text-[#1a1008] transition-colors cursor-pointer"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Регистрация</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void onSignInGoogle()}
+                      data-testid="account-login-google-btn"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-[#5d4024] bg-[#2e1f14] hover:bg-[#3b281a] text-xs font-semibold text-[#faf2e4] transition-colors cursor-pointer"
+                    >
+                      <LogIn className="w-3.5 h-3.5 text-[#e5b869]" />
+                      <span>Войти (Google)</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {authError && (
+                <p className="text-xs text-[#fca5a5] leading-relaxed">
+                  {authError}
+                </p>
+              )}
+            </section>
+
+            {/* Full Statistics Card */}
+            <section className="rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 p-5 space-y-3.5 shadow-xl">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#faf2e4] tracking-wide">
+                  Статистика игр
+                </h2>
+                <span className="text-xs font-mono-tabular text-[#d4a359]">
+                  Винрейт {winRate}%
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="rounded-xl border border-[#382517] bg-[#140d09] p-3 text-center">
+                  <div className="font-mono-tabular text-xl font-bold text-[#faf2e4]">
+                    {profile.stats.matchesPlayed}
+                  </div>
+                  <div className="text-[11px] text-[#9f8669] mt-0.5">
+                    Матчей
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#382517] bg-[#140d09] p-3 text-center">
+                  <div className="font-mono-tabular text-xl font-bold text-[#4ade80]">
+                    {profile.stats.wins}
+                  </div>
+                  <div className="text-[11px] text-[#9f8669] mt-0.5">Побед</div>
+                </div>
+                <div className="rounded-xl border border-[#382517] bg-[#140d09] p-3 text-center">
+                  <div className="font-mono-tabular text-xl font-bold text-[#f87171]">
+                    {profile.stats.losses}
+                  </div>
+                  <div className="text-[11px] text-[#9f8669] mt-0.5">
+                    Поражений
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#382517] bg-[#140d09] p-3 text-center">
+                  <div className="font-mono-tabular text-xl font-bold text-[#e5b869]">
+                    {profile.stats.marsWins}
+                  </div>
+                  <div className="text-[11px] text-[#9f8669] mt-0.5 flex items-center justify-center gap-1">
+                    <Award className="w-3 h-3" />
+                    <span>Марсом</span>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#382517] bg-[#140d09] p-3 text-center">
+                  <div className="font-mono-tabular text-xl font-bold text-[#faf2e4]">
+                    {profile.stats.currentStreak}
+                  </div>
+                  <div className="text-[11px] text-[#9f8669] mt-0.5">Серия</div>
+                </div>
+                <div className="rounded-xl border border-[#382517] bg-[#140d09] p-3 text-center">
+                  <div className="font-mono-tabular text-xl font-bold text-[#e5b869]">
+                    {profile.stats.bestStreak}
+                  </div>
+                  <div className="text-[11px] text-[#9f8669] mt-0.5 flex items-center justify-center gap-1">
+                    <Flame className="w-3 h-3" />
+                    <span>Рекорд</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          {/* Right Column: Full Profile Customization Form */}
+          <section className="lg:col-span-7 rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 p-5 sm:p-6 shadow-xl">
+            <h2 className="font-display text-2xl font-bold text-[#faf2e4] mb-4">
+              Данные и настройки профиля
+            </h2>
+
+            <form onSubmit={handleSave} className="space-y-5">
+              {/* Avatar Upload & Preview */}
+              <div className="flex flex-wrap items-center gap-4 p-3.5 rounded-xl bg-[#241810] border border-[#3d291a]">
+                <AvatarDisplay
+                  avatar={avatar}
+                  name={name || 'Игрок'}
+                  size="xl"
+                  activeRing
+                />
+                <div className="flex-1 min-w-[180px]">
+                  <div className="text-sm font-semibold text-[#faf2e4]">
+                    Фотография или герб
+                  </div>
+                  <p className="text-xs text-[#bfa98a] mt-0.5">
+                    Отображается за игровым столом и в онлайн-комнатах
+                  </p>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleFileChange}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={uploading}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#593c26] bg-[#302015] hover:bg-[#3c281b] text-xs font-semibold text-[#f3ead8] transition-colors cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[#e5b869]" />
+                      <span>
+                        {uploading ? 'Загрузка…' : 'Загрузить фото'}
+                      </span>
+                    </button>
+                    {avatar.type === 'custom' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAvatar({ type: 'preset', id: 'crown' })
+                        }
+                        className="px-2.5 py-1.5 rounded-lg text-xs text-[#cbb699] hover:text-[#faf2e4] hover:bg-[#2d1e13] transition-colors cursor-pointer"
+                      >
+                        Сбросить
+                      </button>
+                    )}
+                  </div>
+                  {uploadError && (
+                    <p className="text-xs text-[#f87171] mt-1.5">
+                      {uploadError}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Preset Avatars Grid */}
+              <div>
+                <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-2">
+                  Коллекция аватаров
+                </div>
+                <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+                  {PRESET_AVATARS.map((item) => {
+                    const isSelected =
+                      avatar.type === 'preset' && avatar.id === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() =>
+                          setAvatar({ type: 'preset', id: item.id })
+                        }
+                        title={item.label}
+                        aria-label={`Выбрать аватар ${item.label}`}
+                        className={`flex flex-col items-center p-1 rounded-xl border transition-all cursor-pointer ${
+                          isSelected
+                            ? 'border-[#e5b869] bg-[#362315] ring-1 ring-[#e5b869]'
+                            : 'border-[#3a2618] bg-[#21160f] hover:border-[#6a482d]'
+                        }`}
+                      >
+                        <AvatarDisplay
+                          avatar={{ type: 'preset', id: item.id }}
+                          name={item.label}
+                          size="md"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Name & Country */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label
+                    htmlFor="account-name-input"
+                    className="block text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5"
+                  >
+                    Имя / Никнейм
+                  </label>
+                  <input
+                    id="account-name-input"
+                    type="text"
+                    maxLength={24}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Введите имя"
+                    data-testid="account-name-input"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] text-sm text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="account-country-input"
+                    className="block text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5"
+                  >
+                    Город / Страна
+                  </label>
+                  <input
+                    id="account-country-input"
+                    type="text"
+                    maxLength={24}
+                    value={country}
+                    onChange={(e) => setCountry(e.target.value)}
+                    placeholder="Например, Москва"
+                    data-testid="account-country-input"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] text-sm text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                  />
+                </div>
+              </div>
+
+              {/* Preferred Mode */}
+              <div>
+                <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5">
+                  Любимый режим игры
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setPreferredMode('short')}
+                    className={`px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                      preferredMode === 'short'
+                        ? 'bg-[#362215] border-[#d4a359] text-[#faf2e4]'
+                        : 'bg-[#1c130d] border-[#3d281a] text-[#bca587] hover:text-[#f3ead8]'
+                    }`}
+                  >
+                    Короткие нарды
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreferredMode('long')}
+                    className={`px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                      preferredMode === 'long'
+                        ? 'bg-[#362215] border-[#d4a359] text-[#faf2e4]'
+                        : 'bg-[#1c130d] border-[#3d281a] text-[#bca587] hover:text-[#f3ead8]'
+                    }`}
+                  >
+                    Длинные нарды
+                  </button>
+                </div>
+              </div>
+
+              {saveNotice && (
+                <div
+                  className="text-xs font-semibold text-[#86efac]"
+                  data-testid="account-save-notice"
+                >
+                  {saveNotice}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#322115]">
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="px-4 py-2.5 rounded-xl border border-[#4a311f] bg-[#241810] hover:bg-[#312016] text-sm font-semibold text-[#dfcfae] transition-colors cursor-pointer"
+                >
+                  Назад к игре
+                </button>
+                <button
+                  type="submit"
+                  data-testid="account-save-btn"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] text-sm font-bold text-[#1a1008] transition-colors cursor-pointer"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Сохранить изменения</span>
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      </div>
+    </main>
+  );
+};
