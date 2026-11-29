@@ -627,4 +627,65 @@ test('Previous round winner starts next round directly in waiting_roll (no openi
   assert.ok(rematch.boardState.openingRoll !== null);
 });
 
+test('Hard AI in Short Backgammon deterministically makes the 5-point on a (3,1) roll', () => {
+  let whiteState = createInitialGameState({
+    mode: 'short',
+    opponent: 'ai',
+    aiDifficulty: 'hard',
+  });
+  whiteState = { ...whiteState, turnPhase: 'waiting_roll', currentPlayer: 'white' };
+  whiteState = startTurnWithDice(whiteState, 3, 1);
+  const whiteMoves = chooseAITurnMoves(whiteState, 'hard');
+  const afterWhite = applyMoveSequence(whiteState, whiteMoves);
+  assert.equal(afterWhite.points[5].owner, 'white');
+  assert.equal(afterWhite.points[5].count, 2);
+
+  let blackState = createInitialGameState({
+    mode: 'short',
+    opponent: 'ai',
+    aiDifficulty: 'hard',
+  });
+  blackState = { ...blackState, turnPhase: 'waiting_roll', currentPlayer: 'black' };
+  blackState = startTurnWithDice(blackState, 3, 1);
+  const blackMoves = chooseAITurnMoves(blackState, 'hard');
+  const afterBlack = applyMoveSequence(blackState, blackMoves);
+  assert.equal(afterBlack.points[20].owner, 'black');
+  assert.equal(afterBlack.points[20].count, 2);
+});
+
+test('Hard AI in Long Narde deterministically produces valid moves and advances from head legally', () => {
+  let state = createInitialGameState({
+    mode: 'long',
+    opponent: 'ai',
+    aiDifficulty: 'hard',
+  });
+  state = { ...state, turnPhase: 'waiting_roll', currentPlayer: 'black' };
+  state = startTurnWithDice(state, 5, 3);
+  const moves1 = chooseAITurnMoves(state, 'hard');
+  const moves2 = chooseAITurnMoves(state, 'hard');
+  assert.deepEqual(moves1, moves2);
+  assert.equal(moves1.length, 2);
+  const after = applyMoveSequence(state, moves1);
+  assert.equal(after.points[12].count, 14);
+});
+
+test('createMatchRoom supports Hard AI and choosing black side against bot', () => {
+  const profile = createDefaultProfile();
+  const room = createMatchRoom({
+    mode: 'long',
+    opponent: 'ai',
+    aiDifficulty: 'hard',
+    targetScore: 3,
+    scoringMode: 'points',
+    colorChoice: 'black',
+    profile,
+  });
+
+  assert.equal(room.localSide, 'black');
+  assert.equal(room.players.black.id, profile.id);
+  assert.equal(room.players.black.isBot, false);
+  assert.equal(room.players.white.isBot, true);
+  assert.equal(room.players.white.name, 'Нард-Бот (Высокий)');
+  assert.equal(room.players.white.rating, 1720);
+});
 

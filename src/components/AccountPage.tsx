@@ -13,13 +13,12 @@ import {
   UserCheck,
   UserPlus,
 } from 'lucide-react';
-import { GameMode, PlayerAvatar, PlayerProfile } from '../game/types';
+import { PlayerAvatar, PlayerProfile } from '../game/types';
 import {
   PRESET_AVATARS,
   compressAvatarImage,
 } from '../services/profileService';
 import { AvatarDisplay } from './AvatarDisplay';
-import { RegistrationFormValues } from './RegistrationModal';
 
 interface AccountPageProps {
   profile: PlayerProfile;
@@ -28,7 +27,7 @@ interface AccountPageProps {
   busy: boolean;
   onBack: () => void;
   onSaveProfile: (updated: PlayerProfile) => void;
-  onRegisterGoogle: (values: RegistrationFormValues) => Promise<void>;
+  onRegisterGoogle: () => Promise<void>;
   onSignInGoogle: () => Promise<void>;
   onSignOutGoogle: () => Promise<void>;
 }
@@ -46,9 +45,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 }) => {
   const [name, setName] = useState(profile.name);
   const [country, setCountry] = useState(profile.country);
-  const [preferredMode, setPreferredMode] = useState<GameMode>(
-    profile.preferredMode
-  );
   const [avatar, setAvatar] = useState<PlayerAvatar>(profile.avatar);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -59,7 +55,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   useEffect(() => {
     setName(profile.name);
     setCountry(profile.country);
-    setPreferredMode(profile.preferredMode);
     setAvatar(profile.avatar);
   }, [profile]);
 
@@ -94,7 +89,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       ...profile,
       name: trimmedName,
       country: trimmedCountry,
-      preferredMode,
       avatar,
     });
     setSaveNotice(
@@ -104,13 +98,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     );
     window.setTimeout(() => setSaveNotice(null), 2600);
   };
-
-  const collectFormValues = (): RegistrationFormValues => ({
-    name: name.trim().slice(0, 24) || 'Игрок',
-    country: country.trim().slice(0, 24),
-    preferredMode,
-    avatar,
-  });
 
   const winRate =
     profile.stats.matchesPlayed > 0
@@ -233,9 +220,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() =>
-                        void onRegisterGoogle(collectFormValues())
-                      }
+                      onClick={() => void onRegisterGoogle()}
                       data-testid="account-register-google-btn"
                       className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] text-xs font-bold text-[#1a1008] transition-colors cursor-pointer"
                     >
@@ -459,37 +444,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     data-testid="account-country-input"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] text-sm text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
                   />
-                </div>
-              </div>
-
-              {/* Preferred Mode */}
-              <div>
-                <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5">
-                  Любимый режим игры
-                </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setPreferredMode('short')}
-                    className={`px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
-                      preferredMode === 'short'
-                        ? 'bg-[#362215] border-[#d4a359] text-[#faf2e4]'
-                        : 'bg-[#1c130d] border-[#3d281a] text-[#bca587] hover:text-[#f3ead8]'
-                    }`}
-                  >
-                    Короткие нарды
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreferredMode('long')}
-                    className={`px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
-                      preferredMode === 'long'
-                        ? 'bg-[#362215] border-[#d4a359] text-[#faf2e4]'
-                        : 'bg-[#1c130d] border-[#3d281a] text-[#bca587] hover:text-[#f3ead8]'
-                    }`}
-                  >
-                    Длинные нарды
-                  </button>
                 </div>
               </div>
 

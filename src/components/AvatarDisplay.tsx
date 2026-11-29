@@ -184,6 +184,12 @@ export const AvatarDisplay: React.FC<AvatarDisplayProps> = ({
   activeRing = false,
   className = '',
 }) => {
+  const [imgFailedUrl, setImgFailedUrl] = React.useState<string | null>(null);
+  const showCustomImg =
+    avatar.type === 'custom' &&
+    Boolean(avatar.dataUrl) &&
+    imgFailedUrl !== avatar.dataUrl;
+
   return (
     <div
       className={`relative shrink-0 overflow-hidden border transition-all ${SIZE_CLASSES[size]} ${
@@ -192,14 +198,16 @@ export const AvatarDisplay: React.FC<AvatarDisplayProps> = ({
           : 'border-[#5c3e26]'
       } ${className}`}
     >
-      {avatar.type === 'custom' ? (
+      {showCustomImg && avatar.type === 'custom' ? (
         <img
           src={avatar.dataUrl}
           alt={name}
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailedUrl(avatar.dataUrl)}
           className="w-full h-full object-cover"
         />
       ) : (
-        renderPresetSvg(avatar.id)
+        renderPresetSvg(avatar.type === 'preset' ? avatar.id : 'crown')
       )}
     </div>
   );

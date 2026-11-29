@@ -18,7 +18,6 @@ export function createDefaultProfile(): PlayerProfile {
     id: `player_${Math.random().toString(36).slice(2, 10)}`,
     name: 'Игрок',
     country: '',
-    preferredMode: 'short',
     avatar: { type: 'preset', id: 'crown' },
     rating: 1200,
     stats: {
@@ -55,8 +54,6 @@ export function loadPlayerProfile(): PlayerProfile {
         typeof parsed.country === 'string'
           ? parsed.country.trim().slice(0, 24)
           : '',
-      preferredMode:
-        parsed.preferredMode === 'long' ? 'long' : 'short',
       avatar: isValidAvatar(parsed.avatar) ? parsed.avatar : defaults.avatar,
       rating: typeof parsed.rating === 'number' ? parsed.rating : 1200,
       stats: {
@@ -80,7 +77,10 @@ function isValidAvatar(avatar: unknown): avatar is PlayerAvatar {
     return PRESET_AVATARS.some((p) => p.id === a.id);
   }
   if (a.type === 'custom' && typeof a.dataUrl === 'string') {
-    return a.dataUrl.startsWith('data:image/');
+    return (
+      a.dataUrl.startsWith('data:image/') ||
+      (a.dataUrl.startsWith('https://') && a.dataUrl.length <= 2048)
+    );
   }
   return false;
 }

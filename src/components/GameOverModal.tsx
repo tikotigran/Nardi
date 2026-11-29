@@ -196,11 +196,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] text-[#1a1008] font-bold text-sm transition-colors whitespace-nowrap cursor-pointer"
             >
               <Home className="w-4 h-4" />
-              <span>
-                {room.opponent === 'online'
-                  ? 'Выйти в лобби'
-                  : 'Вернуться в меню'}
-              </span>
+              <span>Выйти в лобби</span>
             </button>
           ) : isMatchOver ? (
             <>
@@ -221,9 +217,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-[#4c3320] bg-[#261911] hover:bg-[#322116] text-[#e8d9c3] font-semibold text-sm transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Home className="w-4 h-4" />
-                <span>
-                  {room.opponent === 'online' ? 'Выйти в лобби' : 'Новые настройки'}
-                </span>
+                <span>Выйти в лобби</span>
               </button>
             </>
           ) : (
@@ -244,7 +238,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-[#4c3320] bg-[#261911] hover:bg-[#322116] text-[#e8d9c3] font-semibold text-sm transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Home className="w-4 h-4" />
-                <span>{room.opponent === 'online' ? 'Лобби' : 'Меню'}</span>
+                <span>Лобби</span>
               </button>
             </>
           )}

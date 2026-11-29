@@ -1,7 +1,7 @@
 export type GameMode = 'short' | 'long';
 export type Player = 'white' | 'black';
 export type OpponentType = 'ai' | 'local' | 'online';
-export type AIDifficulty = 'easy' | 'medium';
+export type AIDifficulty = 'easy' | 'medium' | 'hard';
 export type TargetScore = 1 | 3 | 5;
 export type ScoringMode = 'wins' | 'points';
 export type TableColorChoice = 'auto' | 'white' | 'black';
@@ -35,7 +35,7 @@ export interface PlayerProfile {
   id: string;
   name: string;
   country: string;
-  preferredMode: GameMode;
+  preferredMode?: GameMode;
   avatar: PlayerAvatar;
   rating: number;
   stats: PlayerStats;

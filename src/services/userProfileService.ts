@@ -1,3 +1,4 @@
+import { User } from 'firebase/auth';
 import {
   doc,
   getDoc,
@@ -6,14 +7,13 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
-import { GameMode, PlayerAvatar, PlayerProfile } from '../game/types';
-import { PRESET_AVATARS } from './profileService';
+import { PlayerAvatar, PlayerProfile } from '../game/types';
+import { PRESET_AVATARS, createDefaultProfile } from './profileService';
 
 interface FirestoreUserDoc {
   uid: string;
   name: string;
   country: string;
-  preferredMode: GameMode;
   avatar: PlayerAvatar;
   rating: number;
   stats: PlayerProfile['stats'];
@@ -21,8 +21,12 @@ interface FirestoreUserDoc {
 
 function sanitizeAvatar(avatar: PlayerAvatar): PlayerAvatar {
   if (avatar.type === 'custom') {
-    if (avatar.dataUrl.length > 0 && avatar.dataUrl.length <= 32768) {
-      return { type: 'custom', dataUrl: avatar.dataUrl };
+    const url = avatar.dataUrl?.trim() ?? '';
+    if (
+      (url.startsWith('data:image/') && url.length <= 32768) ||
+      (url.startsWith('https://') && url.length <= 2048)
+    ) {
+      return { type: 'custom', dataUrl: url };
     }
     return { type: 'preset', id: 'crown' };
   }
@@ -46,7 +50,6 @@ function sanitizeStats(stats: PlayerProfile['stats']): PlayerProfile['stats'] {
 function sanitizeUserPayload(uid: string, profile: PlayerProfile): FirestoreUserDoc {
   const cleanName = (profile.name || 'Игрок').trim().slice(0, 24) || 'Игрок';
   const cleanCountry = (profile.country || '').trim().slice(0, 24);
-  const cleanMode: GameMode = profile.preferredMode === 'long' ? 'long' : 'short';
   const cleanRating = Math.max(
     0,
     Math.min(10000, Math.round(Number.isFinite(profile.rating) ? profile.rating : 1200))
@@ -56,10 +59,35 @@ function sanitizeUserPayload(uid: string, profile: PlayerProfile): FirestoreUser
     uid,
     name: cleanName,
     country: cleanCountry,
-    preferredMode: cleanMode,
     avatar: sanitizeAvatar(profile.avatar),
     rating: cleanRating,
     stats: sanitizeStats(profile.stats),
+  };
+}
+
+export function buildDefaultProfileFromGoogleUser(
+  user: User,
+  fallback?: PlayerProfile
+): PlayerProfile {
+  const base = fallback ?? createDefaultProfile();
+  const displayName = user.displayName?.trim() || '';
+  const emailName = user.email ? user.email.split('@')[0]?.trim() ?? '' : '';
+  const resolvedName =
+    displayName.slice(0, 24) ||
+    emailName.slice(0, 24) ||
+    (base.name && base.name !== 'Игрок' ? base.name : 'Игрок');
+
+  const photoUrl = user.photoURL?.trim() ?? '';
+  const resolvedAvatar: PlayerAvatar =
+    photoUrl.startsWith('https://') && photoUrl.length <= 2048
+      ? { type: 'custom', dataUrl: photoUrl }
+      : base.avatar;
+
+  return {
+    ...base,
+    id: user.uid,
+    name: resolvedName,
+    avatar: resolvedAvatar,
   };
 }
 
@@ -85,7 +113,6 @@ export async function fetchCloudUserProfile(
     id: uid,
     name: data.name || 'Игрок',
     country: data.country || '',
-    preferredMode: data.preferredMode === 'long' ? 'long' : 'short',
     avatar: sanitizeAvatar(data.avatar),
     rating: typeof data.rating === 'number' ? data.rating : 1200,
     stats: sanitizeStats(
@@ -128,7 +155,6 @@ export async function saveCloudUserProfile(
       await updateDoc(ref, {
         name: payload.name,
         country: payload.country,
-        preferredMode: payload.preferredMode,
         avatar: payload.avatar,
         rating: payload.rating,
         stats: payload.stats,
@@ -148,7 +174,6 @@ export async function saveCloudUserProfile(
     id: uid,
     name: payload.name,
     country: payload.country,
-    preferredMode: payload.preferredMode,
     avatar: payload.avatar,
     rating: payload.rating,
     stats: payload.stats,

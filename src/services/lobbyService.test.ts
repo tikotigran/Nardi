@@ -19,7 +19,6 @@ function makeProfile(id: string, name: string): PlayerProfile {
     id,
     name,
     country: 'RU',
-    preferredMode: 'short',
     avatar: { type: 'preset', id: 'crown' },
     rating: 1200,
     stats: {

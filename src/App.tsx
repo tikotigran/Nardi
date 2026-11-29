@@ -15,12 +15,8 @@ import { GameOverModal } from './components/GameOverModal';
 import { GameSidebar } from './components/GameSidebar';
 import { OnlineLobbyScreen } from './components/OnlineLobbyScreen';
 import { ProfileModal } from './components/ProfileModal';
-import {
-  RegistrationFormValues,
-  RegistrationModal,
-} from './components/RegistrationModal';
+import { RegistrationModal } from './components/RegistrationModal';
 import { RulesModal } from './components/RulesModal';
-import { TitleScreen } from './components/TitleScreen';
 import { WaitingOpponentOverlay } from './components/WaitingOpponentOverlay';
 import {
   signInWithGoogle,
@@ -43,12 +39,14 @@ import {
   undoLastMoveStep,
 } from './game/rules';
 import {
+  AIDifficulty,
   GameConfig,
   GameMode,
   GameState,
   LobbyTransportKind,
   MoveOption,
   MoveStep,
+  Player,
   PlayerProfile,
   RoomState,
   ScoringMode,
@@ -93,6 +91,7 @@ import {
   savePlayerProfile,
 } from './services/profileService';
 import {
+  buildDefaultProfileFromGoogleUser,
   fetchCloudUserProfile,
   saveCloudUserProfile,
 } from './services/userProfileService';
@@ -117,19 +116,16 @@ export default function App() {
   );
 
   const [lobbyConfig, setLobbyConfig] = useState<GameConfig>(() => ({
-    mode: loadPlayerProfile().preferredMode,
+    mode: 'short',
     opponent: 'ai',
     aiDifficulty: 'medium',
     targetScore: 1,
     scoringMode: 'wins',
   }));
 
-  const [screen, setScreen] = useState<
-    'title' | 'lobby' | 'playing' | 'account'
-  >(() => (getInitialAutostart() ? 'playing' : 'title'));
-  const [accountReturnScreen, setAccountReturnScreen] = useState<
-    'title' | 'lobby'
-  >('title');
+  const [screen, setScreen] = useState<'lobby' | 'playing' | 'account'>(() =>
+    getInitialAutostart() ? 'playing' : 'lobby'
+  );
 
   const [room, setRoom] = useState<RoomState>(() =>
     createMatchRoom({
@@ -149,7 +145,6 @@ export default function App() {
     getInitialAutostart()
   );
   const [cloudProfileLoaded, setCloudProfileLoaded] = useState(false);
-  const [needsCloudRegistration, setNeedsCloudRegistration] = useState(false);
   const [regBusy, setRegBusy] = useState(false);
 
   const [lobbyTables, setLobbyTables] = useState<OnlineTableDoc[]>([]);
@@ -180,16 +175,18 @@ export default function App() {
   const aiRunningTurnRef = useRef<number | null>(null);
   const recordedMatchIdRef = useRef<string | null>(null);
   const roomRef = useRef<RoomState>(room);
+  const profileRef = useRef<PlayerProfile>(profile);
   const screenRef = useRef(screen);
   const mutedRef = useRef(muted);
   const transportRef = useRef<LobbyTransportKind>(lobbyTransport);
   const onlineUnsubRef = useRef<(() => void) | null>(null);
   const activeOnlineCodeRef = useRef<string | null>(null);
   const didAutoJoinUrlRef = useRef(false);
-  const pendingRegistrationRef = useRef<RegistrationFormValues | null>(null);
+  const isSigningInRef = useRef(false);
   const closedStaleTablesRef = useRef<Set<string>>(new Set());
 
   roomRef.current = room;
+  profileRef.current = profile;
   screenRef.current = screen;
   mutedRef.current = muted;
   transportRef.current = lobbyTransport;
@@ -220,7 +217,7 @@ export default function App() {
     };
   }, [clearScheduledTimers, detachOnlineRoom]);
 
-  // Subscribe to Firebase Auth state & sync cloud user profile
+  // Subscribe to Firebase Auth state & auto-provision / sync cloud user profile
   useEffect(() => {
     let active = true;
     const fallbackTimer = window.setTimeout(() => {
@@ -238,35 +235,35 @@ export default function App() {
 
       if (!user) {
         setCloudProfileLoaded(true);
-        setNeedsCloudRegistration(false);
         return;
       }
 
-      // If registration form explicitly triggered sign-in, let handleRegisterGoogle handle persistence
-      if (pendingRegistrationRef.current) {
+      // If explicit sign-in/register call is running, it handles cloud profile fetch/creation
+      if (isSigningInRef.current) {
         return;
       }
 
       setCloudProfileLoaded(false);
       void fetchCloudUserProfile(user.uid)
-        .then((cloudProfile) => {
+        .then(async (cloudProfile) => {
           if (!active) return;
           if (cloudProfile) {
             savePlayerProfile(cloudProfile);
             setProfile(cloudProfile);
-            setLobbyConfig((prev) => ({
-              ...prev,
-              mode: cloudProfile.preferredMode,
-            }));
-            setNeedsCloudRegistration(false);
           } else {
-            setNeedsCloudRegistration(true);
+            const autoProfile = buildDefaultProfileFromGoogleUser(
+              user,
+              profileRef.current
+            );
+            const saved = await saveCloudUserProfile(user.uid, autoProfile);
+            if (!active) return;
+            savePlayerProfile(saved);
+            setProfile(saved);
           }
         })
         .catch((err) => {
           if (!active) return;
-          console.error('Failed to fetch user profile:', err);
-          setNeedsCloudRegistration(false);
+          console.error('Failed to sync user profile:', err);
         })
         .finally(() => {
           if (active) {
@@ -546,7 +543,10 @@ export default function App() {
 
   // Sync document.body.dataset.state
   useEffect(() => {
-    if (screen === 'title' || screen === 'lobby' || screen === 'account') {
+    const gating =
+      !getInitialAutostart() &&
+      (authLoading || (authUser ? !cloudProfileLoaded : !guestEntered));
+    if (gating || screen === 'lobby' || screen === 'account') {
       document.body.dataset.state = 'title';
     } else if (
       room.status === 'round_over' ||
@@ -557,7 +557,7 @@ export default function App() {
     } else {
       document.body.dataset.state = 'playing';
     }
-  }, [screen, room.status]);
+  }, [authLoading, authUser, cloudProfileLoaded, guestEntered, screen, room.status]);
 
   // Record completed match stats once when match reaches match_over
   useEffect(() => {
@@ -583,7 +583,7 @@ export default function App() {
           won: myWonMatch,
           wonByMars,
         });
-        if (authUser && !needsCloudRegistration) {
+        if (authUser) {
           void saveCloudUserProfile(authUser.uid, updated).catch((err) => {
             console.error('Failed to sync match stats to cloud profile:', err);
           });
@@ -593,7 +593,6 @@ export default function App() {
     }
   }, [
     authUser,
-    needsCloudRegistration,
     room.lastRoundResult,
     room.localSide,
     room.opponent,
@@ -646,12 +645,15 @@ export default function App() {
     []
   );
 
+  const localPlayerSide: Player = room.localSide ?? 'white';
+  const aiSide: Player = localPlayerSide === 'white' ? 'black' : 'white';
+
   const isAITurn =
     screen === 'playing' &&
     room.status === 'playing' &&
     gameState.config.opponent === 'ai' &&
     gameState.turnPhase !== 'opening_roll' &&
-    gameState.currentPlayer === 'black' &&
+    gameState.currentPlayer === aiSide &&
     !gameState.winInfo;
 
   const localOnlineSide = room.localSide ?? 'white';
@@ -724,115 +726,54 @@ export default function App() {
     selectedSource,
   ]);
 
-  const handleSignInGoogle = useCallback(async () => {
+  const authenticateWithGoogle = useCallback(async (isRegisterFlow: boolean) => {
     setAuthError(null);
     setRegBusy(true);
+    isSigningInRef.current = true;
     try {
-      await signInWithGoogle();
+      const user = await signInWithGoogle();
+      const existingCloud = await fetchCloudUserProfile(user.uid);
+      if (existingCloud) {
+        savePlayerProfile(existingCloud);
+        setProfile(existingCloud);
+      } else {
+        const autoProfile = buildDefaultProfileFromGoogleUser(
+          user,
+          profileRef.current
+        );
+        const saved = await saveCloudUserProfile(user.uid, autoProfile);
+        savePlayerProfile(saved);
+        setProfile(saved);
+      }
+      setCloudProfileLoaded(true);
+      setGuestEntered(false);
     } catch (err) {
       setAuthError(
-        err instanceof Error ? err.message : 'Не удалось войти через Google'
+        err instanceof Error
+          ? err.message
+          : isRegisterFlow
+          ? 'Не удалось завершить регистрацию через Google'
+          : 'Не удалось войти через Google'
       );
     } finally {
+      isSigningInRef.current = false;
       setRegBusy(false);
     }
   }, []);
 
-  const handleRegisterGoogle = useCallback(
-    async (values: RegistrationFormValues) => {
-      setAuthError(null);
-      setRegBusy(true);
-      pendingRegistrationRef.current = values;
-      try {
-        const user = await signInWithGoogle();
-        const existingCloud = await fetchCloudUserProfile(user.uid);
-        const mergedProfile: PlayerProfile = {
-          ...(existingCloud ?? profile),
-          id: user.uid,
-          name: values.name,
-          country: values.country,
-          preferredMode: values.preferredMode,
-          avatar: values.avatar,
-        };
-        const saved = await saveCloudUserProfile(user.uid, mergedProfile);
-        savePlayerProfile(saved);
-        setProfile(saved);
-        setLobbyConfig((prev) => ({
-          ...prev,
-          mode: saved.preferredMode,
-        }));
-        setNeedsCloudRegistration(false);
-        setCloudProfileLoaded(true);
-      } catch (err) {
-        setAuthError(
-          err instanceof Error
-            ? err.message
-            : 'Не удалось завершить регистрацию'
-        );
-      } finally {
-        pendingRegistrationRef.current = null;
-        setRegBusy(false);
-      }
-    },
-    [profile]
-  );
+  const handleSignInGoogle = useCallback(async () => {
+    await authenticateWithGoogle(false);
+  }, [authenticateWithGoogle]);
 
-  const handleCompleteCloudRegistration = useCallback(
-    async (values: RegistrationFormValues) => {
-      if (!authUser) return;
-      setAuthError(null);
-      setRegBusy(true);
-      try {
-        const nextProfile: PlayerProfile = {
-          ...profile,
-          id: authUser.uid,
-          name: values.name,
-          country: values.country,
-          preferredMode: values.preferredMode,
-          avatar: values.avatar,
-        };
-        const saved = await saveCloudUserProfile(authUser.uid, nextProfile);
-        savePlayerProfile(saved);
-        setProfile(saved);
-        setLobbyConfig((prev) => ({
-          ...prev,
-          mode: saved.preferredMode,
-        }));
-        setNeedsCloudRegistration(false);
-        setCloudProfileLoaded(true);
-      } catch (err) {
-        setAuthError(
-          err instanceof Error ? err.message : 'Не удалось сохранить профиль'
-        );
-      } finally {
-        setRegBusy(false);
-      }
-    },
-    [authUser, profile]
-  );
+  const handleRegisterGoogle = useCallback(async () => {
+    await authenticateWithGoogle(true);
+  }, [authenticateWithGoogle]);
 
-  const handleContinueAsGuest = useCallback(
-    (values: RegistrationFormValues) => {
-      setAuthError(null);
-      if (values.name && values.name !== 'Игрок') {
-        const updated: PlayerProfile = {
-          ...profile,
-          name: values.name,
-          country: values.country,
-          preferredMode: values.preferredMode,
-          avatar: values.avatar,
-        };
-        savePlayerProfile(updated);
-        setProfile(updated);
-        setLobbyConfig((prev) => ({
-          ...prev,
-          mode: updated.preferredMode,
-        }));
-      }
-      setGuestEntered(true);
-    },
-    [profile]
-  );
+  const handleContinueAsGuest = useCallback(() => {
+    setAuthError(null);
+    setGuestEntered(true);
+    setScreen('lobby');
+  }, []);
 
   const handleSignOutGoogle = useCallback(async () => {
     const currentRoom = roomRef.current;
@@ -859,7 +800,7 @@ export default function App() {
     detachOnlineRoom();
     setOnlineError(null);
     setGuestEntered(false);
-    setScreen('title');
+    setScreen('lobby');
     await signOutFirebase();
   }, [detachOnlineRoom]);
 
@@ -957,9 +898,7 @@ export default function App() {
             ? err.message
             : 'Не удалось подключиться к столу'
         );
-        if (screenRef.current === 'title') {
-          setScreen('lobby');
-        }
+        setScreen('lobby');
         void listOpenTables(lobbyTransport)
           .then((rows) => {
             setLobbyTables(rows);
@@ -999,10 +938,10 @@ export default function App() {
     if (
       !initialRoomParam ||
       authLoading ||
-      (authUser && (!cloudProfileLoaded || needsCloudRegistration)) ||
+      (authUser && !cloudProfileLoaded) ||
       (!authUser && !guestEntered) ||
       didAutoJoinUrlRef.current ||
-      screen !== 'title'
+      screen !== 'lobby'
     ) {
       return;
     }
@@ -1015,36 +954,53 @@ export default function App() {
     guestEntered,
     handleJoinLobbyTable,
     initialRoomParam,
-    needsCloudRegistration,
     screen,
   ]);
 
-  const handleStartMatch = useCallback(() => {
-    clearScheduledTimers();
-    aiRunningTurnRef.current = null;
-    recordedMatchIdRef.current = null;
-    setDiceRolling(false);
-    setSelectedSource(null);
-    detachOnlineRoom();
+  const handleStartBotMatch = useCallback(
+    (params: {
+      mode: GameMode;
+      targetScore: TargetScore;
+      scoringMode: ScoringMode;
+      colorChoice: TableColorChoice;
+      aiDifficulty: AIDifficulty;
+    }) => {
+      clearScheduledTimers();
+      aiRunningTurnRef.current = null;
+      recordedMatchIdRef.current = null;
+      setDiceRolling(false);
+      setSelectedSource(null);
+      detachOnlineRoom();
 
-    const newRoom = createMatchRoom({
-      mode: lobbyConfig.mode,
-      opponent: lobbyConfig.opponent === 'online' ? 'ai' : lobbyConfig.opponent,
-      aiDifficulty: lobbyConfig.aiDifficulty,
-      targetScore: lobbyConfig.targetScore ?? 1,
-      scoringMode: lobbyConfig.scoringMode ?? 'wins',
-      profile,
-    });
+      setLobbyConfig({
+        mode: params.mode,
+        opponent: 'ai',
+        aiDifficulty: params.aiDifficulty,
+        targetScore: params.targetScore,
+        scoringMode: params.scoringMode,
+      });
 
-    roomRef.current = newRoom;
-    setRoom(newRoom);
-    setNowMs(Date.now());
-    setScreen('playing');
+      const newRoom = createMatchRoom({
+        mode: params.mode,
+        opponent: 'ai',
+        aiDifficulty: params.aiDifficulty,
+        targetScore: params.targetScore,
+        scoringMode: params.scoringMode,
+        colorChoice: params.colorChoice,
+        profile,
+      });
 
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-  }, [clearScheduledTimers, detachOnlineRoom, lobbyConfig, profile]);
+      roomRef.current = newRoom;
+      setRoom(newRoom);
+      setNowMs(Date.now());
+      setScreen('playing');
+
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    },
+    [clearScheduledTimers, detachOnlineRoom, profile]
+  );
 
   const handleBackToMenu = useCallback(() => {
     clearScheduledTimers();
@@ -1083,10 +1039,8 @@ export default function App() {
       window.history.replaceState(null, '', window.location.pathname);
     }
 
-    if (wasOnline) {
-      setOnlineError(null);
-    }
-    setScreen(wasOnline ? 'lobby' : 'title');
+    setOnlineError(null);
+    setScreen('lobby');
   }, [clearScheduledTimers, detachOnlineRoom]);
 
   const handleNextRound = useCallback(() => {
@@ -1146,7 +1100,7 @@ export default function App() {
         ? currentRoom.localSide ?? 'white'
         : currentRoom.opponent === 'local'
         ? currentRoom.boardState.currentPlayer
-        : 'white';
+        : currentRoom.localSide ?? 'white';
     const nextRoom = surrenderCurrentRound(currentRoom, surrenderingSide);
     roomRef.current = nextRoom;
     setRoom(nextRoom);
@@ -1167,13 +1121,13 @@ export default function App() {
       savePlayerProfile(updated);
       setProfile(updated);
       setRoom((prev) => syncProfileToRoom(prev, updated));
-      if (authUser && !needsCloudRegistration) {
+      if (authUser) {
         void saveCloudUserProfile(authUser.uid, updated).catch((err) => {
           console.error('Failed to update cloud profile:', err);
         });
       }
     },
-    [authUser, needsCloudRegistration]
+    [authUser]
   );
 
   const playSoundForOption = useCallback(
@@ -1472,7 +1426,7 @@ export default function App() {
       plannedSteps.forEach((step, idx) => {
         scheduleTimer(() => {
           applyBoardUpdate((prev) => {
-            if (prev.winInfo || prev.currentPlayer !== 'black') return prev;
+            if (prev.winInfo || prev.currentPlayer !== aiSide) return prev;
             const next = applyMoveStep(prev, step);
             playSoundForStep(step, Boolean(next.winInfo));
             return next;
@@ -1482,12 +1436,13 @@ export default function App() {
 
       scheduleTimer(() => {
         applyBoardUpdate((prev) => {
-          if (prev.winInfo || prev.currentPlayer !== 'black') return prev;
+          if (prev.winInfo || prev.currentPlayer !== aiSide) return prev;
           return confirmTurn(prev);
         });
       }, initialPauseMs + 620 * plannedSteps.length + 520);
     }
   }, [
+    aiSide,
     applyBoardUpdate,
     gameState,
     isAITurn,
@@ -1499,11 +1454,7 @@ export default function App() {
 
   const showRegistrationGate =
     !getInitialAutostart() &&
-    screen === 'title' &&
-    (authLoading ||
-      (authUser
-        ? !cloudProfileLoaded || needsCloudRegistration
-        : !guestEntered));
+    (authLoading || (authUser ? !cloudProfileLoaded : !guestEntered));
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -1519,29 +1470,11 @@ export default function App() {
       }
 
       if (screen === 'account') {
-        if (e.key === 'Escape') setScreen(accountReturnScreen);
+        if (e.key === 'Escape') setScreen('lobby');
         return;
       }
 
       if (screen === 'lobby') {
-        if (e.key === 'Escape') setScreen('title');
-        return;
-      }
-
-      if (screen === 'title') {
-        if (showRegistrationGate) return;
-        if (e.key === 'Enter') {
-          if (
-            lobbyConfig.opponent === 'online' ||
-            e.target instanceof HTMLInputElement ||
-            (e.target instanceof HTMLButtonElement &&
-              e.target.dataset.start !== 'true')
-          ) {
-            return;
-          }
-          e.preventDefault();
-          handleStartMatch();
-        }
         return;
       }
 
@@ -1564,17 +1497,13 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    accountReturnScreen,
     gameState.winInfo,
     handleRollDice,
-    handleStartMatch,
     handleUndo,
-    lobbyConfig.opponent,
     profileOpen,
     room.status,
     rulesOpen,
     screen,
-    showRegistrationGate,
   ]);
 
   const whitePip = useMemo(
@@ -1620,7 +1549,15 @@ export default function App() {
     if (gameState.turnPhase === 'no_moves') return 'Нет доступных ходов';
     if (isAITurn) {
       if (gameState.turnNumber === 1 && gameState.openingRoll) {
-        return `Соперник выиграл розыгрыш (${gameState.openingRoll.blackDie} > ${gameState.openingRoll.whiteDie}) — ходит…`;
+        const aiDie =
+          aiSide === 'black'
+            ? gameState.openingRoll.blackDie
+            : gameState.openingRoll.whiteDie;
+        const humanDie =
+          aiSide === 'black'
+            ? gameState.openingRoll.whiteDie
+            : gameState.openingRoll.blackDie;
+        return `Соперник выиграл розыгрыш (${aiDie} > ${humanDie}) — ходит…`;
       }
       return 'Соперник думает…';
     }
@@ -1653,6 +1590,7 @@ export default function App() {
     }
     return 'Выберите подсвеченную шашку для хода';
   }, [
+    aiSide,
     autoRoll,
     gameState,
     isAITurn,
@@ -1673,15 +1611,12 @@ export default function App() {
     >
       {showRegistrationGate ? (
         <RegistrationModal
-          authUser={authUser}
           authLoading={authLoading || (Boolean(authUser) && !cloudProfileLoaded)}
           authError={authError}
           busy={regBusy}
-          initialProfile={profile}
           inviteRoomCode={initialRoomParam || undefined}
           onRegisterGoogle={handleRegisterGoogle}
           onSignInGoogle={handleSignInGoogle}
-          onCompleteCloudRegistration={handleCompleteCloudRegistration}
           onContinueAsGuest={handleContinueAsGuest}
         />
       ) : screen === 'account' ? (
@@ -1690,7 +1625,7 @@ export default function App() {
           authUser={authUser}
           authError={authError}
           busy={regBusy}
-          onBack={() => setScreen(accountReturnScreen)}
+          onBack={() => setScreen('lobby')}
           onSaveProfile={handleSaveProfile}
           onRegisterGoogle={handleRegisterGoogle}
           onSignInGoogle={handleSignInGoogle}
@@ -1709,37 +1644,17 @@ export default function App() {
           error={onlineError}
           nowMs={nowMs}
           defaultConfig={lobbyConfig}
-          onBackToMenu={() => {
-            setOnlineError(null);
-            setScreen('title');
-          }}
-          onOpenAccount={() => {
-            setAccountReturnScreen('lobby');
-            setScreen('account');
-          }}
-          onSignInGoogle={handleSignInGoogle}
-          onRefreshTables={handleRefreshLobbyTables}
-          onCreateTable={handleCreateLobbyTable}
-          onJoinTable={handleJoinLobbyTable}
-        />
-      ) : screen === 'title' ? (
-        <TitleScreen
-          config={lobbyConfig}
-          profile={profile}
-          authUser={authUser}
-          onChangeConfig={setLobbyConfig}
-          onStartGame={handleStartMatch}
-          onOpenLobby={() => {
-            setOnlineError(null);
-            setScreen('lobby');
+          onOpenAccount={() => setScreen('account')}
+          onOpenAuth={() => {
+            setAuthError(null);
+            setGuestEntered(false);
           }}
           onSignOutGoogle={handleSignOutGoogle}
-          onOpenAuth={() => setGuestEntered(false)}
-          onOpenAccount={() => {
-            setAccountReturnScreen('title');
-            setScreen('account');
-          }}
           onOpenRules={() => setRulesOpen(true)}
+          onRefreshTables={handleRefreshLobbyTables}
+          onCreateTable={handleCreateLobbyTable}
+          onStartBotMatch={handleStartBotMatch}
+          onJoinTable={handleJoinLobbyTable}
         />
       ) : (
         <main className="relative flex-1 min-h-0 w-full max-w-[1140px] mx-auto px-1.5 py-1.5 md:p-3 lg:max-h-[680px] lg:my-auto flex flex-col lg:flex-row items-stretch gap-1.5 md:gap-2 lg:gap-4">
@@ -1832,7 +1747,7 @@ export default function App() {
 
       <RulesModal
         open={rulesOpen}
-        initialMode={screen === 'title' ? lobbyConfig.mode : room.mode}
+        initialMode={screen === 'lobby' ? lobbyConfig.mode : room.mode}
         onClose={() => setRulesOpen(false)}
       />
 

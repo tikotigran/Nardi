@@ -29,6 +29,7 @@ export interface CreateMatchParams {
   roomCode?: string | null;
   onlineStatus?: OnlineRoomStatus;
   opponentPlayerOverride?: Partial<MatchPlayer>;
+  colorChoice?: 'auto' | 'white' | 'black';
 }
 
 export function generateRoomCode(): string {
@@ -65,12 +66,19 @@ export function isSurrenderMars(
   return opponentBorneOff > 0 && surrendererBorneOff === 0;
 }
 
+function resolvePlayerSide(choice?: 'auto' | 'white' | 'black'): Player {
+  if (choice === 'white' || choice === 'black') return choice;
+  return Math.random() < 0.5 ? 'white' : 'black';
+}
+
 export function buildMatchPlayers(
-  params: CreateMatchParams
+  params: CreateMatchParams,
+  humanSide: Player = 'white'
 ): Record<Player, MatchPlayer> {
-  const whitePlayer: MatchPlayer = {
+  const botOrOppSide: Player = humanSide === 'white' ? 'black' : 'white';
+  const humanPlayer: MatchPlayer = {
     id: params.profile.id,
-    side: 'white',
+    side: humanSide,
     name: params.profile.name || 'Игрок',
     country: params.profile.country,
     avatar: params.profile.avatar,
@@ -78,32 +86,39 @@ export function buildMatchPlayers(
     isBot: false,
   };
 
-  let blackPlayer: MatchPlayer;
+  let secondPlayer: MatchPlayer;
   if (params.opponent === 'ai') {
-    blackPlayer = {
+    secondPlayer = {
       id: `bot_${params.aiDifficulty}`,
-      side: 'black',
+      side: botOrOppSide,
       name:
         params.aiDifficulty === 'easy'
           ? 'Нард-Бот (Лёгкий)'
+          : params.aiDifficulty === 'hard'
+          ? 'Нард-Бот (Высокий)'
           : 'Нард-Бот (Средний)',
       avatar: { type: 'preset', id: 'owl' },
-      rating: params.aiDifficulty === 'easy' ? 1100 : 1380,
+      rating:
+        params.aiDifficulty === 'easy'
+          ? 1100
+          : params.aiDifficulty === 'hard'
+          ? 1720
+          : 1380,
       isBot: true,
     };
   } else if (params.opponent === 'local') {
-    blackPlayer = {
+    secondPlayer = {
       id: 'local_player_2',
-      side: 'black',
+      side: botOrOppSide,
       name: 'Игрок 2',
       avatar: { type: 'preset', id: 'knight' },
       rating: 1200,
       isBot: false,
     };
   } else {
-    blackPlayer = {
+    secondPlayer = {
       id: params.opponentPlayerOverride?.id ?? 'online_opponent',
-      side: 'black',
+      side: botOrOppSide,
       name: params.opponentPlayerOverride?.name ?? 'Соперник (Онлайн)',
       country: params.opponentPlayerOverride?.country,
       avatar: params.opponentPlayerOverride?.avatar ?? {
@@ -115,10 +130,9 @@ export function buildMatchPlayers(
     };
   }
 
-  return {
-    white: whitePlayer,
-    black: blackPlayer,
-  };
+  return humanSide === 'white'
+    ? { white: humanPlayer, black: secondPlayer }
+    : { white: secondPlayer, black: humanPlayer };
 }
 
 export function createMatchRoom(
@@ -129,6 +143,11 @@ export function createMatchRoom(
     params.opponent === 'online' && params.opponentPlayerOverride?.isBot
       ? 'ai'
       : params.opponent;
+
+  const humanSide: Player =
+    effectiveOpponent === 'ai' && params.colorChoice
+      ? resolvePlayerSide(params.colorChoice)
+      : 'white';
 
   const gameConfig: GameConfig = {
     mode: params.mode,
@@ -148,11 +167,13 @@ export function createMatchRoom(
     aiDifficulty: params.aiDifficulty,
     targetScore: params.targetScore,
     scoringMode: params.scoringMode,
-    players: buildMatchPlayers(params),
+    players: buildMatchPlayers(params, humanSide),
     scores: { white: 0, black: 0 },
     roundNumber: 1,
     lastRoundResult: null,
     nextRoundStarter: null,
+    localSide: humanSide,
+    colorChoice: params.colorChoice ?? 'white',
     boardState: createInitialGameState(gameConfig),
     turnDeadline: nowMs + DEFAULT_TURN_DURATION_SEC * 1000,
     turnDurationSec: DEFAULT_TURN_DURATION_SEC,

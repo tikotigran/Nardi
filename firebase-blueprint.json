@@ -126,10 +126,6 @@
           "type": "string",
           "maxLength": 24
         },
-        "preferredMode": {
-          "type": "string",
-          "enum": ["short", "long"]
-        },
         "avatar": {
           "type": "object"
         },
@@ -152,7 +148,6 @@
         "uid",
         "name",
         "country",
-        "preferredMode",
         "avatar",
         "rating",
         "stats",

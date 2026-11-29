@@ -349,7 +349,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#3d281a] bg-[#21160f] hover:bg-[#2d1e14] text-[#dfd1bc] font-semibold text-xs transition-colors cursor-pointer"
               >
                 <Home className="w-3.5 h-3.5 text-[#cbb699]" />
-                <span>{isOnline ? 'Лобби' : 'Меню'}</span>
+                <span>Лобби</span>
               </button>
             </div>
           </div>
@@ -420,7 +420,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
           <button
             type="button"
             onClick={onBackToMenu}
-            aria-label="Выход в меню"
+            aria-label="Выйти в лобби"
             className="p-1.5 rounded-lg border border-[#3e2919] bg-[#241810] text-[#dfd1bc]"
           >
             <Home className="w-4 h-4 text-[#cbb699]" />
