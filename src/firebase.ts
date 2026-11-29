@@ -47,11 +47,12 @@ export interface FirestoreErrorInfo {
   };
 }
 
-export function handleFirestoreError(
+export function logFirestoreError(
   error: unknown,
   operationType: OperationType,
-  path: string | null
-): never {
+  path: string | null,
+  failedPayload?: unknown
+): FirestoreErrorInfo {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -70,6 +71,19 @@ export function handleFirestoreError(
     path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
+  if (failedPayload !== undefined) {
+    console.error('Firestore Failed Payload:', failedPayload);
+  }
+  return errInfo;
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null,
+  failedPayload?: unknown
+): never {
+  const errInfo = logFirestoreError(error, operationType, path, failedPayload);
   throw new Error(JSON.stringify(errInfo));
 }
 

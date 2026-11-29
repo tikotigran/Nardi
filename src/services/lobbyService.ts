@@ -16,6 +16,7 @@ import {
 import {
   FirestoreRoomDoc,
   HOST_ONLINE_TIMEOUT_MS,
+  LocalRoomStateSnapshot,
   abandonOnlineRoom,
   buildNewOnlineRoomPayload,
   buildSanitizedPlayer,
@@ -185,10 +186,13 @@ export function joinLocalTableInMap(
   }
   const cleaned = pruneStaleLocalTables(map, nowMs);
   if (existing.hostUid === params.guestUid) {
+    if (existing.status === 'waiting') {
+      throw new Error('Нельзя войти за свой собственный стол с этого же аккаунта');
+    }
     return {
       nextMap: cleaned,
       result: {
-        kind: existing.status === 'waiting' ? 'waiting_own' : 'reconnected',
+        kind: 'reconnected',
         room: existing,
       },
     };
@@ -463,10 +467,11 @@ export async function pushTableMove(
   transport: LobbyTransportKind,
   tableId: string,
   boardState: GameState,
-  turnDeadline: number | null
+  turnDeadline: number | null,
+  localRoomState?: LocalRoomStateSnapshot
 ): Promise<void> {
   if (transport === 'firebase') {
-    return pushOnlineMove(tableId, boardState, turnDeadline);
+    return pushOnlineMove(tableId, boardState, turnDeadline, localRoomState);
   }
   const current = readLocalTableMap();
   const existing = current[tableId];
@@ -541,10 +546,11 @@ export async function pushTableNextRoundOrRematch(
 
 export async function cancelWaitingTable(
   transport: LobbyTransportKind,
-  tableId: string
+  tableId: string,
+  localRoomState?: LocalRoomStateSnapshot
 ): Promise<void> {
   if (transport === 'firebase') {
-    return deleteWaitingOnlineRoom(tableId);
+    return deleteWaitingOnlineRoom(tableId, localRoomState);
   }
   const current = readLocalTableMap();
   const nextMap = removeOrAbandonLocalTableInMap(
@@ -557,10 +563,11 @@ export async function cancelWaitingTable(
 
 export async function abandonTable(
   transport: LobbyTransportKind,
-  tableId: string
+  tableId: string,
+  localRoomState?: LocalRoomStateSnapshot
 ): Promise<void> {
   if (transport === 'firebase') {
-    return abandonOnlineRoom(tableId);
+    return abandonOnlineRoom(tableId, localRoomState);
   }
   const current = readLocalTableMap();
   const nextMap = removeOrAbandonLocalTableInMap(
@@ -573,10 +580,11 @@ export async function abandonTable(
 
 export async function pushWaitingTableHeartbeat(
   transport: LobbyTransportKind,
-  tableId: string
+  tableId: string,
+  localRoomState?: LocalRoomStateSnapshot
 ): Promise<void> {
   if (transport === 'firebase') {
-    return pushWaitingHostHeartbeat(tableId);
+    return pushWaitingHostHeartbeat(tableId, localRoomState);
   }
   const current = readLocalTableMap();
   const nextMap = touchLocalTableHeartbeatInMap(current, tableId);
@@ -585,10 +593,11 @@ export async function pushWaitingTableHeartbeat(
 
 export async function closeStaleWaitingTable(
   transport: LobbyTransportKind,
-  tableId: string
+  tableId: string,
+  localRoomState?: LocalRoomStateSnapshot
 ): Promise<void> {
   if (transport === 'firebase') {
-    return closeStaleWaitingRoom(tableId);
+    return closeStaleWaitingRoom(tableId, localRoomState);
   }
   const current = readLocalTableMap();
   const nextMap = removeOrAbandonLocalTableInMap(

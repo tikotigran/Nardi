@@ -170,3 +170,34 @@ test('pruneStaleLocalTables removes expired waiting tables without touching fres
   assert.equal(Object.keys(pruned).length, 0);
   assert.equal(pruned[table.roomCode], undefined);
 });
+
+test('joinLocalTableInMap blocks host from joining their own waiting table', () => {
+  const t0 = 1_700_000_000_000;
+  const hostProfile = makeProfile('host_1', 'Хост');
+  const { nextMap, table } = createLocalTableInMap(
+    {},
+    {
+      mode: 'short',
+      targetScore: 1,
+      scoringMode: 'wins',
+      colorChoice: 'auto',
+      profile: hostProfile,
+      hostUid: 'host_1',
+    },
+    t0
+  );
+
+  assert.throws(
+    () =>
+      joinLocalTableInMap(
+        nextMap,
+        {
+          tableId: table.roomCode,
+          profile: hostProfile,
+          guestUid: 'host_1',
+        },
+        t0 + 1000
+      ),
+    /Нельзя войти за свой собственный стол с этого же аккаунта/
+  );
+});

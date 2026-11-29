@@ -272,7 +272,6 @@ export default function App() {
   useEffect(() => {
     if (screen !== 'lobby') return;
     setLobbyLoading(true);
-    setOnlineError(null);
     setNowMs(Date.now());
     const unsub = subscribeToOpenTables(
       lobbyTransport,
@@ -311,9 +310,11 @@ export default function App() {
         !closedStaleTablesRef.current.has(table.roomCode)
       ) {
         closedStaleTablesRef.current.add(table.roomCode);
-        void closeStaleWaitingTable(lobbyTransport, table.roomCode).catch(
-          () => {}
-        );
+        void closeStaleWaitingTable(lobbyTransport, table.roomCode, {
+          hostUid: table.hostUid,
+          guestUid: table.guestUid,
+          status: table.status,
+        }).catch(() => {});
       }
     }
   }, [lobbyTables, lobbyTransport, nowMs, screen]);
@@ -330,13 +331,20 @@ export default function App() {
     if (!isHostingWaitingTable || !room.roomCode) return;
 
     const code = room.roomCode;
+    const roomSnapshot = {
+      hostUid: room.hostUid,
+      guestUid: room.guestUid,
+      status: room.status,
+    };
     const sendHeartbeat = () => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         return;
       }
-      void pushWaitingTableHeartbeat(transportRef.current, code).catch(
-        () => {}
-      );
+      void pushWaitingTableHeartbeat(
+        transportRef.current,
+        code,
+        roomSnapshot
+      ).catch(() => {});
     };
 
     const intervalId = window.setInterval(sendHeartbeat, 12_000);
@@ -348,7 +356,9 @@ export default function App() {
     };
 
     const onPageLeave = () => {
-      void cancelWaitingTable(transportRef.current, code).catch(() => {});
+      void cancelWaitingTable(transportRef.current, code, roomSnapshot).catch(
+        () => {}
+      );
     };
 
     window.addEventListener('focus', onVisibilityOrFocus);
@@ -367,6 +377,7 @@ export default function App() {
     };
   }, [
     currentActorId,
+    room.guestUid,
     room.hostUid,
     room.opponent,
     room.roomCode,
@@ -596,7 +607,12 @@ export default function App() {
             transportRef.current,
             currentRoom.roomCode,
             nextRoom.boardState,
-            nextRoom.turnDeadline
+            nextRoom.turnDeadline,
+            {
+              hostUid: currentRoom.hostUid,
+              guestUid: currentRoom.guestUid,
+              status: currentRoom.status,
+            }
           ).catch((err) => {
             console.error('Failed to push online move:', err);
           });
@@ -780,15 +796,23 @@ export default function App() {
   const handleSignOutGoogle = useCallback(async () => {
     const currentRoom = roomRef.current;
     if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
+      const roomSnapshot = {
+        hostUid: currentRoom.hostUid,
+        guestUid: currentRoom.guestUid,
+        status: currentRoom.status,
+      };
       if (currentRoom.status === 'lobby') {
         await cancelWaitingTable(
           transportRef.current,
-          currentRoom.roomCode
+          currentRoom.roomCode,
+          roomSnapshot
         ).catch(() => {});
       } else if (currentRoom.status !== 'abandoned') {
-        await abandonTable(transportRef.current, currentRoom.roomCode).catch(
-          () => {}
-        );
+        await abandonTable(
+          transportRef.current,
+          currentRoom.roomCode,
+          roomSnapshot
+        ).catch(() => {});
       }
     }
     detachOnlineRoom();
@@ -892,6 +916,9 @@ export default function App() {
             ? err.message
             : 'Не удалось подключиться к столу'
         );
+        if (screenRef.current === 'title') {
+          setScreen('lobby');
+        }
         void listOpenTables(lobbyTransport)
           .then((rows) => {
             setLobbyTables(rows);
@@ -918,7 +945,11 @@ export default function App() {
     setOnlineError(null);
     setScreen('lobby');
     if (code) {
-      await cancelWaitingTable(lobbyTransport, code).catch(() => {});
+      await cancelWaitingTable(lobbyTransport, code, {
+        hostUid: currentRoom.hostUid,
+        guestUid: currentRoom.guestUid,
+        status: currentRoom.status,
+      }).catch(() => {});
     }
   }, [detachOnlineRoom, lobbyTransport]);
 
@@ -983,15 +1014,23 @@ export default function App() {
     const currentRoom = roomRef.current;
     const wasOnline = currentRoom.opponent === 'online';
     if (wasOnline && currentRoom.roomCode) {
+      const roomSnapshot = {
+        hostUid: currentRoom.hostUid,
+        guestUid: currentRoom.guestUid,
+        status: currentRoom.status,
+      };
       if (currentRoom.status === 'lobby') {
         void cancelWaitingTable(
           transportRef.current,
-          currentRoom.roomCode
+          currentRoom.roomCode,
+          roomSnapshot
         ).catch(() => {});
       } else if (currentRoom.status !== 'abandoned') {
-        void abandonTable(transportRef.current, currentRoom.roomCode).catch(
-          () => {}
-        );
+        void abandonTable(
+          transportRef.current,
+          currentRoom.roomCode,
+          roomSnapshot
+        ).catch(() => {});
       }
     }
     detachOnlineRoom();
@@ -1003,6 +1042,9 @@ export default function App() {
       window.history.replaceState(null, '', window.location.pathname);
     }
 
+    if (wasOnline) {
+      setOnlineError(null);
+    }
     setScreen(wasOnline ? 'lobby' : 'title');
   }, [clearScheduledTimers, detachOnlineRoom]);
 

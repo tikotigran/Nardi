@@ -29,15 +29,38 @@ import {
 } from '../game/types';
 import {
   OperationType,
+  auth,
   db,
   handleFirestoreError,
+  logFirestoreError,
 } from '../firebase';
 import {
   DEFAULT_TURN_DURATION_SEC,
   generateRoomCode,
 } from './matchService';
 
-export const HOST_ONLINE_TIMEOUT_MS = 45_000;
+export const HOST_ONLINE_TIMEOUT_MS = 90_000;
+
+export interface LocalRoomStateSnapshot {
+  hostUid?: string;
+  guestUid?: string | null;
+  status?: string;
+}
+
+function logRoomWrite(
+  operation: 'setDoc' | 'updateDoc' | 'deleteDoc',
+  path: string,
+  payload: unknown,
+  localRoomState?: LocalRoomStateSnapshot
+): void {
+  console.log('[Firestore rooms diagnostic]', {
+    uid: auth.currentUser?.uid ?? null,
+    path,
+    operation,
+    payload,
+    localRoomState: localRoomState ?? null,
+  });
+}
 
 export interface FirestoreRoomDoc {
   roomId: string;
@@ -130,7 +153,20 @@ export function sanitizeAvatarForFirestore(avatar: PlayerAvatar): PlayerAvatar {
     }
     return { type: 'preset', id: 'crown' };
   }
-  return { type: 'preset', id: avatar.id || 'crown' };
+  const allowed: Record<string, true> = {
+    crown: true,
+    knight: true,
+    dice: true,
+    owl: true,
+    lion: true,
+    falcon: true,
+    lotus: true,
+    compass: true,
+  };
+  return {
+    type: 'preset',
+    id: avatar.id && allowed[avatar.id] ? avatar.id : 'crown',
+  };
 }
 
 export function buildSanitizedPlayer(
@@ -328,16 +364,23 @@ export async function createOnlineRoom(params: {
   const docPayload = buildNewOnlineRoomPayload(params);
   const roomPath = `rooms/${docPayload.roomCode}`;
   const roomRef = doc(db, 'rooms', docPayload.roomCode);
+  const payload = {
+    ...docPayload,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  logRoomWrite('setDoc', roomPath, payload, {
+    hostUid: docPayload.hostUid,
+    guestUid: docPayload.guestUid,
+    status: docPayload.status,
+  });
 
   try {
-    await setDoc(roomRef, {
-      ...docPayload,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(roomRef, payload);
     return docPayload;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, roomPath);
+    handleFirestoreError(error, OperationType.CREATE, roomPath, payload);
   }
 }
 
@@ -420,7 +463,7 @@ export async function joinOnlineRoomByCode(params: {
 
   if (existing.hostUid === params.guestUid) {
     if (existing.status === 'waiting') {
-      return { kind: 'waiting_own', room: existing };
+      throw new Error('Нельзя войти за свой собственный стол с этого же аккаунта');
     }
     return { kind: 'reconnected', room: existing };
   }
@@ -434,7 +477,11 @@ export async function joinOnlineRoomByCode(params: {
   }
 
   if (!isRoomHostOnline(existing)) {
-    await closeStaleWaitingRoom(code);
+    await closeStaleWaitingRoom(code, {
+      hostUid: existing.hostUid,
+      guestUid: existing.guestUid,
+      status: existing.status,
+    });
     throw new Error('Создатель стола вышел из сети — стол закрыт.');
   }
 
@@ -458,16 +505,24 @@ export async function joinOnlineRoomByCode(params: {
       : DEFAULT_TURN_DURATION_SEC;
   const deadline = Math.round(Date.now() + turnDurationSec * 1000);
 
+  const payload = {
+    guestUid: params.guestUid,
+    [`players.${guestSide}`]: guestPlayer,
+    status: 'playing' as const,
+    turnDeadline: deadline,
+    updatedAt: serverTimestamp(),
+  };
+
+  logRoomWrite('updateDoc', roomPath, payload, {
+    hostUid: existing.hostUid,
+    guestUid: existing.guestUid,
+    status: existing.status,
+  });
+
   try {
-    await updateDoc(roomRef, {
-      guestUid: params.guestUid,
-      [`players.${guestSide}`]: guestPlayer,
-      status: 'playing',
-      turnDeadline: deadline,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(roomRef, payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, roomPath);
+    handleFirestoreError(error, OperationType.UPDATE, roomPath, payload);
   }
 
   return {
@@ -515,18 +570,23 @@ export function subscribeToOnlineRoom(
 export async function pushOnlineMove(
   roomCode: string,
   boardState: GameState,
-  turnDeadline: number | null
+  turnDeadline: number | null,
+  localRoomState?: LocalRoomStateSnapshot
 ): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
+  const payload = {
+    boardState: sanitizeBoardStateForFirestore(boardState),
+    turnDeadline: turnDeadline === null ? null : Math.round(turnDeadline),
+    updatedAt: serverTimestamp(),
+  };
+
+  logRoomWrite('updateDoc', roomPath, payload, localRoomState);
+
   try {
-    await updateDoc(doc(db, 'rooms', cleanCode), {
-      boardState: sanitizeBoardStateForFirestore(boardState),
-      turnDeadline: turnDeadline === null ? null : Math.round(turnDeadline),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'rooms', cleanCode), payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, roomPath);
+    handleFirestoreError(error, OperationType.UPDATE, roomPath, payload);
   }
 }
 
@@ -536,23 +596,31 @@ export async function pushOnlineRoundResolution(
 ): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
+  const payload = {
+    boardState: sanitizeBoardStateForFirestore(room.boardState),
+    turnDeadline:
+      room.turnDeadline === null ? null : Math.round(room.turnDeadline),
+    status: room.status,
+    scores: {
+      white: Math.round(room.scores.white),
+      black: Math.round(room.scores.black),
+    },
+    lastRoundResult: room.lastRoundResult
+      ? { ...room.lastRoundResult }
+      : null,
+    updatedAt: serverTimestamp(),
+  };
+
+  logRoomWrite('updateDoc', roomPath, payload, {
+    hostUid: room.hostUid,
+    guestUid: room.guestUid,
+    status: room.status,
+  });
+
   try {
-    await updateDoc(doc(db, 'rooms', cleanCode), {
-      boardState: sanitizeBoardStateForFirestore(room.boardState),
-      turnDeadline:
-        room.turnDeadline === null ? null : Math.round(room.turnDeadline),
-      status: room.status,
-      scores: {
-        white: Math.round(room.scores.white),
-        black: Math.round(room.scores.black),
-      },
-      lastRoundResult: room.lastRoundResult
-        ? { ...room.lastRoundResult }
-        : null,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'rooms', cleanCode), payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, roomPath);
+    handleFirestoreError(error, OperationType.UPDATE, roomPath, payload);
   }
 }
 
@@ -562,28 +630,40 @@ export async function pushOnlineNextRoundOrRematch(
 ): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
+  const payload = {
+    status: 'playing' as const,
+    scores: {
+      white: Math.round(room.scores.white),
+      black: Math.round(room.scores.black),
+    },
+    roundNumber: Math.round(room.roundNumber),
+    lastRoundResult: null,
+    boardState: sanitizeBoardStateForFirestore(room.boardState),
+    turnDeadline:
+      room.turnDeadline === null ? null : Math.round(room.turnDeadline),
+    updatedAt: serverTimestamp(),
+  };
+
+  logRoomWrite('updateDoc', roomPath, payload, {
+    hostUid: room.hostUid,
+    guestUid: room.guestUid,
+    status: room.status,
+  });
+
   try {
-    await updateDoc(doc(db, 'rooms', cleanCode), {
-      status: 'playing',
-      scores: {
-        white: Math.round(room.scores.white),
-        black: Math.round(room.scores.black),
-      },
-      roundNumber: Math.round(room.roundNumber),
-      lastRoundResult: null,
-      boardState: sanitizeBoardStateForFirestore(room.boardState),
-      turnDeadline:
-        room.turnDeadline === null ? null : Math.round(room.turnDeadline),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'rooms', cleanCode), payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, roomPath);
+    handleFirestoreError(error, OperationType.UPDATE, roomPath, payload);
   }
 }
 
-export async function deleteWaitingOnlineRoom(roomCode: string): Promise<void> {
+export async function deleteWaitingOnlineRoom(
+  roomCode: string,
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
+  logRoomWrite('deleteDoc', roomPath, null, localRoomState);
   try {
     await deleteDoc(doc(db, 'rooms', cleanCode));
   } catch (error) {
@@ -591,36 +671,57 @@ export async function deleteWaitingOnlineRoom(roomCode: string): Promise<void> {
   }
 }
 
-export async function abandonOnlineRoom(roomCode: string): Promise<void> {
+export async function abandonOnlineRoom(
+  roomCode: string,
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
+  const roomPath = `rooms/${cleanCode}`;
+  const payload = {
+    status: 'abandoned' as const,
+    turnDeadline: null,
+    updatedAt: serverTimestamp(),
+  };
+
+  logRoomWrite('updateDoc', roomPath, payload, localRoomState);
+
   try {
-    await updateDoc(doc(db, 'rooms', cleanCode), {
-      status: 'abandoned',
-      turnDeadline: null,
-      updatedAt: serverTimestamp(),
-    });
-  } catch {
-    // Best-effort cleanup when leaving an online table
+    await updateDoc(doc(db, 'rooms', cleanCode), payload);
+  } catch (error) {
+    logFirestoreError(error, OperationType.UPDATE, roomPath, payload);
   }
 }
 
-export async function pushWaitingHostHeartbeat(roomCode: string): Promise<void> {
+export async function pushWaitingHostHeartbeat(
+  roomCode: string,
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
+  const roomPath = `rooms/${cleanCode}`;
+  const payload = {
+    hostLastSeenMs: Date.now(),
+    updatedAt: serverTimestamp(),
+  };
+
+  logRoomWrite('updateDoc', roomPath, payload, localRoomState);
+
   try {
-    await updateDoc(doc(db, 'rooms', cleanCode), {
-      hostLastSeenMs: Date.now(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch {
-    // Best-effort presence heartbeat
+    await updateDoc(doc(db, 'rooms', cleanCode), payload);
+  } catch (error) {
+    logFirestoreError(error, OperationType.UPDATE, roomPath, payload);
   }
 }
 
-export async function closeStaleWaitingRoom(roomCode: string): Promise<void> {
+export async function closeStaleWaitingRoom(
+  roomCode: string,
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
+  const roomPath = `rooms/${cleanCode}`;
+  logRoomWrite('deleteDoc', roomPath, null, localRoomState);
   try {
     await deleteDoc(doc(db, 'rooms', cleanCode));
-  } catch {
-    // Best-effort stale table cleanup
+  } catch (error) {
+    logFirestoreError(error, OperationType.DELETE, roomPath);
   }
 }
