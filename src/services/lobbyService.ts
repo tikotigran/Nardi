@@ -15,17 +15,21 @@ import {
 } from '../game/types';
 import {
   FirestoreRoomDoc,
+  HOST_ONLINE_TIMEOUT_MS,
   abandonOnlineRoom,
   buildNewOnlineRoomPayload,
   buildSanitizedPlayer,
+  closeStaleWaitingRoom,
   createOnlineRoom,
   deleteWaitingOnlineRoom,
   getOppositeSide,
+  isRoomHostOnline,
   joinOnlineRoomByCode,
   listOpenOnlineRooms,
   pushOnlineMove,
   pushOnlineNextRoundOrRematch,
   pushOnlineRoundResolution,
+  pushWaitingHostHeartbeat,
   subscribeToOnlineRoom,
   subscribeToOpenOnlineRooms,
 } from './onlineRoomService';
@@ -35,7 +39,7 @@ export type OnlineTableDoc = FirestoreRoomDoc;
 const LOCAL_TABLES_KEY = 'narde_lobby_tables_v1';
 const TAB_ACTOR_KEY = 'narde_tab_actor_v1';
 const BROADCAST_CHANNEL_NAME = 'narde_lobby_channel_v1';
-const WAITING_TTL_MS = 30 * 60 * 1000;
+const WAITING_TTL_MS = HOST_ONLINE_TIMEOUT_MS;
 const ABANDONED_TTL_MS = 2 * 60 * 1000;
 
 export function isFirebaseConfigured(): boolean {
@@ -76,9 +80,15 @@ export function getSessionActorId(authUser: User | null): string {
 
 export function filterOpenTablesByMode(
   tables: OnlineTableDoc[],
-  filter: LobbyModeFilter
+  filter: LobbyModeFilter,
+  nowMs: number = Date.now()
 ): OnlineTableDoc[] {
-  const open = tables.filter((t) => t.status === 'waiting' && t.guestUid === null);
+  const open = tables.filter(
+    (t) =>
+      t.status === 'waiting' &&
+      t.guestUid === null &&
+      isRoomHostOnline(t, nowMs)
+  );
   const sorted = [...open].sort(
     (a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0)
   );
@@ -97,7 +107,8 @@ export function pruneStaleLocalTables(
 ): LocalTableMap {
   const next: LocalTableMap = {};
   for (const [id, table] of Object.entries(map)) {
-    const updated = table.updatedAtMs ?? table.createdAtMs ?? nowMs;
+    const updated =
+      table.hostLastSeenMs ?? table.updatedAtMs ?? table.createdAtMs ?? nowMs;
     if (table.status === 'waiting' && nowMs - updated > WAITING_TTL_MS) {
       continue;
     }
@@ -132,6 +143,7 @@ export function createLocalTableInMap(
       hostUid: params.hostUid,
       isPublic: true,
     }),
+    hostLastSeenMs: nowMs,
     createdAtMs: nowMs,
     updatedAtMs: nowMs,
   };
@@ -157,14 +169,21 @@ export function joinLocalTableInMap(
   nextMap: LocalTableMap;
   result: { kind: 'joined' | 'reconnected' | 'waiting_own'; room: OnlineTableDoc };
 } {
-  const cleaned = pruneStaleLocalTables(map, nowMs);
-  const existing = cleaned[params.tableId];
+  const existing = map[params.tableId];
   if (!existing) {
     throw new Error('Этот стол уже закрыт или удалён.');
   }
   if (existing.status === 'abandoned') {
     throw new Error('Этот стол уже закрыт.');
   }
+  if (
+    existing.status === 'waiting' &&
+    existing.hostUid !== params.guestUid &&
+    !isRoomHostOnline(existing, nowMs)
+  ) {
+    throw new Error('Создатель стола вышел из сети — стол закрыт.');
+  }
+  const cleaned = pruneStaleLocalTables(map, nowMs);
   if (existing.hostUid === params.guestUid) {
     return {
       nextMap: cleaned,
@@ -236,6 +255,23 @@ export function removeOrAbandonLocalTableInMap(
       ...existing,
       status: 'abandoned',
       turnDeadline: null,
+      updatedAtMs: nowMs,
+    },
+  };
+}
+
+export function touchLocalTableHeartbeatInMap(
+  map: LocalTableMap,
+  tableId: string,
+  nowMs: number = Date.now()
+): LocalTableMap {
+  const existing = map[tableId];
+  if (!existing || existing.status !== 'waiting') return map;
+  return {
+    ...map,
+    [tableId]: {
+      ...existing,
+      hostLastSeenMs: nowMs,
       updatedAtMs: nowMs,
     },
   };
@@ -388,13 +424,21 @@ export async function joinLobbyTable(params: {
   }
 
   const current = readLocalTableMap();
-  const { nextMap, result } = joinLocalTableInMap(current, {
-    tableId: params.tableId,
-    profile: params.profile,
-    guestUid: params.guestUid,
-  });
-  writeLocalTableMap(nextMap);
-  return result;
+  try {
+    const { nextMap, result } = joinLocalTableInMap(current, {
+      tableId: params.tableId,
+      profile: params.profile,
+      guestUid: params.guestUid,
+    });
+    writeLocalTableMap(nextMap);
+    return result;
+  } catch (err) {
+    const pruned = pruneStaleLocalTables(current);
+    if (Object.keys(pruned).length !== Object.keys(current).length) {
+      writeLocalTableMap(pruned);
+    }
+    throw err;
+  }
 }
 
 export function subscribeToTable(
@@ -523,6 +567,34 @@ export async function abandonTable(
     current,
     tableId,
     'abandon_active'
+  );
+  writeLocalTableMap(nextMap);
+}
+
+export async function pushWaitingTableHeartbeat(
+  transport: LobbyTransportKind,
+  tableId: string
+): Promise<void> {
+  if (transport === 'firebase') {
+    return pushWaitingHostHeartbeat(tableId);
+  }
+  const current = readLocalTableMap();
+  const nextMap = touchLocalTableHeartbeatInMap(current, tableId);
+  writeLocalTableMap(nextMap);
+}
+
+export async function closeStaleWaitingTable(
+  transport: LobbyTransportKind,
+  tableId: string
+): Promise<void> {
+  if (transport === 'firebase') {
+    return closeStaleWaitingRoom(tableId);
+  }
+  const current = readLocalTableMap();
+  const nextMap = removeOrAbandonLocalTableInMap(
+    current,
+    tableId,
+    'delete_waiting'
   );
   writeLocalTableMap(nextMap);
 }

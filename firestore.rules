@@ -64,51 +64,25 @@ service cloud.firestore {
     function isValidBoardState(b) {
       return b is map
         && b.keys().hasAll([
-          'config',
           'points',
           'bar',
           'borneOff',
           'currentPlayer',
           'turnPhase',
-          'dice',
-          'diceSlots',
-          'isFirstTurnForPlayer',
-          'headMovesThisTurn',
-          'undoStack',
-          'turnNumber',
-          'lastMove',
-          'winInfo'
+          'turnNumber'
         ])
-        && b.keys().hasOnly([
-          'config',
-          'points',
-          'bar',
-          'borneOff',
-          'currentPlayer',
-          'turnPhase',
-          'dice',
-          'diceSlots',
-          'isFirstTurnForPlayer',
-          'headMovesThisTurn',
-          'undoStack',
-          'turnNumber',
-          'lastMove',
-          'winInfo'
-        ])
-        && b.config is map
         && b.points is list && b.points.size() == 25 && b.points[0] is map
         && b.bar is map && b.bar.white is int && b.bar.black is int
         && b.borneOff is map && b.borneOff.white is int && b.borneOff.black is int
         && b.currentPlayer in ['white', 'black']
         && b.turnPhase in ['waiting_roll', 'moving', 'no_moves', 'game_over']
-        && (b.dice == null || (b.dice is list && b.dice.size() == 2 && b.dice[0] is int && b.dice[1] is int))
-        && b.diceSlots is list && b.diceSlots.size() <= 4 && (b.diceSlots.size() == 0 || b.diceSlots[0] is map)
-        && b.isFirstTurnForPlayer is map
-        && b.headMovesThisTurn is int && b.headMovesThisTurn >= 0 && b.headMovesThisTurn <= 4
-        && b.undoStack is list && b.undoStack.size() <= 4 && (b.undoStack.size() == 0 || b.undoStack[0] is map)
+        && (!('dice' in b) || b.dice == null || (b.dice is list && b.dice.size() == 2 && b.dice[0] is int && b.dice[1] is int))
+        && (!('diceSlots' in b) || (b.diceSlots is list && b.diceSlots.size() <= 4))
+        && (!('headMovesThisTurn' in b) || (b.headMovesThisTurn is int && b.headMovesThisTurn >= 0 && b.headMovesThisTurn <= 4))
+        && (!('undoStack' in b) || (b.undoStack is list && b.undoStack.size() <= 16))
         && b.turnNumber is int && b.turnNumber >= 1
-        && (b.lastMove == null || b.lastMove is map)
-        && (b.winInfo == null || b.winInfo is map);
+        && (!('lastMove' in b) || b.lastMove == null || b.lastMove is map)
+        && (!('winInfo' in b) || b.winInfo == null || b.winInfo is map);
     }
 
     function isValidOnlineRoom(data, roomCode) {
@@ -117,9 +91,6 @@ service cloud.firestore {
           'roomCode',
           'hostUid',
           'guestUid',
-          'hostSide',
-          'colorChoice',
-          'isPublic',
           'status',
           'mode',
           'targetScore',
@@ -127,9 +98,7 @@ service cloud.firestore {
           'players',
           'scores',
           'roundNumber',
-          'lastRoundResult',
           'boardState',
-          'turnDeadline',
           'turnDurationSec',
           'createdAt',
           'updatedAt'
@@ -153,6 +122,7 @@ service cloud.firestore {
           'boardState',
           'turnDeadline',
           'turnDurationSec',
+          'hostLastSeenMs',
           'createdAt',
           'updatedAt'
         ])
@@ -160,9 +130,9 @@ service cloud.firestore {
         && data.roomCode == roomCode
         && isValidId(data.hostUid)
         && (data.guestUid == null || isValidId(data.guestUid))
-        && data.hostSide in ['white', 'black']
-        && data.colorChoice in ['auto', 'white', 'black']
-        && data.isPublic is bool
+        && (!('hostSide' in data) || data.hostSide in ['white', 'black'])
+        && (!('colorChoice' in data) || data.colorChoice in ['auto', 'white', 'black'])
+        && (!('isPublic' in data) || data.isPublic is bool)
         && data.status in ['waiting', 'playing', 'round_over', 'match_over', 'abandoned']
         && data.mode in ['short', 'long']
         && data.targetScore in [1, 3, 5]
@@ -174,10 +144,11 @@ service cloud.firestore {
         && isValidPlayerEntry(data.players.black, 'black')
         && isValidScores(data.scores)
         && data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 50
-        && (data.lastRoundResult == null || data.lastRoundResult is map)
+        && (!('lastRoundResult' in data) || data.lastRoundResult == null || data.lastRoundResult is map)
         && isValidBoardState(data.boardState)
-        && (data.turnDeadline == null || data.turnDeadline is int)
+        && (!('turnDeadline' in data) || data.turnDeadline == null || data.turnDeadline is int)
         && data.turnDurationSec is int && data.turnDurationSec >= 15 && data.turnDurationSec <= 300
+        && (!('hostLastSeenMs' in data) || (data.hostLastSeenMs is int && data.hostLastSeenMs >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -237,9 +208,9 @@ service cloud.firestore {
       return incoming().roomId == existing().roomId
         && incoming().roomCode == existing().roomCode
         && incoming().hostUid == existing().hostUid
-        && incoming().hostSide == existing().hostSide
-        && incoming().colorChoice == existing().colorChoice
-        && incoming().isPublic == existing().isPublic
+        && (!('hostSide' in existing()) || incoming().hostSide == existing().hostSide)
+        && (!('colorChoice' in existing()) || incoming().colorChoice == existing().colorChoice)
+        && (!('isPublic' in existing()) || incoming().isPublic == existing().isPublic)
         && incoming().mode == existing().mode
         && incoming().targetScore == existing().targetScore
         && incoming().scoringMode == existing().scoringMode
@@ -284,13 +255,7 @@ service cloud.firestore {
 
     match /rooms/{roomCode} {
       allow get: if isVerifiedUser()
-        && isValidRoomCode(roomCode)
-        && (
-          resource == null
-          || existing().status == 'waiting'
-          || existing().hostUid == request.auth.uid
-          || existing().guestUid == request.auth.uid
-        );
+        && isValidRoomCode(roomCode);
 
       allow list: if isVerifiedUser()
         && (
@@ -314,14 +279,33 @@ service cloud.firestore {
         && isValidOnlineRoom(incoming(), roomCode)
         && immutableRoomFieldsUnchanged()
         && (
-          // Action: Guest joins a waiting table
+          // Action: Host sends presence heartbeat while waiting for opponent
           (
+            existing().hostUid == request.auth.uid
+            && existing().status == 'waiting'
+            && existing().guestUid == null
+            && incoming().guestUid == null
+            && incoming().status == 'waiting'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hostLastSeenMs', 'updatedAt'])
+          )
+          // Action: Guest joins a waiting table while host is still online
+          || (
             existing().status == 'waiting'
             && existing().guestUid == null
             && incoming().guestUid == request.auth.uid
             && request.auth.uid != existing().hostUid
             && incoming().status == 'playing'
+            && request.time <= existing().updatedAt + duration.value(50, 's')
             && incoming().diff(existing()).affectedKeys().hasOnly(['guestUid', 'players', 'status', 'turnDeadline', 'updatedAt'])
+          )
+          // Action: Close a stale waiting table whose host went offline (>45s without heartbeat)
+          || (
+            existing().status == 'waiting'
+            && existing().guestUid == null
+            && incoming().guestUid == null
+            && incoming().status == 'abandoned'
+            && request.time > existing().updatedAt + duration.value(45, 's')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'turnDeadline', 'updatedAt'])
           )
           // Action: Active move / dice roll / turn update by participant
           || (

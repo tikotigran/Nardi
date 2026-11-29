@@ -74,6 +74,9 @@
         "turnDurationSec": {
           "type": "integer"
         },
+        "hostLastSeenMs": {
+          "type": "integer"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

@@ -57,6 +57,7 @@ import {
   OnlineTableDoc,
   abandonTable,
   cancelWaitingTable,
+  closeStaleWaitingTable,
   createLobbyTable,
   getLobbyTransportKind,
   getSessionActorId,
@@ -65,6 +66,7 @@ import {
   pushTableMove,
   pushTableNextRoundOrRematch,
   pushTableRoundResolution,
+  pushWaitingTableHeartbeat,
   subscribeToOpenTables,
   subscribeToTable,
 } from './services/lobbyService';
@@ -78,6 +80,7 @@ import {
 } from './services/matchService';
 import {
   firestoreDocToRoomState,
+  isRoomHostOnline,
   normalizeRoomCode,
 } from './services/onlineRoomService';
 import {
@@ -180,6 +183,7 @@ export default function App() {
   const activeOnlineCodeRef = useRef<string | null>(null);
   const didAutoJoinUrlRef = useRef(false);
   const pendingRegistrationRef = useRef<RegistrationFormValues | null>(null);
+  const closedStaleTablesRef = useRef<Set<string>>(new Set());
 
   roomRef.current = room;
   screenRef.current = screen;
@@ -269,10 +273,12 @@ export default function App() {
     if (screen !== 'lobby') return;
     setLobbyLoading(true);
     setOnlineError(null);
+    setNowMs(Date.now());
     const unsub = subscribeToOpenTables(
       lobbyTransport,
       (tables) => {
         setLobbyTables(tables);
+        setNowMs(Date.now());
         setLobbyLoading(false);
       },
       (err) => {
@@ -285,10 +291,88 @@ export default function App() {
         );
       }
     );
+    const tickId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 5000);
     return () => {
       unsub();
+      window.clearInterval(tickId);
     };
   }, [screen, lobbyTransport]);
+
+  // Auto-close stale waiting tables whose creator went offline
+  useEffect(() => {
+    if (screen !== 'lobby' || lobbyTables.length === 0) return;
+    for (const table of lobbyTables) {
+      if (
+        table.status === 'waiting' &&
+        table.guestUid === null &&
+        !isRoomHostOnline(table, nowMs) &&
+        !closedStaleTablesRef.current.has(table.roomCode)
+      ) {
+        closedStaleTablesRef.current.add(table.roomCode);
+        void closeStaleWaitingTable(lobbyTransport, table.roomCode).catch(
+          () => {}
+        );
+      }
+    }
+  }, [lobbyTables, lobbyTransport, nowMs, screen]);
+
+  // Host presence heartbeat & tab-close cleanup while waiting for opponent
+  useEffect(() => {
+    const isHostingWaitingTable =
+      screen === 'playing' &&
+      room.opponent === 'online' &&
+      room.status === 'lobby' &&
+      Boolean(room.roomCode) &&
+      room.hostUid === currentActorId;
+
+    if (!isHostingWaitingTable || !room.roomCode) return;
+
+    const code = room.roomCode;
+    const sendHeartbeat = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+      }
+      void pushWaitingTableHeartbeat(transportRef.current, code).catch(
+        () => {}
+      );
+    };
+
+    const intervalId = window.setInterval(sendHeartbeat, 12_000);
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat();
+      }
+    };
+
+    const onPageLeave = () => {
+      void cancelWaitingTable(transportRef.current, code).catch(() => {});
+    };
+
+    window.addEventListener('focus', onVisibilityOrFocus);
+    window.addEventListener('online', sendHeartbeat);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('pagehide', onPageLeave);
+    window.addEventListener('beforeunload', onPageLeave);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      window.removeEventListener('online', sendHeartbeat);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('pagehide', onPageLeave);
+      window.removeEventListener('beforeunload', onPageLeave);
+    };
+  }, [
+    currentActorId,
+    room.hostUid,
+    room.opponent,
+    room.roomCode,
+    room.status,
+    screen,
+  ]);
 
   const attachOnlineRoom = useCallback(
     (code: string, actorId: string, transport: LobbyTransportKind) => {
@@ -808,6 +892,12 @@ export default function App() {
             ? err.message
             : 'Не удалось подключиться к столу'
         );
+        void listOpenTables(lobbyTransport)
+          .then((rows) => {
+            setLobbyTables(rows);
+            setNowMs(Date.now());
+          })
+          .catch(() => {});
       } finally {
         setOnlineBusy(false);
       }
@@ -1407,6 +1497,7 @@ export default function App() {
           loadingTables={lobbyLoading}
           busy={onlineBusy}
           error={onlineError}
+          nowMs={nowMs}
           defaultConfig={lobbyConfig}
           onBackToMenu={() => {
             setOnlineError(null);

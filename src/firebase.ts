@@ -85,7 +85,9 @@ async function testConnection() {
     }
   }
 }
-void testConnection();
+if (typeof window !== 'undefined') {
+  void testConnection();
+}
 
 export function subscribeToAuth(
   callback: (user: User | null) => void

@@ -34,6 +34,7 @@ interface OnlineLobbyScreenProps {
   loadingTables: boolean;
   busy: boolean;
   error: string | null;
+  nowMs?: number;
   defaultConfig: GameConfig;
   onBackToMenu: () => void;
   onOpenAccount: () => void;
@@ -75,6 +76,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   loadingTables,
   busy,
   error,
+  nowMs,
   defaultConfig,
   onBackToMenu,
   onOpenAccount,
@@ -96,8 +98,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   const [newColor, setNewColor] = useState<TableColorChoice>('auto');
 
   const visibleTables = useMemo(
-    () => filterOpenTablesByMode(tables, filter),
-    [tables, filter]
+    () => filterOpenTablesByMode(tables, filter, nowMs ?? Date.now()),
+    [tables, filter, nowMs]
   );
 
   const handleOpenCreate = () => {
