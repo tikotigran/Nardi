@@ -185,6 +185,14 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             <div className="text-[11px] text-[#91785b]">
               {formatLabel}
             </div>
+            {isOnline && room.roomCode && (
+              <div
+                className="mt-0.5 font-mono-tabular text-[11px] font-semibold tracking-wider text-[#d4a359]"
+                data-testid="sidebar-room-code"
+              >
+                Стол {room.roomCode}
+              </div>
+            )}
           </div>
 
           {/* Series Score */}

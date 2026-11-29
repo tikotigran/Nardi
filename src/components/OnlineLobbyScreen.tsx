@@ -322,8 +322,16 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         </div>
                       </div>
 
-                      <div className="text-right text-xs text-[#d4a359] font-semibold shrink-0 whitespace-nowrap">
-                        {hostSide === 'white' ? 'Играет белыми' : 'Играет чёрными'}
+                      <div className="text-right shrink-0 whitespace-nowrap">
+                        <div className="text-xs text-[#d4a359] font-semibold">
+                          {hostSide === 'white' ? 'Играет белыми' : 'Играет чёрными'}
+                        </div>
+                        <div
+                          className="mt-1 font-mono-tabular text-[11px] font-semibold tracking-wider text-[#bfa98a]"
+                          data-testid="table-room-code"
+                        >
+                          Стол {table.roomCode}
+                        </div>
                       </div>
                     </div>
 

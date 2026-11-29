@@ -1,5 +1,5 @@
-import React from 'react';
-import { Loader2, LogOut, UserRoundSearch } from 'lucide-react';
+import React, { useState } from 'react';
+import { Check, Copy, Loader2, LogOut, UserRoundSearch } from 'lucide-react';
 import { Player, RoomState } from '../game/types';
 import { AvatarDisplay } from './AvatarDisplay';
 
@@ -12,6 +12,7 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
   room,
   onCancelWaiting,
 }) => {
+  const [copied, setCopied] = useState(false);
   const localSide: Player = room.localSide ?? 'white';
   const oppSide: Player = localSide === 'white' ? 'black' : 'white';
   const me = room.players[localSide];
@@ -22,6 +23,19 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
       : `До ${room.targetScore} (${
           room.scoringMode === 'wins' ? 'по победам' : 'обычная / марс'
         })`;
+
+  const handleCopyCode = async () => {
+    if (!room.roomCode || typeof navigator === 'undefined' || !navigator.clipboard) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(room.roomCode);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
 
   return (
     <div
@@ -42,6 +56,43 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
             {formatLabel}
           </p>
         </div>
+
+        {room.roomCode && (
+          <div
+            className="flex items-center justify-between gap-3 rounded-xl border border-[#4a321e] bg-[#140d09] px-4 py-2.5"
+            data-testid="waiting-room-code-box"
+          >
+            <div className="text-left min-w-0">
+              <div className="text-[11px] text-[#9c8467]">
+                Номер стола (референс)
+              </div>
+              <div
+                className="font-mono-tabular text-base sm:text-lg font-bold tracking-wider text-[#f3ead8]"
+                data-testid="waiting-room-code"
+              >
+                {room.roomCode}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCopyCode()}
+              data-testid="copy-room-code-btn"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#4c3320] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#ecdcc4] transition-colors shrink-0 cursor-pointer"
+            >
+              {copied ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-[#4ade80]" />
+                  <span>Скопировано</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-[#d4a359]" />
+                  <span>Копировать</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
 
         {/* Two Seats Visual */}
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-xl border border-[#3a2618] bg-[#140d09] p-4">
