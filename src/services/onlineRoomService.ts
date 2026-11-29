@@ -45,6 +45,8 @@ export interface LocalRoomStateSnapshot {
   hostUid?: string;
   guestUid?: string | null;
   status?: string;
+  existingKeys?: string[];
+  hostSide?: string;
 }
 
 function logRoomWrite(
@@ -53,13 +55,19 @@ function logRoomWrite(
   payload: unknown,
   localRoomState?: LocalRoomStateSnapshot
 ): void {
-  console.log('[Firestore rooms diagnostic]', {
+  const diagnostic = {
     uid: auth.currentUser?.uid ?? null,
     path,
     operation,
     payload,
     localRoomState: localRoomState ?? null,
-  });
+  };
+  console.log('[Firestore rooms diagnostic]', diagnostic);
+  try {
+    console.log('[Firestore rooms diagnostic JSON]', JSON.stringify(diagnostic));
+  } catch {
+    // Ignore non-serializable values (e.g., FieldValue sentinels)
+  }
 }
 
 export interface FirestoreRoomDoc {
@@ -507,7 +515,7 @@ export async function joinOnlineRoomByCode(params: {
 
   const payload = {
     guestUid: params.guestUid,
-    [`players.${guestSide}`]: guestPlayer,
+    players: updatedPlayers,
     status: 'playing' as const,
     turnDeadline: deadline,
     updatedAt: serverTimestamp(),
@@ -517,6 +525,8 @@ export async function joinOnlineRoomByCode(params: {
     hostUid: existing.hostUid,
     guestUid: existing.guestUid,
     status: existing.status,
+    hostSide: existing.hostSide,
+    existingKeys: Object.keys(existing),
   });
 
   try {

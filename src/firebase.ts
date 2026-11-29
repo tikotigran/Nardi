@@ -73,6 +73,11 @@ export function logFirestoreError(
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   if (failedPayload !== undefined) {
     console.error('Firestore Failed Payload:', failedPayload);
+    try {
+      console.error('Firestore Failed Payload JSON:', JSON.stringify(failedPayload));
+    } catch {
+      // Ignore non-serializable values
+    }
   }
   return errInfo;
 }
