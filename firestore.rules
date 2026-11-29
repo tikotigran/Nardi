@@ -61,10 +61,23 @@ service cloud.firestore {
         && s.black is int && s.black >= 0 && s.black <= 100;
     }
 
+    function isValidOpeningRoll(o) {
+      return o == null || (
+        o is map
+        && o.keys().hasAll(['whiteDie', 'blackDie', 'isTie', 'attempt'])
+        && o.keys().hasOnly(['whiteDie', 'blackDie', 'isTie', 'attempt'])
+        && (o.whiteDie == null || (o.whiteDie is int && o.whiteDie >= 1 && o.whiteDie <= 6))
+        && (o.blackDie == null || (o.blackDie is int && o.blackDie >= 1 && o.blackDie <= 6))
+        && o.isTie is bool
+        && o.attempt is int && o.attempt >= 1 && o.attempt <= 100
+      );
+    }
+
     function isValidBoardState(b) {
       return b is map
         && b.currentPlayer in ['white', 'black']
-        && b.turnPhase in ['waiting_roll', 'moving', 'no_moves', 'game_over'];
+        && b.turnPhase in ['opening_roll', 'waiting_roll', 'moving', 'no_moves', 'game_over']
+        && (!('openingRoll' in b) || isValidOpeningRoll(b.openingRoll));
     }
 
     function isValidOnlineRoom(data, roomCode) {

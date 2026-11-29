@@ -1,11 +1,13 @@
 import React from 'react';
 import { DieSlot } from '../game/types';
 
-interface DiceFaceProps {
+export interface DiceFaceProps {
   value: number;
-  used: boolean;
-  rolling: boolean;
+  used?: boolean;
+  rolling?: boolean;
   compact?: boolean;
+  onBoard?: boolean;
+  tiltClass?: string;
 }
 
 const PIP_POSITIONS: Record<number, [number, number][]> = {
@@ -42,29 +44,46 @@ const PIP_POSITIONS: Record<number, [number, number][]> = {
   ],
 };
 
-const DieFace: React.FC<DiceFaceProps> = ({ value, used, rolling, compact }) => {
+export const DieFace: React.FC<DiceFaceProps> = ({
+  value,
+  used = false,
+  rolling = false,
+  compact = false,
+  onBoard = false,
+  tiltClass = '',
+}) => {
   const pips = PIP_POSITIONS[value] || PIP_POSITIONS[1];
+
+  const sizeClass = onBoard
+    ? 'w-8 h-8 sm:w-9 sm:h-9 md:w-10 md:h-10'
+    : compact
+    ? 'w-8 h-8'
+    : 'w-8 h-8 sm:w-9 sm:h-9';
 
   return (
     <div
-      className={`relative rounded-lg transition-all duration-200 select-none ${
-        compact ? 'w-8 h-8' : 'w-8 h-8 sm:w-9 sm:h-9'
-      } ${rolling ? 'animate-dice-tumble' : ''} ${
+      className={`relative rounded-lg transition-all duration-200 select-none ${sizeClass} ${
+        rolling ? (onBoard ? 'animate-dice-throw-board' : 'animate-dice-tumble') : tiltClass
+      } ${
         used
-          ? 'opacity-35 scale-90 grayscale-[35%]'
+          ? 'opacity-40 scale-90 grayscale-[40%] shadow-[0_2px_4px_rgba(0,0,0,0.35)]'
+          : onBoard
+          ? 'opacity-100 scale-100 shadow-[0_6px_14px_rgba(20,10,4,0.58),0_2px_4px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.95)]'
           : 'opacity-100 scale-100 shadow-[0_4px_10px_rgba(0,0,0,0.48),inset_0_1px_1px_rgba(255,255,255,0.95)]'
       }`}
       style={{
         background:
-          'linear-gradient(145deg, #fbf7ef 0%, #ede3cf 65%, #d6c6aa 100%)',
-        border: '1px solid #b59e79',
+          'linear-gradient(145deg, #fcf8f0 0%, #efe4cf 62%, #d4c2a4 100%)',
+        border: '1px solid #8f744f',
       }}
       aria-label={`Кубик ${value}${used ? ' (использован)' : ''}`}
     >
       {pips.map(([x, y], idx) => (
         <span
           key={idx}
-          className="absolute w-1.5 h-1.5 rounded-full -translate-x-1/2 -translate-y-1/2"
+          className={`absolute rounded-full -translate-x-1/2 -translate-y-1/2 ${
+            onBoard ? 'w-1.5 h-1.5 sm:w-[7px] sm:h-[7px]' : 'w-1.5 h-1.5'
+          }`}
           style={{
             left: `${x}%`,
             top: `${y}%`,
@@ -81,50 +100,57 @@ interface DiceTrayProps {
   dice: [number, number] | null;
   diceSlots: DieSlot[];
   rolling: boolean;
+  onBoard?: boolean;
 }
 
 export const DiceTray: React.FC<DiceTrayProps> = ({
   dice,
   diceSlots,
   rolling,
+  onBoard = false,
 }) => {
   if (!dice) {
-    return (
-      <div className="flex items-center gap-1.5 text-xs text-[#bfa98a]">
-        <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-dashed border-[#6e4f34]/70 flex items-center justify-center text-[#8f7454]">
-          ?
-        </div>
-        <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-dashed border-[#6e4f34]/70 flex items-center justify-center text-[#8f7454]">
-          ?
-        </div>
-      </div>
-    );
+    return null;
   }
 
   const isDouble = dice[0] === dice[1];
 
   return (
-    <div className="flex items-center gap-2" data-testid="dice-tray">
+    <div
+      className={`inline-flex items-center ${
+        onBoard ? 'gap-2 sm:gap-2.5' : 'gap-2'
+      }`}
+      data-testid="dice-tray"
+    >
       {isDouble ? (
         <>
           <DieFace
             value={diceSlots[0]?.value ?? dice[0]}
             used={diceSlots.every((s) => s.used)}
             rolling={rolling}
+            onBoard={onBoard}
+            tiltClass={onBoard ? '-rotate-3' : ''}
           />
           <DieFace
             value={diceSlots[1]?.value ?? dice[1]}
             used={diceSlots.filter((s) => !s.used).length <= 1}
             rolling={rolling}
+            onBoard={onBoard}
+            tiltClass={onBoard ? 'rotate-3 translate-y-0.5' : ''}
           />
-          <div className="flex flex-col gap-1 pl-0.5" aria-label="Ходы дубля">
+          <div
+            className={`flex flex-col gap-1 pl-1 py-1 px-1 rounded-md ${
+              onBoard ? 'bg-[#1c1008]/65 border border-[#5f3d23]/70' : ''
+            }`}
+            aria-label="Ходы дубля"
+          >
             {diceSlots.map((slot, i) => (
               <span
                 key={i}
                 className={`w-2 h-2 rounded-full transition-opacity ${
                   slot.used
-                    ? 'bg-[#6e5640]/40'
-                    : 'bg-[#e5b869] shadow-[0_0_4px_rgba(229,184,105,0.6)]'
+                    ? 'bg-[#6e5640]/45'
+                    : 'bg-[#e5b869] shadow-[0_0_4px_rgba(229,184,105,0.75)]'
                 }`}
               />
             ))}
@@ -137,6 +163,14 @@ export const DiceTray: React.FC<DiceTrayProps> = ({
             value={slot.value}
             used={slot.used}
             rolling={rolling}
+            onBoard={onBoard}
+            tiltClass={
+              onBoard
+                ? idx === 0
+                  ? '-rotate-3'
+                  : 'rotate-2 translate-y-0.5'
+                : ''
+            }
           />
         ))
       )}

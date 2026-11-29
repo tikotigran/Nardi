@@ -13,6 +13,7 @@ import {
   TableColorChoice,
   TargetScore,
 } from '../game/types';
+import { resetOpeningTie, submitOpeningDie } from '../game/rules';
 import {
   FirestoreRoomDoc,
   HOST_ONLINE_TIMEOUT_MS,
@@ -31,6 +32,8 @@ import {
   pushOnlineNextRoundOrRematch,
   pushOnlineRoundResolution,
   pushWaitingHostHeartbeat,
+  resetOnlineOpeningTie,
+  submitOnlineOpeningDie,
   subscribeToOnlineRoom,
   subscribeToOpenOnlineRooms,
 } from './onlineRoomService';
@@ -482,6 +485,72 @@ export async function pushTableMove(
       ...existing,
       boardState,
       turnDeadline,
+      updatedAtMs: Date.now(),
+    },
+  });
+}
+
+export async function submitTableOpeningDie(
+  transport: LobbyTransportKind,
+  tableId: string,
+  side: Player,
+  dieValue: number,
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<GameState | null> {
+  if (transport === 'firebase') {
+    return submitOnlineOpeningDie(tableId, side, dieValue, localRoomState);
+  }
+  const current = readLocalTableMap();
+  const existing = current[tableId];
+  if (!existing || existing.status !== 'playing') return null;
+
+  const nextBoard = submitOpeningDie(existing.boardState, side, dieValue);
+  if (nextBoard === existing.boardState) {
+    return existing.boardState;
+  }
+
+  const nextDeadline =
+    nextBoard.turnPhase === 'moving'
+      ? Math.round(Date.now() + existing.turnDurationSec * 1000)
+      : existing.turnDeadline;
+
+  writeLocalTableMap({
+    ...current,
+    [tableId]: {
+      ...existing,
+      boardState: nextBoard,
+      turnDeadline: nextDeadline,
+      updatedAtMs: Date.now(),
+    },
+  });
+  return nextBoard;
+}
+
+export async function resetTableOpeningTie(
+  transport: LobbyTransportKind,
+  tableId: string,
+  expectedAttempt: number,
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<void> {
+  if (transport === 'firebase') {
+    return resetOnlineOpeningTie(tableId, expectedAttempt, localRoomState);
+  }
+  const current = readLocalTableMap();
+  const existing = current[tableId];
+  if (!existing || existing.status !== 'playing') return;
+  const curBoard = existing.boardState;
+  if (
+    curBoard.turnPhase !== 'opening_roll' ||
+    !curBoard.openingRoll?.isTie ||
+    (curBoard.openingRoll.attempt ?? 1) !== expectedAttempt
+  ) {
+    return;
+  }
+  writeLocalTableMap({
+    ...current,
+    [tableId]: {
+      ...existing,
+      boardState: resetOpeningTie(curBoard),
       updatedAtMs: Date.now(),
     },
   });

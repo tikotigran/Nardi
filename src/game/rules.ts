@@ -5,6 +5,7 @@ import {
   GameState,
   MoveOption,
   MoveStep,
+  OpeningRollState,
   Player,
   PointData,
   TurnSnapshot,
@@ -57,9 +58,15 @@ export function createInitialGameState(config: GameConfig): GameState {
     bar: { white: 0, black: 0 },
     borneOff: { white: 0, black: 0 },
     currentPlayer: 'white',
-    turnPhase: 'waiting_roll',
+    turnPhase: 'opening_roll',
     dice: null,
     diceSlots: [],
+    openingRoll: {
+      whiteDie: null,
+      blackDie: null,
+      isTie: false,
+      attempt: 1,
+    },
     isFirstTurnForPlayer: { white: true, black: true },
     headMovesThisTurn: 0,
     undoStack: [],
@@ -692,10 +699,133 @@ export function startTurnWithDice(
   return nextState;
 }
 
+const MAX_FAIR_UINT32 = 4294967292; // 2^32 - (2^32 % 6)
+
+function getCryptoRandomValues(
+  buf: Uint32Array<ArrayBuffer>
+): Uint32Array<ArrayBuffer> {
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+    return globalThis.crypto.getRandomValues(buf);
+  }
+  throw new Error('Web Crypto API (crypto.getRandomValues) is unavailable');
+}
+
+function drawFairDieFromUint32(initialValue?: number): number {
+  const retryBuf: Uint32Array<ArrayBuffer> = new Uint32Array(1);
+  let candidate = initialValue;
+  while (candidate === undefined || candidate >= MAX_FAIR_UINT32) {
+    getCryptoRandomValues(retryBuf);
+    candidate = retryBuf[0];
+  }
+  return (candidate % 6) + 1;
+}
+
+export function rollSingleDie(): number {
+  const buf: Uint32Array<ArrayBuffer> = new Uint32Array(2);
+  getCryptoRandomValues(buf);
+  return drawFairDieFromUint32(buf[0]);
+}
+
 export function rollDicePair(): [number, number] {
-  const d1 = Math.floor(Math.random() * 6) + 1;
-  const d2 = Math.floor(Math.random() * 6) + 1;
+  const buf: Uint32Array<ArrayBuffer> = new Uint32Array(2);
+  getCryptoRandomValues(buf);
+  const d1 = drawFairDieFromUint32(buf[0]);
+  const d2 = drawFairDieFromUint32(buf[1]);
   return [d1, d2];
+}
+
+export function resolveOpeningRollPair(
+  state: GameState,
+  whiteDie: number,
+  blackDie: number,
+  attemptOverride?: number
+): GameState {
+  const attempt = attemptOverride ?? state.openingRoll?.attempt ?? 1;
+
+  if (whiteDie === blackDie) {
+    return {
+      ...state,
+      turnPhase: 'opening_roll',
+      dice: [whiteDie, blackDie],
+      diceSlots: [],
+      openingRoll: {
+        whiteDie,
+        blackDie,
+        isTie: true,
+        attempt,
+      },
+    };
+  }
+
+  const winner: Player = whiteDie > blackDie ? 'white' : 'black';
+  const [firstDie, secondDie]: [number, number] =
+    winner === 'white' ? [whiteDie, blackDie] : [blackDie, whiteDie];
+
+  return startTurnWithDice(
+    {
+      ...state,
+      currentPlayer: winner,
+      openingRoll: {
+        whiteDie,
+        blackDie,
+        isTie: false,
+        attempt,
+      },
+    },
+    firstDie,
+    secondDie
+  );
+}
+
+export function submitOpeningDie(
+  state: GameState,
+  side: Player,
+  dieValue: number
+): GameState {
+  if (state.turnPhase !== 'opening_roll') return state;
+  const currentOpening: OpeningRollState = state.openingRoll ?? {
+    whiteDie: null,
+    blackDie: null,
+    isTie: false,
+    attempt: 1,
+  };
+  if (currentOpening.isTie) return state;
+  if (side === 'white' && currentOpening.whiteDie !== null) return state;
+  if (side === 'black' && currentOpening.blackDie !== null) return state;
+
+  const whiteDie = side === 'white' ? dieValue : currentOpening.whiteDie;
+  const blackDie = side === 'black' ? dieValue : currentOpening.blackDie;
+
+  if (whiteDie === null || blackDie === null) {
+    return {
+      ...state,
+      openingRoll: {
+        whiteDie,
+        blackDie,
+        isTie: false,
+        attempt: currentOpening.attempt,
+      },
+    };
+  }
+
+  return resolveOpeningRollPair(state, whiteDie, blackDie, currentOpening.attempt);
+}
+
+export function resetOpeningTie(state: GameState): GameState {
+  if (state.turnPhase !== 'opening_roll' || !state.openingRoll?.isTie) {
+    return state;
+  }
+  return {
+    ...state,
+    dice: null,
+    diceSlots: [],
+    openingRoll: {
+      whiteDie: null,
+      blackDie: null,
+      isTie: false,
+      attempt: (state.openingRoll.attempt ?? 1) + 1,
+    },
+  };
 }
 
 export function isTurnComplete(state: GameState): boolean {
@@ -714,6 +844,7 @@ export function confirmTurn(state: GameState): GameState {
     turnPhase: 'waiting_roll',
     dice: null,
     diceSlots: [],
+    openingRoll: null,
     isFirstTurnForPlayer: {
       ...state.isFirstTurnForPlayer,
       [finishedPlayer]: false,

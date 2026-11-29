@@ -3,13 +3,19 @@ import assert from 'node:assert/strict';
 import {
   applyMoveSequence,
   applyMoveStep,
+  confirmTurn,
   createEmptyPoints,
   createInitialGameState,
   evaluateWinCondition,
   getLegalMoveOptionsForSource,
   getLegalNextSteps,
   getPipCount,
+  resetOpeningTie,
+  resolveOpeningRollPair,
+  rollDicePair,
+  rollSingleDie,
   startTurnWithDice,
+  submitOpeningDie,
   undoLastMoveStep,
   violatesSixBlock,
 } from './rules';
@@ -422,4 +428,85 @@ test('Series match transitions from round_over to next round and match_over at t
   assert.equal(rematch.roundNumber, 1);
 });
 
+test('Crypto dice RNG produces fair values 1..6 without Math.random', () => {
+  const originalRandom = Math.random;
+  let mathRandomCalled = false;
+  Math.random = () => {
+    mathRandomCalled = true;
+    return 0.5;
+  };
+
+  try {
+    const counts = [0, 0, 0, 0, 0, 0, 0];
+    for (let i = 0; i < 600; i++) {
+      const s = rollSingleDie();
+      assert.ok(Number.isInteger(s) && s >= 1 && s <= 6);
+      counts[s]++;
+
+      const [d1, d2] = rollDicePair();
+      assert.ok(Number.isInteger(d1) && d1 >= 1 && d1 <= 6);
+      assert.ok(Number.isInteger(d2) && d2 >= 1 && d2 <= 6);
+      counts[d1]++;
+      counts[d2]++;
+    }
+    assert.equal(mathRandomCalled, false);
+    for (let face = 1; face <= 6; face++) {
+      assert.ok(counts[face] > 180, `face ${face} appeared ${counts[face]} times`);
+    }
+  } finally {
+    Math.random = originalRandom;
+  }
+});
+
+test('Opening roll starts match, handles ties with reroll, and starts winner immediately with both dice', () => {
+  const initial = createInitialGameState({
+    mode: 'short',
+    opponent: 'online',
+    aiDifficulty: 'medium',
+  });
+  assert.equal(initial.turnPhase, 'opening_roll');
+  assert.deepEqual(initial.openingRoll, {
+    whiteDie: null,
+    blackDie: null,
+    isTie: false,
+    attempt: 1,
+  });
+
+  // White rolls 4, Black rolls 4 -> tie
+  const afterWhiteTie = submitOpeningDie(initial, 'white', 4);
+  assert.equal(afterWhiteTie.turnPhase, 'opening_roll');
+  assert.equal(afterWhiteTie.openingRoll?.whiteDie, 4);
+  assert.equal(afterWhiteTie.openingRoll?.blackDie, null);
+
+  const afterBothTie = submitOpeningDie(afterWhiteTie, 'black', 4);
+  assert.equal(afterBothTie.turnPhase, 'opening_roll');
+  assert.equal(afterBothTie.openingRoll?.isTie, true);
+  assert.deepEqual(afterBothTie.dice, [4, 4]);
+
+  // Reset tie increments attempt and clears dice
+  const afterReset = resetOpeningTie(afterBothTie);
+  assert.equal(afterReset.turnPhase, 'opening_roll');
+  assert.deepEqual(afterReset.openingRoll, {
+    whiteDie: null,
+    blackDie: null,
+    isTie: false,
+    attempt: 2,
+  });
+
+  // Attempt 2: Black rolls 6, White rolls 2 -> Black wins and moves immediately with [6, 2]
+  const blackWins = resolveOpeningRollPair(afterReset, 2, 6);
+  assert.equal(blackWins.turnPhase, 'moving');
+  assert.equal(blackWins.currentPlayer, 'black');
+  assert.deepEqual(blackWins.dice, [6, 2]);
+  assert.deepEqual(
+    blackWins.diceSlots.map((s) => s.value),
+    [6, 2]
+  );
+
+  // Finishing turn clears openingRoll and transitions to waiting_roll for White
+  const nextTurn = confirmTurn(blackWins);
+  assert.equal(nextTurn.turnPhase, 'waiting_roll');
+  assert.equal(nextTurn.currentPlayer, 'white');
+  assert.equal(nextTurn.openingRoll, null);
+});
 

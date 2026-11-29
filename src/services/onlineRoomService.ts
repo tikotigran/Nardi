@@ -7,12 +7,17 @@ import {
   limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { createInitialGameState } from '../game/rules';
+import {
+  createInitialGameState,
+  resetOpeningTie,
+  submitOpeningDie,
+} from '../game/rules';
 import {
   GameConfig,
   GameMode,
@@ -230,6 +235,14 @@ export function sanitizeBoardStateForFirestore(board: GameState): GameState {
       value: s.value,
       used: s.used,
     })),
+    openingRoll: board.openingRoll
+      ? {
+          whiteDie: board.openingRoll.whiteDie ?? null,
+          blackDie: board.openingRoll.blackDie ?? null,
+          isTie: Boolean(board.openingRoll.isTie),
+          attempt: Math.max(1, Math.round(board.openingRoll.attempt ?? 1)),
+        }
+      : null,
     isFirstTurnForPlayer: {
       white: board.isFirstTurnForPlayer.white,
       black: board.isFirstTurnForPlayer.black,
@@ -597,6 +610,94 @@ export async function pushOnlineMove(
     await updateDoc(doc(db, 'rooms', cleanCode), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, roomPath, payload);
+  }
+}
+
+export async function submitOnlineOpeningDie(
+  roomCode: string,
+  side: Player,
+  dieValue: number,
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<GameState | null> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return null;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (existing.status !== 'playing') return null;
+
+      const currentBoard = existing.boardState;
+      const nextBoard = submitOpeningDie(currentBoard, side, dieValue);
+      if (nextBoard === currentBoard) {
+        return currentBoard;
+      }
+
+      const turnDurationSec =
+        typeof existing.turnDurationSec === 'number' &&
+        Number.isFinite(existing.turnDurationSec)
+          ? existing.turnDurationSec
+          : DEFAULT_TURN_DURATION_SEC;
+
+      const nextDeadline =
+        nextBoard.turnPhase === 'moving'
+          ? Math.round(Date.now() + turnDurationSec * 1000)
+          : existing.turnDeadline ?? null;
+
+      const payload = {
+        boardState: sanitizeBoardStateForFirestore(nextBoard),
+        turnDeadline: nextDeadline === null ? null : Math.round(nextDeadline),
+        updatedAt: serverTimestamp(),
+      };
+      logRoomWrite('updateDoc', roomPath, payload, localRoomState);
+      tx.update(roomRef, payload);
+      return nextBoard;
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, roomPath);
+  }
+}
+
+export async function resetOnlineOpeningTie(
+  roomCode: string,
+  expectedAttempt: number,
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<void> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (existing.status !== 'playing') return;
+
+      const currentBoard = existing.boardState;
+      if (
+        currentBoard.turnPhase !== 'opening_roll' ||
+        !currentBoard.openingRoll?.isTie ||
+        (currentBoard.openingRoll.attempt ?? 1) !== expectedAttempt
+      ) {
+        return;
+      }
+
+      const nextBoard = resetOpeningTie(currentBoard);
+      const payload = {
+        boardState: sanitizeBoardStateForFirestore(nextBoard),
+        turnDeadline:
+          existing.turnDeadline === null ? null : Math.round(existing.turnDeadline),
+        updatedAt: serverTimestamp(),
+      };
+      logRoomWrite('updateDoc', roomPath, payload, localRoomState);
+      tx.update(roomRef, payload);
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, roomPath);
   }
 }
 

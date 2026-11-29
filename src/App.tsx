@@ -11,7 +11,6 @@ import {
 } from './audio/soundEffects';
 import { AccountPage } from './components/AccountPage';
 import { BackgammonBoard } from './components/BackgammonBoard';
-import { DiceTray } from './components/DiceTray';
 import { GameOverModal } from './components/GameOverModal';
 import { GameSidebar } from './components/GameSidebar';
 import { OnlineLobbyScreen } from './components/OnlineLobbyScreen';
@@ -36,7 +35,10 @@ import {
   getLegalMoveOptionsForSource,
   getLegalNextSteps,
   getPipCount,
+  resetOpeningTie,
+  resolveOpeningRollPair,
   rollDicePair,
+  rollSingleDie,
   startTurnWithDice,
   undoLastMoveStep,
 } from './game/rules';
@@ -67,6 +69,8 @@ import {
   pushTableNextRoundOrRematch,
   pushTableRoundResolution,
   pushWaitingTableHeartbeat,
+  resetTableOpeningTie,
+  submitTableOpeningDie,
   subscribeToOpenTables,
   subscribeToTable,
 } from './services/lobbyService';
@@ -451,6 +455,14 @@ export default function App() {
               const prevBoard = prevRoom.boardState;
               const nextBoard = nextRoom.boardState;
               if (
+                nextBoard.turnPhase === 'opening_roll' &&
+                (prevBoard.openingRoll?.whiteDie !==
+                  nextBoard.openingRoll?.whiteDie ||
+                  prevBoard.openingRoll?.blackDie !==
+                    nextBoard.openingRoll?.blackDie)
+              ) {
+                playDiceRollSound(mutedRef.current);
+              } else if (
                 nextBoard.turnPhase === 'no_moves' &&
                 (prevBoard.turnPhase !== 'no_moves' ||
                   prevBoard.turnNumber !== nextBoard.turnNumber)
@@ -460,6 +472,7 @@ export default function App() {
                 nextBoard.dice &&
                 nextBoard.turnPhase === 'moving' &&
                 (prevBoard.turnPhase === 'waiting_roll' ||
+                  prevBoard.turnPhase === 'opening_roll' ||
                   prevBoard.turnNumber !== nextBoard.turnNumber)
               ) {
                 playDiceRollSound(mutedRef.current);
@@ -635,6 +648,7 @@ export default function App() {
     screen === 'playing' &&
     room.status === 'playing' &&
     gameState.config.opponent === 'ai' &&
+    gameState.turnPhase !== 'opening_roll' &&
     gameState.currentPlayer === 'black' &&
     !gameState.winInfo;
 
@@ -643,6 +657,7 @@ export default function App() {
     screen === 'playing' &&
     room.status === 'playing' &&
     room.opponent === 'online' &&
+    gameState.turnPhase !== 'opening_roll' &&
     gameState.currentPlayer !== localOnlineSide &&
     !gameState.winInfo;
 
@@ -651,7 +666,22 @@ export default function App() {
     room.status === 'playing' &&
     !isAITurn &&
     !isOnlineOpponentTurn &&
+    gameState.turnPhase !== 'opening_roll' &&
     !gameState.winInfo;
+
+  const canLocalRollOpening =
+    screen === 'playing' &&
+    room.status === 'playing' &&
+    gameState.turnPhase === 'opening_roll' &&
+    !gameState.openingRoll?.isTie &&
+    (room.opponent !== 'online' ||
+      (localOnlineSide === 'white'
+        ? (gameState.openingRoll?.whiteDie ?? null) === null
+        : (gameState.openingRoll?.blackDie ?? null) === null));
+
+  const canRollNow =
+    canLocalRollOpening ||
+    (isHumanTurn && gameState.turnPhase === 'waiting_roll');
 
   const legalSteps = useMemo(
     () =>
@@ -1179,9 +1209,45 @@ export default function App() {
   );
 
   const handleRollDice = useCallback(() => {
-    if (!isHumanTurn || gameState.turnPhase !== 'waiting_roll' || diceRolling) {
+    if (diceRolling || !canRollNow) {
       return;
     }
+
+    if (gameState.turnPhase === 'opening_roll') {
+      const currentRoom = roomRef.current;
+      if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
+        const die = rollSingleDie();
+        setDiceRolling(true);
+        playDiceRollSound(muted);
+        void submitTableOpeningDie(
+          transportRef.current,
+          currentRoom.roomCode,
+          localOnlineSide,
+          die,
+          {
+            hostUid: currentRoom.hostUid,
+            guestUid: currentRoom.guestUid,
+            status: currentRoom.status,
+          }
+        ).catch((err) => {
+          console.error('Failed to submit online opening die:', err);
+        });
+        scheduleTimer(() => {
+          setDiceRolling(false);
+        }, 380);
+        return;
+      }
+
+      const [wDie, bDie] = rollDicePair();
+      setDiceRolling(true);
+      playDiceRollSound(muted);
+      applyBoardUpdate((prev) => resolveOpeningRollPair(prev, wDie, bDie));
+      scheduleTimer(() => {
+        setDiceRolling(false);
+      }, 380);
+      return;
+    }
+
     const [d1, d2] = rollDicePair();
     setDiceRolling(true);
     playDiceRollSound(muted);
@@ -1192,9 +1258,10 @@ export default function App() {
     }, 380);
   }, [
     applyBoardUpdate,
+    canRollNow,
     diceRolling,
     gameState.turnPhase,
-    isHumanTurn,
+    localOnlineSide,
     muted,
     scheduleTimer,
   ]);
@@ -1239,14 +1306,66 @@ export default function App() {
     [gameState.turnPhase, isHumanTurn]
   );
 
-  // Auto-roll for human turn when enabled
+  // Automatic tie re-roll during opening_roll
+  useEffect(() => {
+    if (
+      screen !== 'playing' ||
+      room.status !== 'playing' ||
+      gameState.turnPhase !== 'opening_roll' ||
+      !gameState.openingRoll?.isTie
+    ) {
+      return;
+    }
+
+    const attempt = gameState.openingRoll.attempt ?? 1;
+    const id = window.setTimeout(() => {
+      const currentRoom = roomRef.current;
+      if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
+        void resetTableOpeningTie(
+          transportRef.current,
+          currentRoom.roomCode,
+          attempt,
+          {
+            hostUid: currentRoom.hostUid,
+            guestUid: currentRoom.guestUid,
+            status: currentRoom.status,
+          }
+        ).catch((err) => {
+          console.error('Failed to reset opening roll tie:', err);
+        });
+        return;
+      }
+
+      const [wDie, bDie] = rollDicePair();
+      setDiceRolling(true);
+      playDiceRollSound(muted);
+      applyBoardUpdate((prev) =>
+        resolveOpeningRollPair(resetOpeningTie(prev), wDie, bDie)
+      );
+      scheduleTimer(() => {
+        setDiceRolling(false);
+      }, 380);
+    }, 1050);
+
+    return () => window.clearTimeout(id);
+  }, [
+    applyBoardUpdate,
+    gameState.openingRoll?.attempt,
+    gameState.openingRoll?.isTie,
+    gameState.turnPhase,
+    muted,
+    room.status,
+    scheduleTimer,
+    screen,
+  ]);
+
+  // Auto-roll for human turn (or opening roll) when enabled
   useEffect(() => {
     if (
       screen !== 'playing' ||
       room.status !== 'playing' ||
       !autoRoll ||
-      !isHumanTurn ||
-      gameState.turnPhase !== 'waiting_roll' ||
+      !canRollNow ||
       diceRolling ||
       rulesOpen ||
       profileOpen
@@ -1261,10 +1380,9 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [
     autoRoll,
+    canRollNow,
     diceRolling,
-    gameState.turnPhase,
     handleRollDice,
-    isHumanTurn,
     profileOpen,
     room.status,
     rulesOpen,
@@ -1308,7 +1426,7 @@ export default function App() {
     screen,
   ]);
 
-  // AI turn orchestration
+  // AI turn orchestration (supports both normal waiting_roll and opening_roll wins)
   useEffect(() => {
     if (!isAITurn || room.status !== 'playing') return;
 
@@ -1331,9 +1449,11 @@ export default function App() {
 
     if (
       gameState.turnPhase === 'moving' &&
-      aiRunningTurnRef.current === gameState.turnNumber
+      aiRunningTurnRef.current !== -gameState.turnNumber
     ) {
+      const wonOpeningRoll = aiRunningTurnRef.current !== gameState.turnNumber;
       aiRunningTurnRef.current = -gameState.turnNumber;
+      const initialPauseMs = wonOpeningRoll ? 900 : 0;
 
       const plannedSteps = chooseAITurnMoves(
         gameState,
@@ -1343,7 +1463,7 @@ export default function App() {
       if (plannedSteps.length === 0) {
         scheduleTimer(() => {
           applyBoardUpdate((prev) => confirmTurn(prev));
-        }, 550);
+        }, initialPauseMs + 550);
         return;
       }
 
@@ -1355,7 +1475,7 @@ export default function App() {
             playSoundForStep(step, Boolean(next.winInfo));
             return next;
           });
-        }, 620 * (idx + 1));
+        }, initialPauseMs + 620 * (idx + 1));
       });
 
       scheduleTimer(() => {
@@ -1363,7 +1483,7 @@ export default function App() {
           if (prev.winInfo || prev.currentPlayer !== 'black') return prev;
           return confirmTurn(prev);
         });
-      }, 620 * plannedSteps.length + 520);
+      }, initialPauseMs + 620 * plannedSteps.length + 520);
     }
   }, [
     applyBoardUpdate,
@@ -1464,11 +1584,7 @@ export default function App() {
     [gameState]
   );
 
-  const canClickBoardToRoll =
-    isHumanTurn &&
-    gameState.turnPhase === 'waiting_roll' &&
-    !autoRoll &&
-    !diceRolling;
+  const canClickBoardToRoll = canRollNow && !autoRoll && !diceRolling;
 
   const turnStatusMessage = useMemo(() => {
     if (room.status === 'lobby') {
@@ -1480,9 +1596,38 @@ export default function App() {
     if (room.status === 'round_over' || room.status === 'match_over') {
       return 'Партия завершена';
     }
+    if (gameState.turnPhase === 'opening_roll') {
+      const opening = gameState.openingRoll;
+      if (opening?.isTie) {
+        return `Ничья (${opening.whiteDie} : ${opening.blackDie}) — повторный переброс…`;
+      }
+      if (room.opponent === 'online') {
+        const myDie =
+          localOnlineSide === 'white'
+            ? opening?.whiteDie ?? null
+            : opening?.blackDie ?? null;
+        if (myDie !== null) {
+          return `Ваш кубик: ${myDie} · Ждём бросок соперника…`;
+        }
+        return 'Розыгрыш права первого хода — бросьте 1 кубик';
+      }
+      return autoRoll
+        ? 'Авторозыгрыш первого хода…'
+        : 'Розыгрыш права первого хода — бросьте по 1 кубику';
+    }
     if (gameState.turnPhase === 'no_moves') return 'Нет доступных ходов';
-    if (isAITurn) return 'Соперник думает…';
-    if (isOnlineOpponentTurn) return 'Ход соперника…';
+    if (isAITurn) {
+      if (gameState.turnNumber === 1 && gameState.openingRoll) {
+        return `Соперник выиграл розыгрыш (${gameState.openingRoll.blackDie} > ${gameState.openingRoll.whiteDie}) — ходит…`;
+      }
+      return 'Соперник думает…';
+    }
+    if (isOnlineOpponentTurn) {
+      if (gameState.turnNumber === 1 && gameState.openingRoll) {
+        return 'Соперник выиграл розыгрыш — его ход…';
+      }
+      return 'Ход соперника…';
+    }
     if (gameState.turnPhase === 'waiting_roll') {
       return autoRoll
         ? 'Автобросок кубиков…'
@@ -1494,12 +1639,24 @@ export default function App() {
     if (selectedSource !== null) {
       return 'Выберите подсвеченный пункт назначения';
     }
+    if (
+      gameState.turnNumber === 1 &&
+      gameState.openingRoll &&
+      gameState.undoStack.length === 0
+    ) {
+      const w = gameState.openingRoll.whiteDie;
+      const b = gameState.openingRoll.blackDie;
+      const winnerLabel = gameState.currentPlayer === 'white' ? 'Белые' : 'Чёрные';
+      return `Розыгрыш ${w} : ${b} — начинают ${winnerLabel}. Выберите шашку`;
+    }
     return 'Выберите подсвеченную шашку для хода';
   }, [
     autoRoll,
     gameState,
     isAITurn,
     isOnlineOpponentTurn,
+    localOnlineSide,
+    room.opponent,
     room.status,
     selectedSource,
   ]);
@@ -1603,39 +1760,34 @@ export default function App() {
             onOpenRules={() => setRulesOpen(true)}
           />
 
-          {/* Right Main Zone: Adaptive Board + Compact Dice Dock */}
+          {/* Right Main Zone: Adaptive Board + Compact Roll Strip */}
           <div className="relative flex-1 min-w-0 min-h-0 flex flex-col justify-between items-center gap-1.5 md:gap-2">
             <BackgammonBoard
               state={gameState}
-              viewerSide={room.opponent === 'online' ? localOnlineSide : 'white'}
+              viewerSide={room.localSide ?? 'white'}
               legalSteps={legalSteps}
               moveOptionsForSelected={moveOptionsForSelected}
               selectedSource={selectedSource}
               isHumanTurn={isHumanTurn}
+              diceRolling={diceRolling}
               canClickBoardToRoll={canClickBoardToRoll}
               onSelectSource={handleSelectSource}
               onExecuteOption={handleExecuteOption}
               onBoardRoll={handleRollDice}
             />
 
-            {/* Compact Dice & Primary Roll Strip under the Board */}
+            {/* Compact Status & Roll Action Strip under the Board (Dice render directly on board) */}
             <div className="w-full max-w-[820px] shrink-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-1.5 sm:h-12 rounded-xl bg-[#1b120c]/95 border border-[#49301d] shadow-md">
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <DiceTray
-                  dice={gameState.dice}
-                  diceSlots={gameState.diceSlots}
-                  rolling={diceRolling}
-                />
-                <div
-                  className={`text-xs sm:text-sm font-medium truncate ${
-                    gameState.turnPhase === 'no_moves'
-                      ? 'text-[#f87171]'
-                      : 'text-[#d8c7ae]'
-                  }`}
-                  data-testid="turn-status"
-                >
-                  {turnStatusMessage}
-                </div>
+              <div
+                className={`text-xs sm:text-sm font-medium truncate min-w-0 flex-1 ${
+                  gameState.turnPhase === 'no_moves' ||
+                  gameState.openingRoll?.isTie
+                    ? 'text-[#f87171]'
+                    : 'text-[#d8c7ae]'
+                }`}
+                data-testid="turn-status"
+              >
+                {turnStatusMessage}
               </div>
 
               <div className="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0">
@@ -1652,15 +1804,16 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleRollDice}
-                  disabled={
-                    !isHumanTurn ||
-                    gameState.turnPhase !== 'waiting_roll' ||
-                    diceRolling
-                  }
+                  disabled={!canRollNow || diceRolling}
+                  data-testid="roll-dice-btn"
                   className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] disabled:bg-[#332216] disabled:text-[#7c654d] text-[#1a1008] font-bold text-xs sm:text-sm transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Dices className="w-4 h-4" />
-                  <span>Бросить кубики</span>
+                  <span>
+                    {gameState.turnPhase === 'opening_roll'
+                      ? 'Бросить кубик'
+                      : 'Бросить кубики'}
+                  </span>
                 </button>
               </div>
             </div>

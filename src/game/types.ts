@@ -85,7 +85,19 @@ export interface WinInfo {
   loserPipCount: number;
 }
 
-export type TurnPhase = 'waiting_roll' | 'moving' | 'no_moves' | 'game_over';
+export interface OpeningRollState {
+  whiteDie: number | null;
+  blackDie: number | null;
+  isTie: boolean;
+  attempt: number;
+}
+
+export type TurnPhase =
+  | 'opening_roll'
+  | 'waiting_roll'
+  | 'moving'
+  | 'no_moves'
+  | 'game_over';
 
 export interface GameConfig {
   mode: GameMode;
@@ -104,6 +116,7 @@ export interface GameState {
   turnPhase: TurnPhase;
   dice: [number, number] | null;
   diceSlots: DieSlot[];
+  openingRoll?: OpeningRollState | null;
   isFirstTurnForPlayer: Record<Player, boolean>;
   headMovesThisTurn: number;
   undoStack: TurnSnapshot[];

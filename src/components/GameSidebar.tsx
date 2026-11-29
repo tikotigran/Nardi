@@ -58,8 +58,11 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
   const localSide: Player = room.localSide ?? 'white';
   const activePlayer: Player = boardState.currentPlayer;
   const isOnline = room.opponent === 'online';
-  const isBlackTurn = activePlayer === 'black' && room.status === 'playing';
-  const isWhiteTurn = activePlayer === 'white' && room.status === 'playing';
+  const isOpeningRoll = boardState.turnPhase === 'opening_roll';
+  const isBlackTurn =
+    !isOpeningRoll && activePlayer === 'black' && room.status === 'playing';
+  const isWhiteTurn =
+    !isOpeningRoll && activePlayer === 'white' && room.status === 'playing';
 
   const getSideStatusText = (side: Player) => {
     const isTurn = side === 'black' ? isBlackTurn : isWhiteTurn;
@@ -70,6 +73,19 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     if (room.status === 'abandoned') {
       return isOnline && side !== localSide ? 'Вышел из игры' : 'Матч завершён';
     }
+    if (isOpeningRoll && room.status === 'playing') {
+      const sideDie =
+        side === 'white'
+          ? boardState.openingRoll?.whiteDie ?? null
+          : boardState.openingRoll?.blackDie ?? null;
+      if (boardState.openingRoll?.isTie) {
+        return 'Ничья · переброс';
+      }
+      if (sideDie !== null) {
+        return `Выпало ${sideDie}`;
+      }
+      return side === localSide || !isOnline ? 'Розыгрыш' : 'Ждём бросок';
+    }
     if (isTurn) {
       if (player.isBot) return 'Думает…';
       return side === localSide ? 'Ваш ход' : 'Ходит';
@@ -78,12 +94,21 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     return 'Ждёт хода';
   };
 
-  const topSide: Player = isOnline && localSide === 'black' ? 'white' : 'black';
+  const topSide: Player = localSide === 'black' ? 'white' : 'black';
   const bottomSide: Player = topSide === 'white' ? 'black' : 'white';
 
   const getSidePip = (side: Player) => (side === 'white' ? whitePip : blackPip);
-  const getSideIsTurn = (side: Player) =>
-    side === 'black' ? isBlackTurn : isWhiteTurn;
+  const getSideIsTurn = (side: Player) => {
+    if (isOpeningRoll && room.status === 'playing') {
+      if (!isOnline) return side === localSide;
+      const sideDie =
+        side === 'white'
+          ? boardState.openingRoll?.whiteDie ?? null
+          : boardState.openingRoll?.blackDie ?? null;
+      return sideDie === null;
+    }
+    return side === 'black' ? isBlackTurn : isWhiteTurn;
+  };
 
   const renderDesktopPlayerCard = (
     side: Player,

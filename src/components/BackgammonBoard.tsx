@@ -3,6 +3,7 @@ import { Dices } from 'lucide-react';
 import { GameState, MoveOption, MoveStep, Player } from '../game/types';
 import { getBoardViewLayout } from '../game/boardView';
 import { CheckerPiece } from './CheckerPiece';
+import { DiceTray, DieFace } from './DiceTray';
 
 interface BackgammonBoardProps {
   state: GameState;
@@ -11,6 +12,7 @@ interface BackgammonBoardProps {
   moveOptionsForSelected: MoveOption[];
   selectedSource: number | 'bar' | null;
   isHumanTurn: boolean;
+  diceRolling: boolean;
   canClickBoardToRoll: boolean;
   onSelectSource: (source: number | 'bar') => void;
   onExecuteOption: (option: MoveOption) => void;
@@ -24,13 +26,17 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   moveOptionsForSelected,
   selectedSource,
   isHumanTurn,
+  diceRolling,
   canClickBoardToRoll,
   onSelectSource,
   onExecuteOption,
   onBoardRoll,
 }) => {
-  const { points, bar, borneOff, currentPlayer, config, lastMove } = state;
+  const { points, bar, borneOff, currentPlayer, config, lastMove, turnPhase, openingRoll } =
+    state;
   const boardLayout = getBoardViewLayout(config.mode, viewerSide);
+  const topSide: Player = boardLayout.topBearOffSide;
+  const bottomSide: Player = boardLayout.bottomBearOffSide;
 
   const legalSources = new Set<number | 'bar'>(legalSteps.map((s) => s.from));
 
@@ -163,7 +169,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           {/* Legal Destination Marker (supports single & multi-step totals) */}
           {isTargetLegal && targetOption && (
             <div
-              className={`mt-1 mb-1 min-w-[26px] h-6 sm:min-w-[28px] sm:h-7 px-1 rounded-full border-2 flex items-center justify-center text-[10px] font-mono-tabular font-bold shadow-md transition-transform group-hover:scale-110 ${
+              className={`relative z-30 mt-1 mb-1 min-w-[26px] h-6 sm:min-w-[28px] sm:h-7 px-1 rounded-full border-2 flex items-center justify-center text-[10px] font-mono-tabular font-bold shadow-md transition-transform group-hover:scale-110 ${
                 targetOption.hitsCount > 0
                   ? 'bg-[#b91c1c]/90 border-[#fca5a5] text-white'
                   : 'bg-[#15803d]/90 border-[#86efac] text-white'
@@ -397,24 +403,32 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1fr_52px] lg:grid-cols-[1fr_58px] md:gap-2">
           {/* Main Playing Field: Left 6 | Bar | Right 6 */}
           <div className="relative h-full min-h-[340px] sm:min-h-[400px] md:min-h-[380px] lg:min-h-0 rounded-lg wood-field border-2 border-[#27160b] shadow-inner overflow-hidden grid grid-cols-[6fr_22px_6fr] sm:grid-cols-[6fr_28px_6fr] md:grid-cols-[6fr_40px_6fr]">
-            {/* Clickable board area to roll dice when waiting_roll & autoRoll is off */}
+            {/* Clickable board area to roll dice when waiting_roll or opening_roll */}
             {canClickBoardToRoll && (
               <button
                 type="button"
                 onClick={onBoardRoll}
                 data-testid="board-roll-surface"
-                aria-label="Нажмите на доску, чтобы бросить кубики"
-                className="absolute inset-0 z-20 flex items-center justify-center bg-transparent hover:bg-black/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e5b869]"
+                aria-label={
+                  turnPhase === 'opening_roll'
+                    ? 'Нажмите на доску, чтобы бросить кубик для розыгрыша'
+                    : 'Нажмите на доску, чтобы бросить кубики'
+                }
+                className="absolute inset-0 z-25 flex items-center justify-center bg-transparent hover:bg-black/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e5b869]"
               >
                 <span className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1c120c]/90 border border-[#b98947]/70 text-[#f5ead6] text-xs sm:text-sm font-semibold shadow-lg">
                   <Dices className="w-4 h-4 text-[#e5b869]" />
-                  <span>Нажмите на доску, чтобы бросить кубики</span>
+                  <span>
+                    {turnPhase === 'opening_roll'
+                      ? 'Нажмите на доску, чтобы разыграть ход'
+                      : 'Нажмите на доску, чтобы бросить кубики'}
+                  </span>
                 </span>
               </button>
             )}
 
-            {/* Left Quadrant */}
-            <div className="grid grid-rows-2 h-full min-h-0" data-testid="quadrant-left">
+            {/* Left Quadrant (Opponent's Half for dice placement) */}
+            <div className="relative grid grid-rows-2 h-full min-h-0" data-testid="quadrant-left">
               <div
                 className="grid grid-cols-6 h-full min-h-0 border-b border-[#b99c70]/45"
                 data-testid="quadrant-top-left"
@@ -427,13 +441,55 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
               >
                 {boardLayout.bottomLeft.map((p) => renderPoint(p, false))}
               </div>
+
+              {/* On-Board Dice: Left Half (Opponent's roll or Opponent's opening die) */}
+              {turnPhase === 'opening_roll' && openingRoll ? (
+                (() => {
+                  const leftDie =
+                    topSide === 'white' ? openingRoll.whiteDie : openingRoll.blackDie;
+                  if (leftDie === null && !openingRoll.isTie) return null;
+                  return (
+                    <div
+                      className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center justify-center gap-1"
+                      data-testid="board-opening-die-left"
+                    >
+                      {leftDie !== null && (
+                        <DieFace
+                          value={leftDie}
+                          rolling={diceRolling}
+                          onBoard
+                          tiltClass="-rotate-3"
+                        />
+                      )}
+                      <span className="px-2 py-0.5 rounded bg-[#1b1008]/80 text-[10px] font-semibold text-[#ecdcc4] shadow">
+                        {topSide === 'white' ? 'Белые' : 'Чёрные'}
+                      </span>
+                    </div>
+                  );
+                })()
+              ) : (
+                state.dice &&
+                currentPlayer !== viewerSide && (
+                  <div
+                    className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 z-20 flex items-center justify-center"
+                    data-testid="board-dice-left"
+                  >
+                    <DiceTray
+                      dice={state.dice}
+                      diceSlots={state.diceSlots}
+                      rolling={diceRolling}
+                      onBoard
+                    />
+                  </div>
+                )
+              )}
             </div>
 
             {/* Center Bar */}
             {renderBarSection()}
 
-            {/* Right Quadrant */}
-            <div className="grid grid-rows-2 h-full min-h-0" data-testid="quadrant-right">
+            {/* Right Quadrant (Viewer's Half for dice placement) */}
+            <div className="relative grid grid-rows-2 h-full min-h-0" data-testid="quadrant-right">
               <div
                 className="grid grid-cols-6 h-full min-h-0 border-b border-[#b99c70]/45"
                 data-testid="quadrant-top-right"
@@ -446,6 +502,50 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
               >
                 {boardLayout.bottomRight.map((p) => renderPoint(p, false))}
               </div>
+
+              {/* On-Board Dice: Right Half (Viewer's roll or Viewer's opening die) */}
+              {turnPhase === 'opening_roll' && openingRoll ? (
+                (() => {
+                  const rightDie =
+                    bottomSide === 'white'
+                      ? openingRoll.whiteDie
+                      : openingRoll.blackDie;
+                  if (rightDie === null && !openingRoll.isTie) return null;
+                  return (
+                    <div
+                      className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center justify-center gap-1"
+                      data-testid="board-opening-die-right"
+                    >
+                      {rightDie !== null && (
+                        <DieFace
+                          value={rightDie}
+                          rolling={diceRolling}
+                          onBoard
+                          tiltClass="rotate-2"
+                        />
+                      )}
+                      <span className="px-2 py-0.5 rounded bg-[#1b1008]/80 text-[10px] font-semibold text-[#ecdcc4] shadow">
+                        {bottomSide === 'white' ? 'Белые' : 'Чёрные'}
+                      </span>
+                    </div>
+                  );
+                })()
+              ) : (
+                state.dice &&
+                currentPlayer === viewerSide && (
+                  <div
+                    className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 z-20 flex items-center justify-center"
+                    data-testid="board-dice-right"
+                  >
+                    <DiceTray
+                      dice={state.dice}
+                      diceSlots={state.diceSlots}
+                      rolling={diceRolling}
+                      onBoard
+                    />
+                  </div>
+                )
+              )}
             </div>
           </div>
 
