@@ -619,11 +619,7 @@ export async function pushWaitingHostHeartbeat(roomCode: string): Promise<void> 
 export async function closeStaleWaitingRoom(roomCode: string): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
   try {
-    await updateDoc(doc(db, 'rooms', cleanCode), {
-      status: 'abandoned',
-      turnDeadline: null,
-      updatedAt: serverTimestamp(),
-    });
+    await deleteDoc(doc(db, 'rooms', cleanCode));
   } catch {
     // Best-effort stale table cleanup
   }

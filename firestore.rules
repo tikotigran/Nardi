@@ -342,8 +342,18 @@ service cloud.firestore {
 
       allow delete: if isVerifiedUser()
         && isValidRoomCode(roomCode)
-        && existing().hostUid == request.auth.uid
-        && existing().status == 'waiting';
+        && (
+          (existing().hostUid == request.auth.uid && existing().status in ['waiting', 'abandoned'])
+          || (
+            existing().status == 'waiting'
+            && existing().guestUid == null
+            && request.time > existing().updatedAt + duration.value(45, 's')
+          )
+          || (
+            existing().status == 'abandoned'
+            && request.time > existing().updatedAt + duration.value(60, 's')
+          )
+        );
     }
   }
 }
