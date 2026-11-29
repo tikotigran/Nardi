@@ -172,6 +172,7 @@ export interface RoomState {
   scores: Record<Player, number>;
   roundNumber: number;
   lastRoundResult: RoundResult | null;
+  nextRoundStarter?: Player | null;
   boardState: GameState;
   turnDeadline: number | null;
   turnDurationSec: number;

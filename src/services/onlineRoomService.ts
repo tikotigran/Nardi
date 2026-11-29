@@ -91,6 +91,7 @@ export interface FirestoreRoomDoc {
   scores: Record<Player, number>;
   roundNumber: number;
   lastRoundResult: RoundResult | null;
+  nextRoundStarter?: Player | null;
   boardState: GameState;
   turnDeadline: number | null;
   turnDurationSec: number;
@@ -303,6 +304,8 @@ export function firestoreDocToRoomState(
     scores: docData.scores,
     roundNumber: docData.roundNumber,
     lastRoundResult: docData.lastRoundResult,
+    nextRoundStarter:
+      docData.nextRoundStarter ?? docData.lastRoundResult?.winner ?? null,
     boardState: docData.boardState,
     turnDeadline: docData.turnDeadline,
     turnDurationSec: docData.turnDurationSec,
@@ -363,6 +366,7 @@ export function buildNewOnlineRoomPayload(params: {
     scores: { white: 0, black: 0 },
     roundNumber: 1,
     lastRoundResult: null,
+    nextRoundStarter: null,
     boardState: sanitizeBoardStateForFirestore(
       createInitialGameState(gameConfig)
     ),
@@ -707,6 +711,7 @@ export async function pushOnlineRoundResolution(
 ): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
   const payload = {
     boardState: sanitizeBoardStateForFirestore(room.boardState),
     turnDeadline:
@@ -719,6 +724,7 @@ export async function pushOnlineRoundResolution(
     lastRoundResult: room.lastRoundResult
       ? { ...room.lastRoundResult }
       : null,
+    nextRoundStarter: room.nextRoundStarter ?? null,
     updatedAt: serverTimestamp(),
   };
 
@@ -729,7 +735,13 @@ export async function pushOnlineRoundResolution(
   });
 
   try {
-    await updateDoc(doc(db, 'rooms', cleanCode), payload);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (existing.status !== 'playing') return;
+      tx.update(roomRef, payload);
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, roomPath, payload);
   }
@@ -741,6 +753,7 @@ export async function pushOnlineNextRoundOrRematch(
 ): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
   const payload = {
     status: 'playing' as const,
     scores: {
@@ -749,6 +762,7 @@ export async function pushOnlineNextRoundOrRematch(
     },
     roundNumber: Math.round(room.roundNumber),
     lastRoundResult: null,
+    nextRoundStarter: room.nextRoundStarter ?? null,
     boardState: sanitizeBoardStateForFirestore(room.boardState),
     turnDeadline:
       room.turnDeadline === null ? null : Math.round(room.turnDeadline),
@@ -762,7 +776,19 @@ export async function pushOnlineNextRoundOrRematch(
   });
 
   try {
-    await updateDoc(doc(db, 'rooms', cleanCode), payload);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (existing.status === 'abandoned') return;
+      if (
+        existing.status === 'playing' &&
+        existing.roundNumber === room.roundNumber
+      ) {
+        return;
+      }
+      tx.update(roomRef, payload);
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, roomPath, payload);
   }

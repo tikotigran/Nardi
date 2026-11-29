@@ -1,4 +1,4 @@
-import { createInitialGameState } from '../game/rules';
+import { createInitialGameState, getPipCount } from '../game/rules';
 import {
   AIDifficulty,
   GameConfig,
@@ -42,10 +42,27 @@ export function generateRoomCode(): string {
 
 export function calculateRoundPoints(
   rank: VictoryRank,
-  scoringMode: ScoringMode
+  scoringMode: ScoringMode,
+  targetScore: TargetScore = 1,
+  bySurrender: boolean = false
 ): number {
+  if (bySurrender) {
+    if (targetScore <= 1) return 1;
+    return rank === 'mars' ? 2 : 1;
+  }
   if (scoringMode === 'wins') return 1;
   return rank === 'mars' ? 2 : 1;
+}
+
+export function isSurrenderMars(
+  room: Pick<RoomState, 'targetScore' | 'boardState'>,
+  surrenderingSide: Player
+): boolean {
+  if (room.targetScore <= 1) return false;
+  const winner: Player = surrenderingSide === 'white' ? 'black' : 'white';
+  const opponentBorneOff = room.boardState.borneOff[winner];
+  const surrendererBorneOff = room.boardState.borneOff[surrenderingSide];
+  return opponentBorneOff > 0 && surrendererBorneOff === 0;
 }
 
 export function buildMatchPlayers(
@@ -135,6 +152,7 @@ export function createMatchRoom(
     scores: { white: 0, black: 0 },
     roundNumber: 1,
     lastRoundResult: null,
+    nextRoundStarter: null,
     boardState: createInitialGameState(gameConfig),
     turnDeadline: nowMs + DEFAULT_TURN_DURATION_SEC * 1000,
     turnDurationSec: DEFAULT_TURN_DURATION_SEC,
@@ -180,9 +198,12 @@ export function resolveRoundWin(
   winInfo: WinInfo,
   bySurrender: boolean
 ): RoomState {
-  const pts = bySurrender
-    ? 1
-    : calculateRoundPoints(winInfo.rank, room.scoringMode);
+  const pts = calculateRoundPoints(
+    winInfo.rank,
+    room.scoringMode,
+    room.targetScore,
+    bySurrender
+  );
 
   const nextScores = {
     ...room.scores,
@@ -204,6 +225,7 @@ export function resolveRoundWin(
     status: matchOver ? 'match_over' : 'round_over',
     scores: nextScores,
     lastRoundResult: roundResult,
+    nextRoundStarter: winInfo.winner,
     turnDeadline: null,
   };
 }
@@ -214,11 +236,12 @@ export function surrenderCurrentRound(
 ): RoomState {
   if (room.status !== 'playing') return room;
   const winner: Player = surrenderingSide === 'white' ? 'black' : 'white';
+  const mars = isSurrenderMars(room, surrenderingSide);
   const winInfo: WinInfo = {
     winner,
-    rank: 'oin',
+    rank: mars ? 'mars' : 'oin',
     loserBorneOff: room.boardState.borneOff[surrenderingSide],
-    loserPipCount: 0,
+    loserPipCount: getPipCount(room.boardState, surrenderingSide),
   };
   return resolveRoundWin(room, winInfo, true);
 }
@@ -235,12 +258,18 @@ export function startNextRoundInRoom(
     scoringMode: room.scoringMode,
   };
 
+  const starter: Player =
+    room.lastRoundResult?.winner ?? room.nextRoundStarter ?? 'white';
+
   return {
     ...room,
     status: 'playing',
     roundNumber: room.roundNumber + 1,
     lastRoundResult: null,
-    boardState: createInitialGameState(gameConfig),
+    nextRoundStarter: starter,
+    boardState: createInitialGameState(gameConfig, {
+      startingPlayer: starter,
+    }),
     turnDeadline: nowMs + room.turnDurationSec * 1000,
   };
 }
@@ -263,6 +292,7 @@ export function startRematchInRoom(
     scores: { white: 0, black: 0 },
     roundNumber: 1,
     lastRoundResult: null,
+    nextRoundStarter: null,
     boardState: createInitialGameState(gameConfig),
     turnDeadline: nowMs + room.turnDurationSec * 1000,
   };

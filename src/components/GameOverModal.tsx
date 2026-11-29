@@ -37,9 +37,15 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 
   const rankDescription = lastRoundResult
     ? lastRoundResult.bySurrender
-      ? 'Соперник сдался'
+      ? lastRoundResult.rank === 'mars'
+        ? 'Соперник сдался · Марс'
+        : 'Соперник сдался'
       : getVictoryRankLabel(lastRoundResult.rank)
     : '';
+
+  const nextStarterSide =
+    room.nextRoundStarter ?? lastRoundResult?.winner ?? 'white';
+  const nextStarterPlayer = players[nextStarterSide];
 
   return (
     <div
@@ -163,6 +169,21 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 {boardState.turnNumber}
               </div>
             </div>
+          </div>
+        )}
+
+        {!isAbandoned && !isMatchOver && lastRoundResult && (
+          <div
+            className="mt-3.5 rounded-xl bg-[#160f0a] border border-[#3a2618] px-3.5 py-2.5 text-center text-xs text-[#cbb699]"
+            data-testid="next-round-starter"
+          >
+            Следующую партию начинает:{' '}
+            <span className="font-semibold text-[#faf2e4]">
+              {nextStarterPlayer.name}
+            </span>{' '}
+            <span className="text-[#d4a359]">
+              ({nextStarterSide === 'white' ? 'Белые' : 'Чёрные'})
+            </span>
           </div>
         )}
 

@@ -566,7 +566,7 @@ export async function pushTableRoundResolution(
   }
   const current = readLocalTableMap();
   const existing = current[tableId];
-  if (!existing || existing.status === 'abandoned') return;
+  if (!existing || existing.status !== 'playing') return;
   const nextStatus =
     room.status === 'round_over' || room.status === 'match_over'
       ? room.status
@@ -582,6 +582,7 @@ export async function pushTableRoundResolution(
       lastRoundResult: room.lastRoundResult
         ? { ...room.lastRoundResult }
         : null,
+      nextRoundStarter: room.nextRoundStarter ?? null,
       updatedAtMs: Date.now(),
     },
   });
@@ -598,6 +599,12 @@ export async function pushTableNextRoundOrRematch(
   const current = readLocalTableMap();
   const existing = current[tableId];
   if (!existing || existing.status === 'abandoned') return;
+  if (
+    existing.status === 'playing' &&
+    existing.roundNumber === room.roundNumber
+  ) {
+    return;
+  }
   writeLocalTableMap({
     ...current,
     [tableId]: {
@@ -606,6 +613,7 @@ export async function pushTableNextRoundOrRematch(
       scores: room.scores,
       roundNumber: room.roundNumber,
       lastRoundResult: null,
+      nextRoundStarter: room.nextRoundStarter ?? null,
       boardState: room.boardState,
       turnDeadline: room.turnDeadline,
       updatedAtMs: Date.now(),

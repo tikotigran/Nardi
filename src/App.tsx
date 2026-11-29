@@ -495,6 +495,8 @@ export default function App() {
           if (
             prevRoom.boardState.currentPlayer !==
               nextRoom.boardState.currentPlayer ||
+            prevRoom.roundNumber !== nextRoom.roundNumber ||
+            prevRoom.status !== nextRoom.status ||
             nextRoom.status !== 'playing'
           ) {
             setSelectedSource(null);

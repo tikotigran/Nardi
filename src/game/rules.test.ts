@@ -510,3 +510,121 @@ test('Opening roll starts match, handles ties with reroll, and starts winner imm
   assert.equal(nextTurn.openingRoll, null);
 });
 
+test('Surrender in multi-round match (targetScore > 1) counts Mars (+2) only when opponent bore off >= 1 and surrenderer bore off 0', () => {
+  const profile = createDefaultProfile();
+  const baseRoom = createMatchRoom({
+    mode: 'short',
+    opponent: 'ai',
+    aiDifficulty: 'medium',
+    targetScore: 5,
+    scoringMode: 'wins',
+    profile,
+  });
+
+  // Case 1: Black bore off 2, White bore off 0 -> White surrenders -> Mars (+2 for Black)
+  const roomMars = {
+    ...baseRoom,
+    boardState: {
+      ...baseRoom.boardState,
+      borneOff: { white: 0, black: 2 },
+    },
+  };
+  const afterMars = surrenderCurrentRound(roomMars, 'white');
+  assert.equal(afterMars.status, 'round_over');
+  assert.equal(afterMars.lastRoundResult?.bySurrender, true);
+  assert.equal(afterMars.lastRoundResult?.rank, 'mars');
+  assert.equal(afterMars.lastRoundResult?.pointsAwarded, 2);
+  assert.equal(afterMars.lastRoundResult?.winner, 'black');
+  assert.deepEqual(afterMars.scores, { white: 0, black: 2 });
+  assert.equal(afterMars.nextRoundStarter, 'black');
+
+  // Case 2: Both have borneOff === 0 -> White surrenders -> standard +1 (oin)
+  const afterEarlySurrender = surrenderCurrentRound(baseRoom, 'white');
+  assert.equal(afterEarlySurrender.lastRoundResult?.rank, 'oin');
+  assert.equal(afterEarlySurrender.lastRoundResult?.pointsAwarded, 1);
+  assert.deepEqual(afterEarlySurrender.scores, { white: 0, black: 1 });
+
+  // Case 3: Opponent bore off 3, surrenderer already bore off 1 -> +1 (oin)
+  const roomBothBorneOff = {
+    ...baseRoom,
+    boardState: {
+      ...baseRoom.boardState,
+      borneOff: { white: 1, black: 3 },
+    },
+  };
+  const afterOin = surrenderCurrentRound(roomBothBorneOff, 'white');
+  assert.equal(afterOin.lastRoundResult?.rank, 'oin');
+  assert.equal(afterOin.lastRoundResult?.pointsAwarded, 1);
+  assert.deepEqual(afterOin.scores, { white: 0, black: 1 });
+});
+
+test('Surrender in single-game match (targetScore === 1) does not apply series Mars (+1 -> match_over)', () => {
+  const profile = createDefaultProfile();
+  const singleRoom = createMatchRoom({
+    mode: 'short',
+    opponent: 'ai',
+    aiDifficulty: 'medium',
+    targetScore: 1,
+    scoringMode: 'points',
+    profile,
+  });
+
+  const roomWithBearOff = {
+    ...singleRoom,
+    boardState: {
+      ...singleRoom.boardState,
+      borneOff: { white: 0, black: 4 },
+    },
+  };
+  const after = surrenderCurrentRound(roomWithBearOff, 'white');
+  assert.equal(after.status, 'match_over');
+  assert.equal(after.lastRoundResult?.bySurrender, true);
+  assert.equal(after.lastRoundResult?.rank, 'oin');
+  assert.equal(after.lastRoundResult?.pointsAwarded, 1);
+  assert.deepEqual(after.scores, { white: 0, black: 1 });
+});
+
+test('Previous round winner starts next round directly in waiting_roll (no opening roll), rematch resets to opening_roll', () => {
+  const profile = createDefaultProfile();
+  let room = createMatchRoom({
+    mode: 'long',
+    opponent: 'local',
+    aiDifficulty: 'medium',
+    targetScore: 5,
+    scoringMode: 'points',
+    profile,
+  });
+
+  assert.equal(room.boardState.turnPhase, 'opening_roll');
+
+  // Round 1: White surrenders -> Black wins Round 1
+  room = surrenderCurrentRound(room, 'white');
+  assert.equal(room.nextRoundStarter, 'black');
+
+  // Round 2: Black must start directly with waiting_roll and openingRoll === null
+  const round2 = startNextRoundInRoom(room);
+  assert.equal(round2.status, 'playing');
+  assert.equal(round2.roundNumber, 2);
+  assert.equal(round2.nextRoundStarter, 'black');
+  assert.equal(round2.boardState.currentPlayer, 'black');
+  assert.equal(round2.boardState.turnPhase, 'waiting_roll');
+  assert.equal(round2.boardState.openingRoll, null);
+
+  // Round 2: Black surrenders -> White wins Round 2 -> White starts Round 3
+  const afterBlackSurrender = surrenderCurrentRound(round2, 'black');
+  assert.equal(afterBlackSurrender.nextRoundStarter, 'white');
+  const round3 = startNextRoundInRoom(afterBlackSurrender);
+  assert.equal(round3.roundNumber, 3);
+  assert.equal(round3.boardState.currentPlayer, 'white');
+  assert.equal(round3.boardState.turnPhase, 'waiting_roll');
+  assert.equal(round3.boardState.openingRoll, null);
+
+  // Rematch resets to Round 1 with opening_roll
+  const rematch = startRematchInRoom(round3);
+  assert.equal(rematch.roundNumber, 1);
+  assert.equal(rematch.nextRoundStarter, null);
+  assert.equal(rematch.boardState.turnPhase, 'opening_roll');
+  assert.ok(rematch.boardState.openingRoll !== null);
+});
+
+

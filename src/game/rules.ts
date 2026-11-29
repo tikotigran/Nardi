@@ -51,22 +51,31 @@ export function createInitialPoints(mode: GameMode): PointData[] {
   return points;
 }
 
-export function createInitialGameState(config: GameConfig): GameState {
+export function createInitialGameState(
+  config: GameConfig,
+  options?: { startingPlayer?: Player }
+): GameState {
+  const startingPlayer = options?.startingPlayer;
+  const hasPresetStarter =
+    startingPlayer === 'white' || startingPlayer === 'black';
+
   return {
     config,
     points: createInitialPoints(config.mode),
     bar: { white: 0, black: 0 },
     borneOff: { white: 0, black: 0 },
-    currentPlayer: 'white',
-    turnPhase: 'opening_roll',
+    currentPlayer: hasPresetStarter ? startingPlayer : 'white',
+    turnPhase: hasPresetStarter ? 'waiting_roll' : 'opening_roll',
     dice: null,
     diceSlots: [],
-    openingRoll: {
-      whiteDie: null,
-      blackDie: null,
-      isTie: false,
-      attempt: 1,
-    },
+    openingRoll: hasPresetStarter
+      ? null
+      : {
+          whiteDie: null,
+          blackDie: null,
+          isTie: false,
+          attempt: 1,
+        },
     isFirstTurnForPlayer: { white: true, black: true },
     headMovesThisTurn: 0,
     undoStack: [],
