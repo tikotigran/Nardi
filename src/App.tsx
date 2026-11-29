@@ -219,8 +219,16 @@ export default function App() {
   // Subscribe to Firebase Auth state & sync cloud user profile
   useEffect(() => {
     let active = true;
+    const fallbackTimer = window.setTimeout(() => {
+      if (active) {
+        setAuthLoading(false);
+        setCloudProfileLoaded(true);
+      }
+    }, 1500);
+
     const unsub = subscribeToAuth((user) => {
       if (!active) return;
+      window.clearTimeout(fallbackTimer);
       setAuthUser(user);
       setAuthLoading(false);
 
@@ -264,6 +272,7 @@ export default function App() {
     });
     return () => {
       active = false;
+      window.clearTimeout(fallbackTimer);
       unsub();
     };
   }, []);
@@ -1574,7 +1583,7 @@ export default function App() {
           onOpenRules={() => setRulesOpen(true)}
         />
       ) : (
-        <main className="relative flex-1 min-h-0 w-full max-w-[1140px] mx-auto p-2 sm:p-3 lg:max-h-[680px] lg:my-auto flex flex-col lg:flex-row items-stretch gap-2 lg:gap-4">
+        <main className="relative flex-1 min-h-0 w-full max-w-[1140px] mx-auto px-1.5 py-1.5 md:p-3 lg:max-h-[680px] lg:my-auto flex flex-col lg:flex-row items-stretch gap-1.5 md:gap-2 lg:gap-4">
           {/* Left Desktop Sidebar + Mobile Top/Bottom Panels */}
           <GameSidebar
             room={room}
@@ -1595,9 +1604,10 @@ export default function App() {
           />
 
           {/* Right Main Zone: Adaptive Board + Compact Dice Dock */}
-          <div className="relative flex-1 min-w-0 min-h-0 flex flex-col justify-between items-center gap-2">
+          <div className="relative flex-1 min-w-0 min-h-0 flex flex-col justify-between items-center gap-1.5 md:gap-2">
             <BackgammonBoard
               state={gameState}
+              viewerSide={room.opponent === 'online' ? localOnlineSide : 'white'}
               legalSteps={legalSteps}
               moveOptionsForSelected={moveOptionsForSelected}
               selectedSource={selectedSource}

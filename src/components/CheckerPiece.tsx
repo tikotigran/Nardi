@@ -44,7 +44,7 @@ export const CheckerPiece: React.FC<CheckerPieceProps> = ({
     <div
       style={baseStyle}
       className={`relative aspect-square rounded-full flex items-center justify-center select-none transition-transform duration-150 ${
-        compact ? 'w-4 sm:w-5' : 'w-[76%] max-w-[36px]'
+        compact ? 'w-4 sm:w-5' : 'w-[86%] md:w-[76%] max-w-[36px]'
       } ${isSelected ? '-translate-y-0.5 scale-105' : ''} ${
         isLastMoved ? 'animate-checker-arrive' : ''
       }`}

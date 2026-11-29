@@ -1,10 +1,12 @@
 import React from 'react';
 import { Dices } from 'lucide-react';
 import { GameState, MoveOption, MoveStep, Player } from '../game/types';
+import { getBoardViewLayout } from '../game/boardView';
 import { CheckerPiece } from './CheckerPiece';
 
 interface BackgammonBoardProps {
   state: GameState;
+  viewerSide?: Player;
   legalSteps: MoveStep[];
   moveOptionsForSelected: MoveOption[];
   selectedSource: number | 'bar' | null;
@@ -15,13 +17,9 @@ interface BackgammonBoardProps {
   onBoardRoll: () => void;
 }
 
-const TOP_LEFT_POINTS = [13, 14, 15, 16, 17, 18];
-const TOP_RIGHT_POINTS = [19, 20, 21, 22, 23, 24];
-const BOTTOM_LEFT_POINTS = [12, 11, 10, 9, 8, 7];
-const BOTTOM_RIGHT_POINTS = [6, 5, 4, 3, 2, 1];
-
 export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   state,
+  viewerSide = 'white',
   legalSteps,
   moveOptionsForSelected,
   selectedSource,
@@ -32,6 +30,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   onBoardRoll,
 }) => {
   const { points, bar, borneOff, currentPlayer, config, lastMove } = state;
+  const boardLayout = getBoardViewLayout(config.mode, viewerSide);
 
   const legalSources = new Set<number | 'bar'>(legalSteps.map((s) => s.from));
 
@@ -180,217 +179,286 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     );
   };
 
-  const renderBarSection = () => {
-    const canSelectWhiteBar =
-      isHumanTurn && currentPlayer === 'white' && legalSources.has('bar');
-    const canSelectBlackBar =
-      isHumanTurn && currentPlayer === 'black' && legalSources.has('bar');
+  const renderBarSlot = (side: Player) => {
+    const canSelectSideBar =
+      isHumanTurn && currentPlayer === side && legalSources.has('bar');
+    const count = bar[side];
 
     return (
-      <div className="wood-bar border-x-2 border-[#1a0e07] flex flex-col items-center justify-between py-3 px-1 relative">
-        {/* Brass Hinge Top */}
-        <div className="w-3.5 h-2 rounded-sm bg-gradient-to-b from-[#e1b96f] to-[#8a6128] border border-[#593d16] opacity-85" />
-
-        {/* Black Bar Checkers */}
-        <button
-          type="button"
-          disabled={!canSelectBlackBar}
-          onClick={() => canSelectBlackBar && onSelectSource('bar')}
-          aria-label={`Бар чёрных: ${bar.black}`}
-          className={`flex flex-col items-center gap-1 py-1 px-0.5 rounded-lg transition-colors ${
-            canSelectBlackBar
-              ? 'cursor-pointer ring-2 ring-[#e5b869] bg-[#e5b869]/10'
-              : 'cursor-default'
-          }`}
-        >
-          {bar.black > 0 && (
-            <div className="w-8 sm:w-9 flex flex-col items-center">
-              <CheckerPiece
-                owner="black"
-                stackLabel={bar.black > 1 ? `×${bar.black}` : undefined}
-                isSelectable={canSelectBlackBar && selectedSource !== 'bar'}
-                isSelected={canSelectBlackBar && selectedSource === 'bar'}
-              />
-            </div>
-          )}
-        </button>
-
-        {/* Center Label */}
-        <span className="text-[9px] font-semibold tracking-widest uppercase text-[#9b7a52] select-none [writing-mode:vertical-rl] rotate-180">
-          БАР
-        </span>
-
-        {/* White Bar Checkers */}
-        <button
-          type="button"
-          disabled={!canSelectWhiteBar}
-          onClick={() => canSelectWhiteBar && onSelectSource('bar')}
-          aria-label={`Бар белых: ${bar.white}`}
-          className={`flex flex-col items-center gap-1 py-1 px-0.5 rounded-lg transition-colors ${
-            canSelectWhiteBar
-              ? 'cursor-pointer ring-2 ring-[#e5b869] bg-[#e5b869]/10'
-              : 'cursor-default'
-          }`}
-        >
-          {bar.white > 0 && (
-            <div className="w-8 sm:w-9 flex flex-col items-center">
-              <CheckerPiece
-                owner="white"
-                stackLabel={bar.white > 1 ? `×${bar.white}` : undefined}
-                isSelectable={canSelectWhiteBar && selectedSource !== 'bar'}
-                isSelected={canSelectWhiteBar && selectedSource === 'bar'}
-              />
-            </div>
-          )}
-        </button>
-
-        {/* Brass Hinge Bottom */}
-        <div className="w-3.5 h-2 rounded-sm bg-gradient-to-b from-[#e1b96f] to-[#8a6128] border border-[#593d16] opacity-85" />
-      </div>
+      <button
+        type="button"
+        disabled={!canSelectSideBar}
+        onClick={() => canSelectSideBar && onSelectSource('bar')}
+        aria-label={side === 'black' ? `Бар чёрных: ${count}` : `Бар белых: ${count}`}
+        className={`flex flex-col items-center gap-1 py-1 px-0.5 rounded-lg transition-colors ${
+          canSelectSideBar
+            ? 'cursor-pointer ring-2 ring-[#e5b869] bg-[#e5b869]/10'
+            : 'cursor-default'
+        }`}
+      >
+        {count > 0 && (
+          <div className="w-8 sm:w-9 flex flex-col items-center">
+            <CheckerPiece
+              owner={side}
+              stackLabel={count > 1 ? `×${count}` : undefined}
+              isSelectable={canSelectSideBar && selectedSource !== 'bar'}
+              isSelected={canSelectSideBar && selectedSource === 'bar'}
+            />
+          </div>
+        )}
+      </button>
     );
   };
 
+  const renderBarSection = () => (
+    <div className="wood-bar border-x-2 border-[#1a0e07] flex flex-col items-center justify-between py-3 px-1 relative">
+      {/* Brass Hinge Top */}
+      <div className="w-3.5 h-2 rounded-sm bg-gradient-to-b from-[#e1b96f] to-[#8a6128] border border-[#593d16] opacity-85" />
+
+      {renderBarSlot(boardLayout.topBarSide)}
+
+      {/* Center Label */}
+      <span className="text-[9px] font-semibold tracking-widest uppercase text-[#9b7a52] select-none [writing-mode:vertical-rl] rotate-180">
+        БАР
+      </span>
+
+      {renderBarSlot(boardLayout.bottomBarSide)}
+
+      {/* Brass Hinge Bottom */}
+      <div className="w-3.5 h-2 rounded-sm bg-gradient-to-b from-[#e1b96f] to-[#8a6128] border border-[#593d16] opacity-85" />
+    </div>
+  );
+
   const bearOffOption = isHumanTurn ? getOptionForTarget('off') : undefined;
-  const canBearOffWhite = Boolean(bearOffOption && currentPlayer === 'white');
-  const canBearOffBlack = Boolean(bearOffOption && currentPlayer === 'black');
+
+  const renderBearOffTray = (side: Player, position: 'top' | 'bottom') => {
+    const canBearOffSide = Boolean(bearOffOption && currentPlayer === side);
+    const count = borneOff[side];
+    const sideLabel = side === 'white' ? 'Белые' : 'Чёрн.';
+    const countColor = side === 'white' ? 'text-[#f3ead8]' : 'text-[#c7b192]';
+    const checkerBarClass =
+      side === 'white'
+        ? 'bg-gradient-to-r from-[#f8f2e4] via-[#e2d3b8] to-[#c4b08e] border border-[#9d8763]/60'
+        : 'bg-gradient-to-r from-[#2e2320] via-[#171210] to-[#0c0908] border border-[#4f3d37]/60';
+    const ariaPrefix =
+      side === 'white' ? 'Сброшенные белые' : 'Сброшенные чёрные';
+
+    const countEl = (
+      <span className={`font-mono-tabular text-[10px] sm:text-xs font-bold ${countColor}`}>
+        {count}/15
+      </span>
+    );
+
+    const labelEl = (
+      <span className="text-[9px] sm:text-[10px] font-semibold text-[#9a8265]">
+        {canBearOffSide && bearOffOption
+          ? `Сброс +${bearOffOption.totalDieValue}`
+          : sideLabel}
+      </span>
+    );
+
+    return (
+      <button
+        type="button"
+        disabled={!canBearOffSide}
+        onClick={() =>
+          canBearOffSide && bearOffOption && onExecuteOption(bearOffOption)
+        }
+        data-testid={`bearoff-${side}`}
+        data-tray-position={position}
+        aria-label={`${ariaPrefix}: ${count} из 15${
+          canBearOffSide && bearOffOption
+            ? ` — нажмите, чтобы сбросить (+${bearOffOption.totalDieValue})`
+            : ''
+        }`}
+        className={`flex-1 rounded-lg border p-1.5 flex flex-col items-center justify-between transition-all ${
+          canBearOffSide
+            ? 'bg-[#173620] border-[#4ade80] ring-2 ring-[#4ade80]/60 cursor-pointer hover:bg-[#1e462a]'
+            : 'bg-[#1b1009] border-[#4b311d] cursor-default'
+        }`}
+      >
+        {position === 'top' ? countEl : labelEl}
+        <div
+          className={`w-full flex-1 flex flex-col gap-0.5 py-1 overflow-hidden ${
+            position === 'top' ? 'justify-start' : 'justify-end'
+          }`}
+        >
+          {Array.from({ length: count }).map((_, i) => (
+            <div key={i} className={`w-full h-1.5 sm:h-2 rounded-[2px] ${checkerBarClass}`} />
+          ))}
+        </div>
+        {position === 'top' ? labelEl : countEl}
+      </button>
+    );
+  };
+
+  const renderHorizontalBearOffTray = (
+    side: Player,
+    position: 'top' | 'bottom'
+  ) => {
+    const canBearOffSide = Boolean(bearOffOption && currentPlayer === side);
+    const count = borneOff[side];
+    const sideLabel = side === 'white' ? 'Белые' : 'Чёрн.';
+    const countColor = side === 'white' ? 'text-[#f3ead8]' : 'text-[#c7b192]';
+    const checkerEdgeClass =
+      side === 'white'
+        ? 'bg-gradient-to-b from-[#f8f2e4] via-[#e2d3b8] to-[#c4b08e] border border-[#9d8763]/75'
+        : 'bg-gradient-to-b from-[#3d302b] via-[#1c1513] to-[#0c0908] border border-[#655048]/75';
+    const ariaPrefix =
+      side === 'white' ? 'Сброшенные белые' : 'Сброшенные чёрные';
+
+    return (
+      <button
+        type="button"
+        disabled={!canBearOffSide}
+        onClick={() =>
+          canBearOffSide && bearOffOption && onExecuteOption(bearOffOption)
+        }
+        data-testid={`bearoff-mobile-${side}`}
+        data-tray-position={position}
+        aria-label={`${ariaPrefix}: ${count} из 15${
+          canBearOffSide && bearOffOption
+            ? ` — нажмите, чтобы сбросить (+${bearOffOption.totalDieValue})`
+            : ''
+        }`}
+        className={`md:hidden w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2.5 shrink-0 transition-all ${
+          canBearOffSide
+            ? 'bg-[#173620] border-[#4ade80] ring-2 ring-[#4ade80]/60 cursor-pointer hover:bg-[#1e462a]'
+            : 'bg-[#1b1009]/95 border-[#4b311d] cursor-default'
+        }`}
+      >
+        <span className="inline-flex items-center gap-1.5 shrink-0">
+          <span
+            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+              side === 'white'
+                ? 'bg-[#f4ebd9] border border-[#a88e67]'
+                : 'bg-[#1a1310] border border-[#725b4c]'
+            }`}
+          />
+          <span
+            className={`text-[11px] font-semibold whitespace-nowrap ${
+              canBearOffSide ? 'text-[#bbf7d0]' : 'text-[#bfa98a]'
+            }`}
+          >
+            {canBearOffSide && bearOffOption
+              ? `Сброс +${bearOffOption.totalDieValue}`
+              : sideLabel}
+          </span>
+        </span>
+
+        <div
+          className="flex-1 min-w-0 flex items-center justify-center gap-[3px]"
+          aria-hidden="true"
+        >
+          {Array.from({ length: 15 }).map((_, i) => (
+            <div
+              key={i}
+              className={`flex-1 max-w-[10px] h-4 rounded-[2px] transition-colors ${
+                i < count
+                  ? checkerEdgeClass
+                  : 'bg-[#120a05] border border-[#322013]/70'
+              }`}
+            />
+          ))}
+        </div>
+
+        <span
+          className={`font-mono-tabular text-xs font-bold shrink-0 ${countColor}`}
+        >
+          {count}/15
+        </span>
+      </button>
+    );
+  };
 
   return (
     <div
-      className="relative w-full max-w-[820px] flex-1 min-h-0 mx-auto rounded-2xl p-2 sm:p-2.5 wood-frame shadow-[0_24px_65px_rgba(0,0,0,0.72)] border border-[#5f3d23] flex flex-col"
+      className="relative w-full max-w-[820px] flex-1 min-h-0 mx-auto flex flex-col gap-1.5 md:gap-0"
       data-testid="backgammon-board"
+      data-rotated={boardLayout.rotated ? 'true' : 'false'}
     >
-      {state.turnPhase === 'no_moves' && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-4"
-        >
-          <div className="px-5 py-3 rounded-xl bg-[#1b110b]/95 border border-[#d4a359] text-[#faf2e4] font-semibold text-sm sm:text-base shadow-2xl">
-            Нет доступных ходов — передача хода
-          </div>
-        </div>
-      )}
+      {/* Mobile Top Horizontal Bear-off Tray (< 768px) */}
+      {renderHorizontalBearOffTray(boardLayout.topBearOffSide, 'top')}
 
-      <div className="flex-1 min-h-0 grid grid-cols-[1fr_40px] sm:grid-cols-[1fr_58px] gap-1.5 sm:gap-2">
-        {/* Main Playing Field: Left 6 | Bar | Right 6 */}
-        <div className="relative h-full min-h-[320px] sm:min-h-[380px] lg:min-h-0 rounded-lg wood-field border-2 border-[#27160b] shadow-inner overflow-hidden grid grid-cols-[6fr_30px_6fr] sm:grid-cols-[6fr_40px_6fr]">
-          {/* Clickable board area to roll dice when waiting_roll & autoRoll is off */}
-          {canClickBoardToRoll && (
-            <button
-              type="button"
-              onClick={onBoardRoll}
-              data-testid="board-roll-surface"
-              aria-label="Нажмите на доску, чтобы бросить кубики"
-              className="absolute inset-0 z-20 flex items-center justify-center bg-transparent hover:bg-black/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e5b869]"
-            >
-              <span className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1c120c]/90 border border-[#b98947]/70 text-[#f5ead6] text-xs sm:text-sm font-semibold shadow-lg">
-                <Dices className="w-4 h-4 text-[#e5b869]" />
-                <span>Нажмите на доску, чтобы бросить кубики</span>
-              </span>
-            </button>
-          )}
-
-          {/* Left Quadrant (13-18 Top / 12-7 Bottom) */}
-          <div className="grid grid-rows-2 h-full min-h-0">
-            <div className="grid grid-cols-6 h-full min-h-0 border-b border-[#b99c70]/45">
-              {TOP_LEFT_POINTS.map((p) => renderPoint(p, true))}
-            </div>
-            <div className="grid grid-cols-6 h-full min-h-0">
-              {BOTTOM_LEFT_POINTS.map((p) => renderPoint(p, false))}
-            </div>
-          </div>
-
-          {/* Center Bar */}
-          {renderBarSection()}
-
-          {/* Right Quadrant (19-24 Top / 6-1 Bottom) */}
-          <div className="grid grid-rows-2 h-full min-h-0">
-            <div className="grid grid-cols-6 h-full min-h-0 border-b border-[#b99c70]/45">
-              {TOP_RIGHT_POINTS.map((p) => renderPoint(p, true))}
-            </div>
-            <div className="grid grid-cols-6 h-full min-h-0">
-              {BOTTOM_RIGHT_POINTS.map((p) => renderPoint(p, false))}
-            </div>
-          </div>
-        </div>
-
-        {/* Right Side Bear-off Trays */}
-        <div className="flex flex-col gap-2 h-full min-h-[320px] sm:min-h-[380px] lg:min-h-0">
-          {/* Black Bear-off Tray (Top) */}
-          <button
-            type="button"
-            disabled={!canBearOffBlack}
-            onClick={() =>
-              canBearOffBlack && bearOffOption && onExecuteOption(bearOffOption)
-            }
-            data-testid="bearoff-black"
-            aria-label={`Сброшенные чёрные: ${borneOff.black} из 15${
-              canBearOffBlack && bearOffOption
-                ? ` — нажмите, чтобы сбросить (+${bearOffOption.totalDieValue})`
-                : ''
-            }`}
-            className={`flex-1 rounded-lg border p-1.5 flex flex-col items-center justify-between transition-all ${
-              canBearOffBlack
-                ? 'bg-[#173620] border-[#4ade80] ring-2 ring-[#4ade80]/60 cursor-pointer hover:bg-[#1e462a]'
-                : 'bg-[#1b1009] border-[#4b311d] cursor-default'
-            }`}
+      {/* Wooden Board Frame */}
+      <div className="relative flex-1 min-h-0 rounded-xl md:rounded-2xl p-1 sm:p-1.5 md:p-2.5 wood-frame shadow-[0_24px_65px_rgba(0,0,0,0.72)] border border-[#5f3d23] flex flex-col">
+        {state.turnPhase === 'no_moves' && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-4"
           >
-            <span className="font-mono-tabular text-[10px] sm:text-xs font-bold text-[#c7b192]">
-              {borneOff.black}/15
-            </span>
-            <div className="w-full flex-1 flex flex-col justify-start gap-0.5 py-1 overflow-hidden">
-              {Array.from({ length: borneOff.black }).map((_, i) => (
-                <div
-                  key={i}
-                  className="w-full h-1.5 sm:h-2 rounded-[2px] bg-gradient-to-r from-[#2e2320] via-[#171210] to-[#0c0908] border border-[#4f3d37]/60"
-                />
-              ))}
+            <div className="px-5 py-3 rounded-xl bg-[#1b110b]/95 border border-[#d4a359] text-[#faf2e4] font-semibold text-sm sm:text-base shadow-2xl">
+              Нет доступных ходов — передача хода
             </div>
-            <span className="text-[9px] sm:text-[10px] font-semibold text-[#9a8265]">
-              {canBearOffBlack && bearOffOption
-                ? `Сброс +${bearOffOption.totalDieValue}`
-                : 'Чёрн.'}
-            </span>
-          </button>
+          </div>
+        )}
 
-          {/* White Bear-off Tray (Bottom) */}
-          <button
-            type="button"
-            disabled={!canBearOffWhite}
-            onClick={() =>
-              canBearOffWhite && bearOffOption && onExecuteOption(bearOffOption)
-            }
-            data-testid="bearoff-white"
-            aria-label={`Сброшенные белые: ${borneOff.white} из 15${
-              canBearOffWhite && bearOffOption
-                ? ` — нажмите, чтобы сбросить (+${bearOffOption.totalDieValue})`
-                : ''
-            }`}
-            className={`flex-1 rounded-lg border p-1.5 flex flex-col items-center justify-between transition-all ${
-              canBearOffWhite
-                ? 'bg-[#173620] border-[#4ade80] ring-2 ring-[#4ade80]/60 cursor-pointer hover:bg-[#1e462a]'
-                : 'bg-[#1b1009] border-[#4b311d] cursor-default'
-            }`}
-          >
-            <span className="text-[9px] sm:text-[10px] font-semibold text-[#9a8265]">
-              {canBearOffWhite && bearOffOption
-                ? `Сброс +${bearOffOption.totalDieValue}`
-                : 'Белые'}
-            </span>
-            <div className="w-full flex-1 flex flex-col justify-end gap-0.5 py-1 overflow-hidden">
-              {Array.from({ length: borneOff.white }).map((_, i) => (
-                <div
-                  key={i}
-                  className="w-full h-1.5 sm:h-2 rounded-[2px] bg-gradient-to-r from-[#f8f2e4] via-[#e2d3b8] to-[#c4b08e] border border-[#9d8763]/60"
-                />
-              ))}
+        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1fr_52px] lg:grid-cols-[1fr_58px] md:gap-2">
+          {/* Main Playing Field: Left 6 | Bar | Right 6 */}
+          <div className="relative h-full min-h-[340px] sm:min-h-[400px] md:min-h-[380px] lg:min-h-0 rounded-lg wood-field border-2 border-[#27160b] shadow-inner overflow-hidden grid grid-cols-[6fr_22px_6fr] sm:grid-cols-[6fr_28px_6fr] md:grid-cols-[6fr_40px_6fr]">
+            {/* Clickable board area to roll dice when waiting_roll & autoRoll is off */}
+            {canClickBoardToRoll && (
+              <button
+                type="button"
+                onClick={onBoardRoll}
+                data-testid="board-roll-surface"
+                aria-label="Нажмите на доску, чтобы бросить кубики"
+                className="absolute inset-0 z-20 flex items-center justify-center bg-transparent hover:bg-black/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e5b869]"
+              >
+                <span className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1c120c]/90 border border-[#b98947]/70 text-[#f5ead6] text-xs sm:text-sm font-semibold shadow-lg">
+                  <Dices className="w-4 h-4 text-[#e5b869]" />
+                  <span>Нажмите на доску, чтобы бросить кубики</span>
+                </span>
+              </button>
+            )}
+
+            {/* Left Quadrant */}
+            <div className="grid grid-rows-2 h-full min-h-0" data-testid="quadrant-left">
+              <div
+                className="grid grid-cols-6 h-full min-h-0 border-b border-[#b99c70]/45"
+                data-testid="quadrant-top-left"
+              >
+                {boardLayout.topLeft.map((p) => renderPoint(p, true))}
+              </div>
+              <div
+                className="grid grid-cols-6 h-full min-h-0"
+                data-testid="quadrant-bottom-left"
+              >
+                {boardLayout.bottomLeft.map((p) => renderPoint(p, false))}
+              </div>
             </div>
-            <span className="font-mono-tabular text-[10px] sm:text-xs font-bold text-[#f3ead8]">
-              {borneOff.white}/15
-            </span>
-          </button>
+
+            {/* Center Bar */}
+            {renderBarSection()}
+
+            {/* Right Quadrant */}
+            <div className="grid grid-rows-2 h-full min-h-0" data-testid="quadrant-right">
+              <div
+                className="grid grid-cols-6 h-full min-h-0 border-b border-[#b99c70]/45"
+                data-testid="quadrant-top-right"
+              >
+                {boardLayout.topRight.map((p) => renderPoint(p, true))}
+              </div>
+              <div
+                className="grid grid-cols-6 h-full min-h-0"
+                data-testid="quadrant-bottom-right"
+              >
+                {boardLayout.bottomRight.map((p) => renderPoint(p, false))}
+              </div>
+            </div>
+          </div>
+
+          {/* Desktop/Tablet Right Side Bear-off Trays (>= 768px) */}
+          <div className="hidden md:flex flex-col gap-2 h-full min-h-[380px] lg:min-h-0">
+            {renderBearOffTray(boardLayout.topBearOffSide, 'top')}
+            {renderBearOffTray(boardLayout.bottomBearOffSide, 'bottom')}
+          </div>
         </div>
       </div>
+
+      {/* Mobile Bottom Horizontal Bear-off Tray (< 768px) */}
+      {renderHorizontalBearOffTray(boardLayout.bottomBearOffSide, 'bottom')}
     </div>
   );
 };

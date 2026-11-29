@@ -78,15 +78,108 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     return 'Ждёт хода';
   };
 
-  const blackStatusText = getSideStatusText('black');
-  const whiteStatusText = getSideStatusText('white');
+  const topSide: Player = isOnline && localSide === 'black' ? 'white' : 'black';
+  const bottomSide: Player = topSide === 'white' ? 'black' : 'white';
 
-  const formatLabel =
-    targetScore === 1
-      ? '1 игра'
-      : `До ${targetScore} (${
-          scoringMode === 'wins' ? 'по победам' : 'обычная / марс'
-        })`;
+  const getSidePip = (side: Player) => (side === 'white' ? whitePip : blackPip);
+  const getSideIsTurn = (side: Player) =>
+    side === 'black' ? isBlackTurn : isWhiteTurn;
+
+  const renderDesktopPlayerCard = (
+    side: Player,
+    testId: 'opponent-card' | 'player-card'
+  ) => {
+    const player = players[side];
+    const isTurn = getSideIsTurn(side);
+    const pip = getSidePip(side);
+    const statusText = getSideStatusText(side);
+
+    return (
+      <section
+        className={`rounded-xl border p-2.5 transition-colors ${
+          isTurn
+            ? 'border-[#d4a359] bg-[#2a1b12]'
+            : 'border-[#3a2618] bg-[#20150e]'
+        }`}
+        data-testid={testId}
+      >
+        <div className="flex items-center gap-2.5">
+          <AvatarDisplay
+            avatar={player.avatar}
+            name={player.name}
+            size="md"
+            activeRing={isTurn}
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                  side === 'white'
+                    ? 'bg-[#f4ebd9] border border-[#a88e67]'
+                    : 'bg-[#1a1310] border border-[#725b4c]'
+                }`}
+              />
+              <span className="text-sm font-bold text-[#faf2e4] truncate">
+                {player.name}
+                {isOnline && localSide === side ? ' (Вы)' : ''}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 mt-0.5 text-xs">
+              <span
+                className={
+                  isTurn ? 'text-[#e5b869] font-semibold' : 'text-[#a89073]'
+                }
+              >
+                {statusText}
+              </span>
+              <span className="font-mono-tabular text-[#8f775b]">
+                {player.rating}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-2 pt-1.5 border-t border-[#372417] flex items-center justify-between text-xs">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[#a89073]">Pip:</span>
+            <span
+              className="font-mono-tabular font-bold text-[#faf2e4]"
+              data-testid={`pip-${side}`}
+            >
+              {pip}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[#a89073]">Таймер:</span>
+            <span
+              className={`font-mono-tabular font-semibold ${
+                isTurn && secondsLeft !== null && secondsLeft <= 10
+                  ? 'text-[#f87171]'
+                  : isTurn
+                  ? 'text-[#e5b869]'
+                  : 'text-[#846e54]'
+              }`}
+              data-testid={`turn-timer-${side}`}
+            >
+              {isTurn ? formatSeconds(secondsLeft) : '—'}
+            </span>
+          </div>
+        </div>
+
+        {localSide === side && (
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            data-testid="sidebar-profile-btn"
+            className="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#4d3421] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#ecdcc4] transition-colors cursor-pointer"
+          >
+            <UserCog className="w-3.5 h-3.5 text-[#e5b869]" />
+            <span>Профиль / Анкета</span>
+          </button>
+        )}
+      </section>
+    );
+  };
 
   return (
     <>
@@ -95,86 +188,8 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         className="hidden lg:flex lg:flex-col lg:w-[264px] h-full min-h-0 shrink-0 rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 p-2.5 justify-between gap-2 shadow-xl overflow-y-auto"
         data-testid="desktop-sidebar"
       >
-        {/* Top Block — Black Player Card */}
-        <section
-          className={`rounded-xl border p-2.5 transition-colors ${
-            isBlackTurn
-              ? 'border-[#d4a359] bg-[#2a1b12]'
-              : 'border-[#3a2618] bg-[#20150e]'
-          }`}
-          data-testid="opponent-card"
-        >
-          <div className="flex items-center gap-2.5">
-            <AvatarDisplay
-              avatar={players.black.avatar}
-              name={players.black.name}
-              size="md"
-              activeRing={isBlackTurn}
-            />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#1a1310] border border-[#725b4c] shrink-0" />
-                <span className="text-sm font-bold text-[#faf2e4] truncate">
-                  {players.black.name}
-                  {isOnline && localSide === 'black' ? ' (Вы)' : ''}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2 mt-0.5 text-xs">
-                <span
-                  className={
-                    isBlackTurn
-                      ? 'text-[#e5b869] font-semibold'
-                      : 'text-[#a89073]'
-                  }
-                >
-                  {blackStatusText}
-                </span>
-                <span className="font-mono-tabular text-[#8f775b]">
-                  {players.black.rating}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-2 pt-1.5 border-t border-[#372417] flex items-center justify-between text-xs">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[#a89073]">Pip:</span>
-              <span
-                className="font-mono-tabular font-bold text-[#faf2e4]"
-                data-testid="pip-black"
-              >
-                {blackPip}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[#a89073]">Таймер:</span>
-              <span
-                className={`font-mono-tabular font-semibold ${
-                  isBlackTurn && secondsLeft !== null && secondsLeft <= 10
-                    ? 'text-[#f87171]'
-                    : isBlackTurn
-                    ? 'text-[#e5b869]'
-                    : 'text-[#846e54]'
-                }`}
-                data-testid="turn-timer-black"
-              >
-                {isBlackTurn ? formatSeconds(secondsLeft) : '—'}
-              </span>
-            </div>
-          </div>
-
-          {localSide === 'black' && (
-            <button
-              type="button"
-              onClick={onOpenProfile}
-              data-testid="sidebar-profile-btn"
-              className="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#4d3421] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#ecdcc4] transition-colors cursor-pointer"
-            >
-              <UserCog className="w-3.5 h-3.5 text-[#e5b869]" />
-              <span>Профиль / Анкета</span>
-            </button>
-          )}
-        </section>
+        {/* Top Block — Opponent Card */}
+        {renderDesktopPlayerCard(topSide, 'opponent-card')}
 
         {/* Center Block — Match Score & Controls */}
         <section className="rounded-xl border border-[#422c1b] bg-[#150e09] p-2.5 flex flex-col gap-2">
@@ -183,7 +198,11 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               {mode === 'short' ? 'Короткие нарды' : 'Длинные нарды'}
             </div>
             <div className="text-[11px] text-[#91785b]">
-              {formatLabel}
+              {targetScore === 1
+                ? '1 игра'
+                : `До ${targetScore} (${
+                    scoringMode === 'wins' ? 'по победам' : 'обычная / марс'
+                  })`}
             </div>
             {isOnline && room.roomCode && (
               <div
@@ -311,108 +330,32 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
           </div>
         </section>
 
-        {/* Bottom Block — White Player Card */}
-        <section
-          className={`rounded-xl border p-2.5 transition-colors ${
-            isWhiteTurn
-              ? 'border-[#d4a359] bg-[#2a1b12]'
-              : 'border-[#3a2618] bg-[#20150e]'
-          }`}
-          data-testid="player-card"
-        >
-          <div className="flex items-center gap-2.5">
-            <AvatarDisplay
-              avatar={players.white.avatar}
-              name={players.white.name}
-              size="md"
-              activeRing={isWhiteTurn}
-            />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#f4ebd9] border border-[#a88e67] shrink-0" />
-                <span className="text-sm font-bold text-[#faf2e4] truncate">
-                  {players.white.name}
-                  {isOnline && localSide === 'white' ? ' (Вы)' : ''}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2 mt-0.5 text-xs">
-                <span
-                  className={
-                    isWhiteTurn
-                      ? 'text-[#e5b869] font-semibold'
-                      : 'text-[#a89073]'
-                  }
-                >
-                  {whiteStatusText}
-                </span>
-                <span className="font-mono-tabular text-[#8f775b]">
-                  {players.white.rating}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-2 pt-1.5 border-t border-[#372417] flex items-center justify-between text-xs">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[#a89073]">Pip:</span>
-              <span
-                className="font-mono-tabular font-bold text-[#faf2e4]"
-                data-testid="pip-white"
-              >
-                {whitePip}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[#a89073]">Таймер:</span>
-              <span
-                className={`font-mono-tabular font-semibold ${
-                  isWhiteTurn && secondsLeft !== null && secondsLeft <= 10
-                    ? 'text-[#f87171]'
-                    : isWhiteTurn
-                    ? 'text-[#e5b869]'
-                    : 'text-[#846e54]'
-                }`}
-                data-testid="turn-timer-white"
-              >
-                {isWhiteTurn ? formatSeconds(secondsLeft) : '—'}
-              </span>
-            </div>
-          </div>
-
-          {localSide === 'white' && (
-            <button
-              type="button"
-              onClick={onOpenProfile}
-              data-testid="sidebar-profile-btn"
-              className="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#4d3421] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#ecdcc4] transition-colors cursor-pointer"
-            >
-              <UserCog className="w-3.5 h-3.5 text-[#e5b869]" />
-              <span>Профиль / Анкета</span>
-            </button>
-          )}
-        </section>
+        {/* Bottom Block — Local Player Card */}
+        {renderDesktopPlayerCard(bottomSide, 'player-card')}
       </aside>
 
-      {/* Mobile Top Strip (< lg) — Black Player + Match Score + Quick Icons */}
+      {/* Mobile Top Strip (< lg) — Opponent + Match Score + Quick Icons */}
       <div
         className="lg:hidden flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#1b120c]/95 border border-[#49301d] shadow-md"
         data-testid="mobile-top-hud"
       >
         <div className="flex items-center gap-2 min-w-0">
           <AvatarDisplay
-            avatar={players.black.avatar}
-            name={players.black.name}
+            avatar={players[topSide].avatar}
+            name={players[topSide].name}
             size="sm"
-            activeRing={isBlackTurn}
+            activeRing={getSideIsTurn(topSide)}
           />
           <div className="min-w-0">
             <div className="text-xs font-bold text-[#faf2e4] truncate">
-              {players.black.name}
-              {isOnline && localSide === 'black' ? ' (Вы)' : ''}
+              {players[topSide].name}
+              {isOnline && localSide === topSide ? ' (Вы)' : ''}
             </div>
             <div className="text-[11px] text-[#bfa98a] font-mono-tabular">
-              Pip {blackPip} ·{' '}
-              {isBlackTurn ? formatSeconds(secondsLeft) : blackStatusText}
+              Pip {getSidePip(topSide)} ·{' '}
+              {getSideIsTurn(topSide)
+                ? formatSeconds(secondsLeft)
+                : getSideStatusText(topSide)}
             </div>
           </div>
         </div>
@@ -460,7 +403,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         </div>
       </div>
 
-      {/* Mobile Bottom White Player Strip (< lg) */}
+      {/* Mobile Bottom Local Player Strip (< lg) */}
       <div
         className="lg:hidden order-last flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#1b120c]/95 border border-[#49301d] shadow-md"
         data-testid="mobile-bottom-hud"
@@ -471,19 +414,21 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
           className="flex items-center gap-2 min-w-0 text-left"
         >
           <AvatarDisplay
-            avatar={players.white.avatar}
-            name={players.white.name}
+            avatar={players[bottomSide].avatar}
+            name={players[bottomSide].name}
             size="sm"
-            activeRing={isWhiteTurn}
+            activeRing={getSideIsTurn(bottomSide)}
           />
           <div className="min-w-0">
             <div className="text-xs font-bold text-[#faf2e4] truncate">
-              {players.white.name}
-              {isOnline && localSide === 'white' ? ' (Вы)' : ''}
+              {players[bottomSide].name}
+              {isOnline && localSide === bottomSide ? ' (Вы)' : ''}
             </div>
             <div className="text-[11px] text-[#bfa98a] font-mono-tabular">
-              Pip {whitePip} ·{' '}
-              {isWhiteTurn ? formatSeconds(secondsLeft) : whiteStatusText}
+              Pip {getSidePip(bottomSide)} ·{' '}
+              {getSideIsTurn(bottomSide)
+                ? formatSeconds(secondsLeft)
+                : getSideStatusText(bottomSide)}
             </div>
           </div>
         </button>
