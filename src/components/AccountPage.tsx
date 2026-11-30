@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Award,
   Check,
+  Coins,
   Flame,
   LogIn,
   LogOut,
@@ -12,21 +13,33 @@ import {
   Upload,
   UserCheck,
   UserPlus,
+  Wallet,
 } from 'lucide-react';
-import { PlayerAvatar, PlayerProfile } from '../game/types';
+import {
+  PlayerAvatar,
+  PlayerProfile,
+  WalletDoc,
+  WalletTransactionDoc,
+} from '../game/types';
 import {
   PRESET_AVATARS,
   compressAvatarImage,
 } from '../services/profileService';
+import { formatCoins } from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
+import { WalletPanel } from './WalletPanel';
 
 interface AccountPageProps {
   profile: PlayerProfile;
+  wallet: WalletDoc;
+  transactions: WalletTransactionDoc[];
+  initialTab?: 'profile' | 'wallet';
   authUser: User | null;
   authError: string | null;
   busy: boolean;
   onBack: () => void;
   onSaveProfile: (updated: PlayerProfile) => void;
+  onClaimFaucet: () => Promise<void>;
   onRegisterGoogle: () => Promise<void>;
   onSignInGoogle: () => Promise<void>;
   onSignOutGoogle: () => Promise<void>;
@@ -34,29 +47,58 @@ interface AccountPageProps {
 
 export const AccountPage: React.FC<AccountPageProps> = ({
   profile,
+  wallet,
+  transactions,
+  initialTab = 'profile',
   authUser,
   authError,
   busy,
   onBack,
   onSaveProfile,
+  onClaimFaucet,
   onRegisterGoogle,
   onSignInGoogle,
   onSignOutGoogle,
 }) => {
+  const [activeTab, setActiveTab] = useState<'profile' | 'wallet'>(initialTab);
   const [name, setName] = useState(profile.name);
   const [country, setCountry] = useState(profile.country);
   const [avatar, setAvatar] = useState<PlayerAvatar>(profile.avatar);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [faucetBusy, setFaucetBusy] = useState(false);
+  const [faucetError, setFaucetError] = useState<string | null>(null);
+  const [faucetNotice, setFaucetNotice] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     setName(profile.name);
     setCountry(profile.country);
     setAvatar(profile.avatar);
   }, [profile]);
+
+  const handleClaimFaucet = async () => {
+    setFaucetBusy(true);
+    setFaucetError(null);
+    setFaucetNotice(null);
+    try {
+      await onClaimFaucet();
+      setFaucetNotice('Баланс успешно пополнен на +500 🪙.');
+      window.setTimeout(() => setFaucetNotice(null), 2600);
+    } catch (err) {
+      setFaucetError(
+        err instanceof Error ? err.message : 'Не удалось пополнить баланс.'
+      );
+    } finally {
+      setFaucetBusy(false);
+    }
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -129,31 +171,89 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             </div>
           </div>
 
-          {authUser ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void onSignOutGoogle()}
-              data-testid="account-logout-btn"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] disabled:opacity-50 text-xs sm:text-sm font-semibold text-[#fca5a5] transition-colors cursor-pointer"
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <div
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#5b3f25] bg-[#241810] font-mono-tabular text-xs sm:text-sm font-bold text-[#e5b869]"
+              data-testid="account-wallet-balance"
             >
-              <LogOut className="w-4 h-4" />
-              <span>Выйти из аккаунта</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void onSignInGoogle()}
-              data-testid="account-header-login-btn"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs sm:text-sm font-bold text-[#1a1008] transition-colors cursor-pointer"
-            >
-              <LogIn className="w-4 h-4" />
-              <span>Войти через Google</span>
-            </button>
-          )}
+              <Coins className="w-4 h-4 text-[#e5b869]" />
+              <span>{formatCoins(wallet.balance)}</span>
+            </div>
+
+            {authUser ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void onSignOutGoogle()}
+                data-testid="account-logout-btn"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] disabled:opacity-50 text-xs sm:text-sm font-semibold text-[#fca5a5] transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Выйти из аккаунта</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void onSignInGoogle()}
+                data-testid="account-header-login-btn"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs sm:text-sm font-bold text-[#1a1008] transition-colors cursor-pointer"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Войти через Google</span>
+              </button>
+            )}
+          </div>
         </header>
 
+        {/* Sub-navigation Tabs */}
+        <div
+          className="inline-flex items-center gap-1.5 p-1.5 rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 shadow-md"
+          role="tablist"
+          aria-label="Разделы личного кабинета"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'profile'}
+            onClick={() => setActiveTab('profile')}
+            data-testid="account-tab-profile"
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+              activeTab === 'profile'
+                ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+            }`}
+          >
+            <UserCheck className="w-4 h-4 text-[#d4a359]" />
+            <span>Профиль и статистика</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'wallet'}
+            onClick={() => setActiveTab('wallet')}
+            data-testid="account-tab-wallet"
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+              activeTab === 'wallet'
+                ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+            }`}
+          >
+            <Wallet className="w-4 h-4 text-[#d4a359]" />
+            <span>Кошелёк / История</span>
+          </button>
+        </div>
+
+        {activeTab === 'wallet' ? (
+          <WalletPanel
+            wallet={wallet}
+            transactions={transactions}
+            faucetBusy={faucetBusy}
+            faucetError={faucetError}
+            faucetNotice={faucetNotice}
+            onClaimFaucet={handleClaimFaucet}
+          />
+        ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Left Column: Account Status + Match Stats */}
           <div className="lg:col-span-5 space-y-5">
@@ -476,6 +576,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             </form>
           </section>
         </div>
+        )}
       </div>
     </main>
   );

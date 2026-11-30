@@ -16,6 +16,11 @@ import {
   VictoryRank,
   WinInfo,
 } from '../game/types';
+import {
+  DEFAULT_RAKE_PERCENT,
+  calculateMatchSettlement,
+  consumeTurnTimeFromReserve,
+} from './walletLogic';
 
 export const DEFAULT_TURN_DURATION_SEC = 60;
 
@@ -185,13 +190,60 @@ export function updateBoardInRoom(
   nextBoardState: GameState,
   nowMs: number = Date.now()
 ): RoomState {
+  const prevOpening = room.boardState.openingRoll;
+  const nextOpening = nextBoardState.openingRoll;
+  const openingClockStarted =
+    room.boardState.turnPhase === 'opening_roll' &&
+    nextBoardState.turnPhase === 'opening_roll' &&
+    Boolean(nextOpening) &&
+    !nextOpening?.isTie &&
+    (prevOpening?.whiteDie ?? null) === null &&
+    (prevOpening?.blackDie ?? null) === null &&
+    ((nextOpening?.whiteDie ?? null) !== null ||
+      (nextOpening?.blackDie ?? null) !== null);
+
   const turnChanged =
     nextBoardState.currentPlayer !== room.boardState.currentPlayer ||
-    nextBoardState.turnNumber !== room.boardState.turnNumber;
+    nextBoardState.turnNumber !== room.boardState.turnNumber ||
+    (room.boardState.turnPhase === 'opening_roll' &&
+      nextBoardState.turnPhase !== 'opening_roll');
+
+  let nextReserveBank = room.reserveBankMs;
+  if (
+    turnChanged &&
+    (room.stake ?? 0) > 0 &&
+    room.boardState.turnPhase !== 'opening_roll'
+  ) {
+    const prevSide = room.boardState.currentPlayer;
+    const baseReserve = room.reserveBankMs ?? { white: 0, black: 0 };
+    const startMs =
+      room.turnStartedAtMs ??
+      (room.turnDeadline !== null
+        ? room.turnDeadline - room.turnDurationSec * 1000
+        : nowMs);
+    const consumed = consumeTurnTimeFromReserve({
+      turnDurationSec: room.turnDurationSec,
+      turnStartedAtMs: startMs,
+      nowMs,
+      currentReserveMs: baseReserve[prevSide] ?? 0,
+    });
+    nextReserveBank = {
+      ...baseReserve,
+      [prevSide]: consumed.nextReserveMs,
+    };
+  }
+
+  const shouldResetClock = turnChanged || openingClockStarted;
+
+  const nextStartedAtMs = nextBoardState.winInfo
+    ? null
+    : shouldResetClock
+    ? nowMs
+    : room.turnStartedAtMs ?? null;
 
   const nextDeadline = nextBoardState.winInfo
     ? null
-    : turnChanged
+    : shouldResetClock
     ? nowMs + room.turnDurationSec * 1000
     : room.turnDeadline;
 
@@ -201,6 +253,8 @@ export function updateBoardInRoom(
         ...room,
         boardState: nextBoardState,
         turnDeadline: null,
+        turnStartedAtMs: null,
+        reserveBankMs: nextReserveBank,
       },
       nextBoardState.winInfo,
       false
@@ -211,6 +265,8 @@ export function updateBoardInRoom(
     ...room,
     boardState: nextBoardState,
     turnDeadline: nextDeadline,
+    turnStartedAtMs: nextStartedAtMs,
+    reserveBankMs: nextReserveBank,
   };
 }
 
@@ -241,6 +297,18 @@ export function resolveRoundWin(
     loserBorneOff: winInfo.loserBorneOff,
   };
 
+  const stake = room.stake ?? 0;
+  const pot = room.pot ?? stake * 2;
+  const rakePercent = room.rakePercent ?? (stake > 0 ? DEFAULT_RAKE_PERCENT : 0);
+  const settlement =
+    matchOver && stake > 0
+      ? calculateMatchSettlement(pot, rakePercent)
+      : { pot, rake: 0, winAmount: 0 };
+
+  const payoutWinnerUid = matchOver
+    ? room.players[winInfo.winner]?.id ?? null
+    : null;
+
   return {
     ...room,
     status: matchOver ? 'match_over' : 'round_over',
@@ -248,6 +316,11 @@ export function resolveRoundWin(
     lastRoundResult: roundResult,
     nextRoundStarter: winInfo.winner,
     turnDeadline: null,
+    turnStartedAtMs: null,
+    winReason: bySurrender ? 'surrender' : 'board_win',
+    rakeAmount: matchOver && stake > 0 ? settlement.rake : room.rakeAmount,
+    winAmount: matchOver && stake > 0 ? settlement.winAmount : room.winAmount,
+    payoutWinnerUid,
   };
 }
 
@@ -265,6 +338,90 @@ export function surrenderCurrentRound(
     loserPipCount: getPipCount(room.boardState, surrenderingSide),
   };
   return resolveRoundWin(room, winInfo, true);
+}
+
+export function forfeitMatchByLeave(
+  room: RoomState,
+  leavingSide: Player
+): RoomState {
+  if (room.status !== 'playing' && room.status !== 'round_over') return room;
+  const winner: Player = leavingSide === 'white' ? 'black' : 'white';
+  const mars = isSurrenderMars(room, leavingSide);
+  const needed = Math.max(1, room.targetScore - room.scores[winner]);
+  const nextScores = {
+    ...room.scores,
+    [winner]: room.scores[winner] + needed,
+  };
+  const stake = room.stake ?? 0;
+  const pot = room.pot ?? stake * 2;
+  const rakePercent = room.rakePercent ?? (stake > 0 ? DEFAULT_RAKE_PERCENT : 0);
+  const settlement =
+    stake > 0
+      ? calculateMatchSettlement(pot, rakePercent)
+      : { pot, rake: 0, winAmount: 0 };
+
+  return {
+    ...room,
+    status: 'match_over',
+    scores: nextScores,
+    lastRoundResult: {
+      roundNumber: room.roundNumber,
+      winner,
+      rank: mars ? 'mars' : 'oin',
+      pointsAwarded: needed,
+      bySurrender: true,
+      loserBorneOff: room.boardState.borneOff[leavingSide],
+    },
+    nextRoundStarter: winner,
+    turnDeadline: null,
+    turnStartedAtMs: null,
+    winReason: 'surrender',
+    rakeAmount: stake > 0 ? settlement.rake : room.rakeAmount,
+    winAmount: stake > 0 ? settlement.winAmount : room.winAmount,
+    payoutWinnerUid: room.players[winner]?.id ?? null,
+  };
+}
+
+export function timeoutCurrentMatch(
+  room: RoomState,
+  losingSide: Player
+): RoomState {
+  if (room.status !== 'playing') return room;
+  const winner: Player = losingSide === 'white' ? 'black' : 'white';
+  const needed = Math.max(1, room.targetScore - room.scores[winner]);
+  const nextScores = {
+    ...room.scores,
+    [winner]: room.scores[winner] + needed,
+  };
+  const stake = room.stake ?? 0;
+  const pot = room.pot ?? stake * 2;
+  const rakePercent = room.rakePercent ?? (stake > 0 ? DEFAULT_RAKE_PERCENT : 0);
+  const settlement =
+    stake > 0
+      ? calculateMatchSettlement(pot, rakePercent)
+      : { pot, rake: 0, winAmount: 0 };
+
+  return {
+    ...room,
+    status: 'match_over',
+    scores: nextScores,
+    lastRoundResult: {
+      roundNumber: room.roundNumber,
+      winner,
+      rank: 'oin',
+      pointsAwarded: needed,
+      bySurrender: false,
+      byTimeout: true,
+      loserBorneOff: room.boardState.borneOff[losingSide],
+    },
+    nextRoundStarter: winner,
+    turnDeadline: null,
+    turnStartedAtMs: null,
+    winReason: 'timeout',
+    rakeAmount: stake > 0 ? settlement.rake : room.rakeAmount,
+    winAmount: stake > 0 ? settlement.winAmount : room.winAmount,
+    payoutWinnerUid: room.players[winner]?.id ?? null,
+  };
 }
 
 export function startNextRoundInRoom(
@@ -292,6 +449,7 @@ export function startNextRoundInRoom(
       startingPlayer: starter,
     }),
     turnDeadline: nowMs + room.turnDurationSec * 1000,
+    turnStartedAtMs: nowMs,
   };
 }
 
@@ -316,6 +474,7 @@ export function startRematchInRoom(
     nextRoundStarter: null,
     boardState: createInitialGameState(gameConfig),
     turnDeadline: nowMs + room.turnDurationSec * 1000,
+    turnStartedAtMs: nowMs,
   };
 }
 

@@ -26,6 +26,194 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isValidWalletDoc(data, userId) {
+      return data.keys().hasAll(['uid', 'balance', 'frozen', 'lastAction', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'balance', 'frozen', 'lastRoomCode', 'lastTxId', 'lastAction', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && data.balance is int
+        && data.balance >= 0
+        && data.frozen is int
+        && data.frozen >= 0
+        && data.lastAction in ['init', 'faucet', 'stake_lock_host', 'stake_lock_guest', 'stake_refund', 'settle_win', 'settle_loss']
+        && (!('lastRoomCode' in data) || data.lastRoomCode == null || isValidRoomCode(data.lastRoomCode))
+        && (!('lastTxId' in data) || data.lastTxId == null || isValidId(data.lastTxId));
+    }
+
+    function isValidWalletTxDoc(data, userId, txId) {
+      return data.keys().hasAll(['txId', 'uid', 'type', 'amount', 'signedDelta', 'stake', 'pot', 'rakeAmount', 'description', 'createdAt'])
+        && data.keys().hasOnly(['txId', 'uid', 'type', 'amount', 'signedDelta', 'roomCode', 'stake', 'pot', 'rakeAmount', 'balanceAfter', 'description', 'createdAt'])
+        && data.txId == txId
+        && data.uid == userId
+        && data.type in ['initial_bonus', 'faucet', 'stake_lock', 'stake_refund', 'win', 'loss', 'rake']
+        && data.amount is int
+        && data.amount >= 0
+        && data.signedDelta is int
+        && data.stake is int
+        && data.stake >= 0
+        && data.pot is int
+        && data.pot >= 0
+        && data.rakeAmount is int
+        && data.rakeAmount >= 0
+        && (!('roomCode' in data) || data.roomCode == null || isValidRoomCode(data.roomCode))
+        && (!('balanceAfter' in data) || data.balanceAfter == null || (data.balanceAfter is int && data.balanceAfter >= 0))
+        && data.description is string
+        && data.description.size() >= 1
+        && data.description.size() <= 140;
+    }
+
+    function isValidWalletFaucetUpdate(userId) {
+      return request.auth.uid == userId
+        && existing().balance < 100
+        && incoming().balance == existing().balance + 500
+        && incoming().frozen == existing().frozen
+        && incoming().lastAction == 'faucet'
+        && incoming().lastRoomCode == null
+        && incoming().lastTxId is string
+        && isValidId(incoming().lastTxId)
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletHostLockUpdate(userId) {
+      let roomCode = incoming().lastRoomCode;
+      let roomAfter = getAfter(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      return request.auth.uid == userId
+        && isValidRoomCode(roomCode)
+        && incoming().lastAction == 'stake_lock_host'
+        && incoming().lastTxId == (roomCode + '_lock_host')
+        && !exists(/databases/$(database)/documents/rooms/$(roomCode))
+        && roomAfter.hostUid == userId
+        && roomAfter.status == 'waiting'
+        && roomAfter.stake is int
+        && roomAfter.stake > 0
+        && roomAfter.pot == roomAfter.stake
+        && incoming().balance == existing().balance - roomAfter.stake
+        && incoming().frozen == existing().frozen + roomAfter.stake
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletGuestLockUpdate(userId) {
+      let roomCode = incoming().lastRoomCode;
+      let roomBefore = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      let roomAfter = getAfter(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      return request.auth.uid == userId
+        && isValidRoomCode(roomCode)
+        && incoming().lastAction == 'stake_lock_guest'
+        && incoming().lastTxId == (roomCode + '_lock_guest')
+        && roomBefore.status == 'waiting'
+        && roomBefore.guestUid == null
+        && roomBefore.hostUid != userId
+        && roomBefore.stake is int
+        && roomBefore.stake > 0
+        && roomAfter.status == 'playing'
+        && roomAfter.guestUid == userId
+        && roomAfter.stake == roomBefore.stake
+        && roomAfter.pot == roomBefore.stake * 2
+        && incoming().balance == existing().balance - roomBefore.stake
+        && incoming().frozen == existing().frozen + roomBefore.stake
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletRefundUpdate(userId) {
+      let roomCode = incoming().lastRoomCode;
+      let roomBefore = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      return isValidRoomCode(roomCode)
+        && incoming().lastAction == 'stake_refund'
+        && incoming().lastTxId == (roomCode + '_refund')
+        && roomBefore.status == 'waiting'
+        && roomBefore.guestUid == null
+        && roomBefore.hostUid == userId
+        && roomBefore.stake is int
+        && roomBefore.stake > 0
+        && (
+          request.auth.uid == userId
+          || request.time > roomBefore.updatedAt + duration.value(90, 's')
+        )
+        && !existsAfter(/databases/$(database)/documents/rooms/$(roomCode))
+        && incoming().balance == existing().balance + roomBefore.stake
+        && incoming().frozen == existing().frozen - roomBefore.stake
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletSettleWinUpdate(userId) {
+      let roomCode = incoming().lastRoomCode;
+      let roomBefore = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      let roomAfter = getAfter(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      return isValidRoomCode(roomCode)
+        && incoming().lastAction == 'settle_win'
+        && incoming().lastTxId == (roomCode + '_win')
+        && (request.auth.uid == roomBefore.hostUid || request.auth.uid == roomBefore.guestUid)
+        && (userId == roomBefore.hostUid || userId == roomBefore.guestUid)
+        && roomBefore.status in ['playing', 'round_over']
+        && roomBefore.payoutSettled == false
+        && roomBefore.stake is int
+        && roomBefore.stake > 0
+        && roomBefore.pot == roomBefore.stake * 2
+        && roomAfter.status == 'match_over'
+        && roomAfter.payoutSettled == true
+        && roomAfter.payoutWinnerUid == userId
+        && roomAfter.rakeAmount is int
+        && roomAfter.rakeAmount >= 0
+        && roomAfter.rakeAmount * 100 <= roomBefore.pot * roomBefore.rakePercent
+        && (roomAfter.rakeAmount + 1) * 100 > roomBefore.pot * roomBefore.rakePercent
+        && roomAfter.winAmount == roomBefore.pot - roomAfter.rakeAmount
+        && incoming().balance == existing().balance + roomAfter.winAmount
+        && incoming().frozen == existing().frozen - roomBefore.stake
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletSettleLossUpdate(userId) {
+      let roomCode = incoming().lastRoomCode;
+      let roomBefore = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      let roomAfter = getAfter(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      return isValidRoomCode(roomCode)
+        && incoming().lastAction == 'settle_loss'
+        && incoming().lastTxId == (roomCode + '_loss')
+        && (request.auth.uid == roomBefore.hostUid || request.auth.uid == roomBefore.guestUid)
+        && (userId == roomBefore.hostUid || userId == roomBefore.guestUid)
+        && roomBefore.status in ['playing', 'round_over']
+        && roomBefore.payoutSettled == false
+        && roomBefore.stake is int
+        && roomBefore.stake > 0
+        && roomAfter.status == 'match_over'
+        && roomAfter.payoutSettled == true
+        && roomAfter.payoutWinnerUid != userId
+        && incoming().balance == existing().balance
+        && incoming().frozen == existing().frozen - roomBefore.stake
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isRoomClockTimedOut(winnerUid) {
+      let stallingSide = winnerUid == existing().hostUid
+        ? (existing().hostSide == 'white' ? 'black' : 'white')
+        : existing().hostSide;
+      return existing().turnStartedAt is timestamp
+        && existing().reserveBankMs is map
+        && existing().reserveBankMs[stallingSide] is int
+        && existing().reserveBankMs[stallingSide] >= 0
+        && request.time > existing().turnStartedAt + duration.value(existing().turnDurationSec * 1000 + existing().reserveBankMs[stallingSide], 'ms');
+    }
+
+    function isValidPaidMatchSettlementRoomUpdate(roomCode) {
+      let winnerUid = incoming().payoutWinnerUid;
+      let loserUid = winnerUid == existing().hostUid ? existing().guestUid : existing().hostUid;
+      let winnerWalletAfter = getAfter(/databases/$(database)/documents/wallets/$(winnerUid)).data;
+      let loserWalletAfter = getAfter(/databases/$(database)/documents/wallets/$(loserUid)).data;
+      return existing().status in ['playing', 'round_over']
+        && existing().payoutSettled == false
+        && existing().guestUid != null
+        && (existing().hostUid == request.auth.uid || existing().guestUid == request.auth.uid)
+        && incoming().status == 'match_over'
+        && incoming().payoutSettled == true
+        && incoming().pot == existing().pot
+        && (winnerUid == existing().hostUid || winnerUid == existing().guestUid)
+        && winnerUid != loserUid
+        && (incoming().winReason != 'timeout' || isRoomClockTimedOut(winnerUid))
+        && winnerWalletAfter.lastAction == 'settle_win'
+        && winnerWalletAfter.lastRoomCode == roomCode
+        && loserWalletAfter.lastAction == 'settle_loss'
+        && loserWalletAfter.lastRoomCode == roomCode;
+    }
+
     match /users/{userId} {
       allow get: if isSignedIn()
         && isValidId(userId)
@@ -40,37 +228,152 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /wallets/{userId} {
+      allow get: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId;
+
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().balance == 1000
+        && incoming().frozen == 0
+        && incoming().lastAction == 'init'
+        && incoming().lastRoomCode == null
+        && incoming().lastTxId == ('init_' + userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'lastRoomCode', 'lastTxId', 'lastAction', 'updatedAt'])
+        && (
+          isValidWalletFaucetUpdate(userId)
+          || isValidWalletHostLockUpdate(userId)
+          || isValidWalletGuestLockUpdate(userId)
+          || isValidWalletRefundUpdate(userId)
+          || isValidWalletSettleWinUpdate(userId)
+          || isValidWalletSettleLossUpdate(userId)
+        );
+
+      allow delete: if false;
+
+      match /transactions/{txId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(txId)
+          && request.auth.uid == userId;
+
+        allow list: if isSignedIn()
+          && isValidId(userId)
+          && request.auth.uid == userId
+          && resource.data.uid == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(txId)
+          && isValidWalletTxDoc(incoming(), userId, txId)
+          && incoming().createdAt == request.time
+          && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.updatedAt == request.time
+          && (
+            request.auth.uid == userId
+            || incoming().type in ['stake_refund', 'win', 'loss', 'rake']
+          );
+
+        allow update, delete: if false;
+      }
+    }
+
     match /rooms/{roomCode} {
       allow get: if isSignedIn() && isValidRoomCode(roomCode);
 
-      allow list: if isSignedIn();
+      allow list: if isSignedIn()
+        && (
+          (resource.data.isPublic == true && resource.data.status == 'waiting')
+          || resource.data.hostUid == request.auth.uid
+          || resource.data.guestUid == request.auth.uid
+        );
 
       allow create: if isSignedIn()
         && isValidRoomCode(roomCode)
-        && incoming().hostUid == request.auth.uid;
+        && incoming().hostUid == request.auth.uid
+        && incoming().guestUid == null
+        && incoming().status == 'waiting'
+        && incoming().payoutSettled == false
+        && incoming().stake is int
+        && incoming().stake >= 0
+        && incoming().stake <= 1000000
+        && incoming().pot == incoming().stake
+        && (
+          (incoming().stake == 0 && incoming().rakePercent == 0)
+          || (
+            incoming().stake > 0
+            && incoming().rakePercent == 5
+            && incoming().turnDurationSec == 45
+            && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastAction == 'stake_lock_host'
+            && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastRoomCode == roomCode
+          )
+        );
 
       allow update: if isSignedIn()
         && isValidRoomCode(roomCode)
         && existing().status != 'abandoned'
+        && !(existing().status == 'match_over' && existing().stake > 0)
         && incoming().roomId == existing().roomId
         && incoming().roomCode == existing().roomCode
         && incoming().hostUid == existing().hostUid
+        && incoming().stake == existing().stake
+        && incoming().rakePercent == existing().rakePercent
         && (
-          (existing().hostUid == request.auth.uid && existing().status == 'waiting')
+          (
+            existing().hostUid == request.auth.uid
+            && existing().status == 'waiting'
+            && incoming().status == 'waiting'
+            && incoming().guestUid == null
+            && incoming().pot == existing().pot
+          )
           || (
             existing().status == 'waiting'
             && existing().guestUid == null
             && incoming().guestUid == request.auth.uid
             && request.auth.uid != existing().hostUid
             && incoming().status == 'playing'
+            && incoming().pot == existing().stake * 2
+            && (
+              existing().stake == 0
+              || (
+                getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastAction == 'stake_lock_guest'
+                && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastRoomCode == roomCode
+              )
+            )
           )
-          || (existing().hostUid == request.auth.uid || existing().guestUid == request.auth.uid)
+          || (
+            existing().stake > 0
+            && incoming().status == 'match_over'
+            && isValidPaidMatchSettlementRoomUpdate(roomCode)
+          )
+          || (
+            (existing().hostUid == request.auth.uid || existing().guestUid == request.auth.uid)
+            && incoming().pot == existing().pot
+            && (existing().stake == 0 || incoming().status != 'match_over')
+          )
         );
 
       allow delete: if isSignedIn()
         && isValidRoomCode(roomCode)
         && (
-          (existing().hostUid == request.auth.uid && existing().status in ['waiting', 'abandoned'])
+          (
+            existing().hostUid == request.auth.uid
+            && existing().status in ['waiting', 'abandoned']
+          )
           || (
             existing().status == 'waiting'
             && existing().guestUid == null
@@ -79,6 +382,14 @@ service cloud.firestore {
           || (
             existing().status == 'abandoned'
             && request.time > existing().updatedAt + duration.value(60, 's')
+          )
+        )
+        && (
+          existing().status != 'waiting'
+          || existing().stake == 0
+          || (
+            getAfter(/databases/$(database)/documents/wallets/$(existing().hostUid)).data.lastAction == 'stake_refund'
+            && getAfter(/databases/$(database)/documents/wallets/$(existing().hostUid)).data.lastRoomCode == roomCode
           )
         );
     }

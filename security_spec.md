@@ -1,32 +1,32 @@
-# Security Specification — Narde Online Rooms
+# Security Specification — Narde Online Rooms & Virtual Wallet
 
-## 1. Data Invariants
-1. Every `/rooms/{roomCode}` document requires a verified authenticated Firebase user (`request.auth != null && request.auth.token.email_verified == true`).
-2. `roomCode` path IDs (table IDs) must strictly match `^[A-Z0-9\-]{4,16}$` to prevent ID poisoning.
-3. On table creation, `hostUid` MUST equal `request.auth.uid`, `guestUid` MUST be `null`, `hostSide` in `['white', 'black']`, `colorChoice` in `['auto', 'white', 'black']`, `targetScore` in `[1, 3, 5]`, `status` MUST be `'waiting'`, and `createdAt == request.time && updatedAt == request.time`.
-4. `hostUid`, `hostSide`, `colorChoice`, `createdAt`, `roomId`, `roomCode`, `mode`, `targetScore`, `scoringMode`, `isPublic`, and `turnDurationSec` are immutable after creation.
-5. Joining a table (`waiting` -> `playing`) is only allowed when `existing().guestUid == null`, `incoming().guestUid == request.auth.uid`, and `request.auth.uid != existing().hostUid`, updating only `['guestUid', 'players', 'status', 'turnDeadline', 'updatedAt']`.
-6. Gameplay updates (`playing` -> `playing` or `round_over` or `match_over`) and round transitions (`round_over`/`match_over` -> `playing`) are strictly restricted to `hostUid` or `guestUid`.
-7. Terminal state `'abandoned'` locks the document against all further updates.
-8. `list` queries are strictly constrained on `resource.data` (`(resource.data.isPublic == true && resource.data.status == 'waiting') || resource.data.hostUid == request.auth.uid || resource.data.guestUid == request.auth.uid`) so open lobby tables can be listed securely without exposing closed/private tables.
+## 1. Room Data Invariants (`/rooms/{roomCode}`)
+1. Every `/rooms/{roomCode}` document requires an authenticated Firebase user (`request.auth != null`).
+2. `roomCode` path IDs must strictly match `^[A-Z0-9\-]{4,16}$`.
+3. On table creation, `hostUid` MUST equal `request.auth.uid`, `guestUid` MUST be `null`, `status` MUST be `'waiting'`, `payoutSettled` MUST be `false`, `stake` is an integer `0..1000000`, and `pot == stake`. If `stake > 0`, `turnDurationSec == 45`, `rakePercent == 5`, and `wallets/{hostUid}` MUST atomically transition with `lastAction == 'stake_lock_host'`.
+4. `roomId`, `roomCode`, `hostUid`, `stake`, and `rakePercent` are immutable after creation.
+5. Joining a table (`waiting` -> `playing`) is only allowed when `existing().guestUid == null`, `incoming().guestUid == request.auth.uid`, `request.auth.uid != existing().hostUid`, and `incoming().pot == existing().stake * 2`. If `existing().stake > 0`, `wallets/{guestUid}` MUST atomically transition with `lastAction == 'stake_lock_guest'`.
+6. Gameplay updates and round transitions are strictly restricted to `hostUid` or `guestUid`.
+7. Paid tables (`stake > 0`) cannot be updated after `status == 'match_over'` and terminal state `'abandoned'` locks the document against all updates.
+8. Paid match settlement (`match_over`) requires atomic `settle_win` on winner's wallet and `settle_loss` on loser's wallet. If `winReason == 'timeout'`, `request.time` MUST exceed `existing().turnStartedAt + turnDurationSec + reserveBankMs[stallingSide]`.
+9. Deleting a waiting paid table requires atomic `stake_refund` on `wallets/{hostUid}`.
 
-## 2. Dirty Dozen Payloads (Must Return PERMISSION_DENIED)
+## 2. Wallet & Ledger Invariants (`/wallets/{userId}` & `/wallets/{userId}/transactions/{txId}`)
+1. `/wallets/{userId}` `get` is strictly owner-only (`request.auth.uid == userId`), `list` is `false`, `delete` is `false`.
+2. Wallet creation (`create`) is strictly owner-only with `balance == 1000`, `frozen == 0`, `lastAction == 'init'`, `lastRoomCode == null`, `createdAt == request.time`, `updatedAt == request.time`, and synchronous creation of `init_{userId}` transaction doc.
+3. Arbitrary direct edits to `balance` or `frozen` are blocked; every wallet `update` MUST match one of six strictly verified atomic actions (`faucet`, `stake_lock_host`, `stake_lock_guest`, `stake_refund`, `settle_win`, `settle_loss`) bound to `updatedAt == request.time`, `get()`/`getAfter()` room verification, exact integer floor rake verification, and `existsAfter()` ledger document creation.
+4. `/wallets/{userId}/transactions/{txId}` is strictly owner-only for `get` and `list`, append-only (`allow update, delete: if false`), and `create` requires atomic linkage (`getAfter(wallet).updatedAt == request.time`).
+
+## 3. Dirty Dozen Payloads (Must Return PERMISSION_DENIED)
 1. Unauthenticated create/read/update (`request.auth == null`).
-2. Unverified email user create/update (`email_verified == false`).
-3. Identity spoofing on create: `hostUid: "other-uid"` != `request.auth.uid`.
-4. Pre-populated guest on create: `status: "playing"`, `guestUid: "someone"`.
-5. Client-forged timestamps: `createdAt: "2026-01-01T00:00:00Z"` != `request.time`.
-6. Oversized `roomCode` (>16 chars) or invalid chars (`"../bad"`).
-7. Shadow/ghost field injection on create or update (`ghostField: true`).
-8. Third-party hijacking: user C attempting to join an already-full `'playing'` room (`guestUid != null`).
-9. Non-participant updating `boardState` in an active room.
-10. Modifying immutable `hostUid` or `targetScore` during an update.
-11. Mutating a room after `status == 'abandoned'`.
-12. Listing private rooms (`isPublic == false`) owned by other users.
-
-## 3. User Profile Invariants (`/users/{userId}`)
-1. Every `/users/{userId}` document is strictly owner-only (`request.auth.uid == userId && isVerifiedUser()`).
-2. `allow list: if false;` prevents enumerating user accounts.
-3. On create, `uid == userId`, `createdAt == request.time`, `updatedAt == request.time`, `name` size 1..24, `country` size <= 24, and custom avatar dataUrl <= 32768 bytes.
-4. On update, `uid` and `createdAt` are immutable, `updatedAt == request.time`, and only `['name', 'country', 'preferredMode', 'avatar', 'rating', 'stats', 'updatedAt']` may change.
-5. Client deletions are disallowed (`allow delete: if false`).
+2. Self-minting coins by setting `balance: 999999` on wallet `create`.
+3. Arbitrary client `update` increasing `balance` or reducing `frozen` without a valid room transition.
+4. Claiming `faucet` (+500) when `existing().balance >= 100`.
+5. Creating a paid table (`stake: 100`) without atomically locking `100` from `wallets/{hostUid}` into `frozen`.
+6. Joining a paid table without locking `stake` from `wallets/{guestUid}` or setting wrong `pot`.
+7. Canceling/deleting a paid waiting table without atomically refunding `stake` to `wallets/{hostUid}`.
+8. Settling a paid match with forged `rakeAmount` / inflated `winAmount` (not matching `floor(pot * rakePercent / 100)`).
+9. Double-settling an already settled paid match (`existing().payoutSettled == true`).
+10. Prematurely claiming `winReason: 'timeout'` before `request.time > existing().turnStartedAt + turnDurationSec + reserveBankMs[stallingSide]`.
+11. Re-opening / rematching a paid table after `status == 'match_over'`.
+12. Deleting or tampering with existing `/wallets/{userId}/transactions/{txId}` ledger entries.

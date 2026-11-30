@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Check, Copy, Loader2, LogOut, UserRoundSearch } from 'lucide-react';
+import { Check, Coins, Copy, Loader2, LogOut, UserRoundSearch } from 'lucide-react';
 import { Player, RoomState } from '../game/types';
+import { formatCoins } from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
 
 interface WaitingOpponentOverlayProps {
@@ -55,6 +56,23 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
             {room.mode === 'short' ? 'Короткие нарды' : 'Длинные нарды'} ·{' '}
             {formatLabel}
           </p>
+          {(room.stake ?? 0) > 0 && (
+            <div
+              className="mt-2 inline-flex flex-col items-center gap-1 rounded-xl border border-[#5b3f25] bg-[#241810] px-3.5 py-2 text-xs"
+              data-testid="waiting-stake-info"
+            >
+              <div className="inline-flex items-center gap-1.5 font-bold text-[#e5b869]">
+                <Coins className="w-3.5 h-3.5" />
+                <span>
+                  Ставка: {formatCoins(room.stake!)} · Банк после входа:{' '}
+                  {formatCoins(room.stake! * 2)}
+                </span>
+              </div>
+              <div className="text-[11px] text-[#bfa98a]">
+                Таймер 45с + 90с резерв · При отмене ставка вернётся на баланс
+              </div>
+            </div>
+          )}
         </div>
 
         {room.roomCode && (

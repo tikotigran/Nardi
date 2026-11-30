@@ -14,6 +14,7 @@ import {
   TargetScore,
 } from '../game/types';
 import { resetOpeningTie, submitOpeningDie } from '../game/rules';
+import { timeoutCurrentMatch } from './matchService';
 import {
   FirestoreRoomDoc,
   HOST_ONLINE_TIMEOUT_MS,
@@ -21,9 +22,11 @@ import {
   abandonOnlineRoom,
   buildNewOnlineRoomPayload,
   buildSanitizedPlayer,
+  claimOnlineTimeoutVictory,
   closeStaleWaitingRoom,
   createOnlineRoom,
   deleteWaitingOnlineRoom,
+  firestoreDocToRoomState,
   getOppositeSide,
   isRoomHostOnline,
   joinOnlineRoomByCode,
@@ -37,6 +40,16 @@ import {
   subscribeToOnlineRoom,
   subscribeToOpenOnlineRooms,
 } from './onlineRoomService';
+import {
+  DEFAULT_RAKE_PERCENT,
+  calculateMatchSettlement,
+  normalizeStake,
+} from './walletLogic';
+import {
+  lockLocalWalletStake,
+  refundLocalWalletStake,
+  settleLocalMatchWallets,
+} from './walletService';
 
 export type OnlineTableDoc = FirestoreRoomDoc;
 
@@ -107,13 +120,17 @@ export type LocalTableMap = Record<
 
 export function pruneStaleLocalTables(
   map: LocalTableMap,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  onPrunedWaitingTable?: (table: OnlineTableDoc) => void
 ): LocalTableMap {
   const next: LocalTableMap = {};
   for (const [id, table] of Object.entries(map)) {
     const updated =
       table.hostLastSeenMs ?? table.updatedAtMs ?? table.createdAtMs ?? nowMs;
     if (table.status === 'waiting' && nowMs - updated > WAITING_TTL_MS) {
+      if (onPrunedWaitingTable) {
+        onPrunedWaitingTable(table);
+      }
       continue;
     }
     if (table.status === 'abandoned' && nowMs - updated > ABANDONED_TTL_MS) {
@@ -131,6 +148,7 @@ export function createLocalTableInMap(
     targetScore: TargetScore;
     scoringMode: ScoringMode;
     colorChoice: TableColorChoice;
+    stake?: number;
     profile: PlayerProfile;
     hostUid: string;
   },
@@ -143,6 +161,7 @@ export function createLocalTableInMap(
       targetScore: params.targetScore,
       scoringMode: params.scoringMode,
       colorChoice: params.colorChoice,
+      stake: params.stake,
       profile: params.profile,
       hostUid: params.hostUid,
       isPublic: true,
@@ -222,12 +241,15 @@ export function joinLocalTableInMap(
       ? { white: existing.players.white, black: guestPlayer }
       : { white: guestPlayer, black: existing.players.black };
 
+  const stake = normalizeStake(existing.stake ?? 0);
   const updated: OnlineTableDoc & { updatedAtMs?: number } = {
     ...existing,
     guestUid: params.guestUid,
     players: updatedPlayers,
     status: 'playing',
+    pot: stake * 2,
     turnDeadline: nowMs + existing.turnDurationSec * 1000,
+    turnStartedAtMs: nowMs,
     updatedAtMs: nowMs,
   };
 
@@ -262,6 +284,7 @@ export function removeOrAbandonLocalTableInMap(
       ...existing,
       status: 'abandoned',
       turnDeadline: null,
+      turnStartedAtMs: null,
       updatedAtMs: nowMs,
     },
   };
@@ -309,7 +332,16 @@ function readLocalTableMap(): LocalTableMap {
     if (!raw) return {};
     const parsed = JSON.parse(raw) as LocalTableMap;
     if (!parsed || typeof parsed !== 'object') return {};
-    return pruneStaleLocalTables(parsed);
+    return pruneStaleLocalTables(parsed, Date.now(), (expiredTable) => {
+      const stake = normalizeStake(expiredTable.stake ?? 0);
+      if (stake > 0) {
+        refundLocalWalletStake({
+          uid: expiredTable.hostUid,
+          stake,
+          roomCode: expiredTable.roomCode,
+        });
+      }
+    });
   } catch {
     return {};
   }
@@ -388,15 +420,18 @@ export async function createLobbyTable(params: {
   targetScore: TargetScore;
   scoringMode: ScoringMode;
   colorChoice: TableColorChoice;
+  stake?: number;
   profile: PlayerProfile;
   hostUid: string;
 }): Promise<OnlineTableDoc> {
+  const stake = normalizeStake(params.stake ?? 0);
   if (params.transport === 'firebase') {
     return createOnlineRoom({
       mode: params.mode,
       targetScore: params.targetScore,
       scoringMode: params.scoringMode,
       colorChoice: params.colorChoice,
+      stake,
       profile: params.profile,
       hostUid: params.hostUid,
       isPublic: true,
@@ -409,9 +444,18 @@ export async function createLobbyTable(params: {
     targetScore: params.targetScore,
     scoringMode: params.scoringMode,
     colorChoice: params.colorChoice,
+    stake,
     profile: params.profile,
     hostUid: params.hostUid,
   });
+  if (stake > 0) {
+    lockLocalWalletStake({
+      uid: params.hostUid,
+      stake,
+      roomCode: table.roomCode,
+      role: 'host',
+    });
+  }
   writeLocalTableMap(nextMap);
   return table;
 }
@@ -437,10 +481,28 @@ export async function joinLobbyTable(params: {
       profile: params.profile,
       guestUid: params.guestUid,
     });
+    const stake = normalizeStake(result.room.stake ?? 0);
+    if (result.kind === 'joined' && stake > 0) {
+      lockLocalWalletStake({
+        uid: params.guestUid,
+        stake,
+        roomCode: result.room.roomCode,
+        role: 'guest',
+      });
+    }
     writeLocalTableMap(nextMap);
     return result;
   } catch (err) {
-    const pruned = pruneStaleLocalTables(current);
+    const pruned = pruneStaleLocalTables(current, Date.now(), (expired) => {
+      const stake = normalizeStake(expired.stake ?? 0);
+      if (stake > 0) {
+        refundLocalWalletStake({
+          uid: expired.hostUid,
+          stake,
+          roomCode: expired.roomCode,
+        });
+      }
+    });
     if (Object.keys(pruned).length !== Object.keys(current).length) {
       writeLocalTableMap(pruned);
     }
@@ -471,10 +533,21 @@ export async function pushTableMove(
   tableId: string,
   boardState: GameState,
   turnDeadline: number | null,
-  localRoomState?: LocalRoomStateSnapshot
+  localRoomState?: LocalRoomStateSnapshot,
+  clockMeta?: {
+    resetTurnClock?: boolean;
+    turnStartedAtMs?: number | null;
+    reserveBankMs?: Record<Player, number>;
+  }
 ): Promise<void> {
   if (transport === 'firebase') {
-    return pushOnlineMove(tableId, boardState, turnDeadline, localRoomState);
+    return pushOnlineMove(
+      tableId,
+      boardState,
+      turnDeadline,
+      localRoomState,
+      clockMeta
+    );
   }
   const current = readLocalTableMap();
   const existing = current[tableId];
@@ -485,6 +558,10 @@ export async function pushTableMove(
       ...existing,
       boardState,
       turnDeadline,
+      turnStartedAtMs: clockMeta?.resetTurnClock
+        ? clockMeta.turnStartedAtMs ?? Date.now()
+        : existing.turnStartedAtMs ?? null,
+      reserveBankMs: clockMeta?.reserveBankMs ?? existing.reserveBankMs,
       updatedAtMs: Date.now(),
     },
   });
@@ -504,15 +581,28 @@ export async function submitTableOpeningDie(
   const existing = current[tableId];
   if (!existing || existing.status !== 'playing') return null;
 
+  const prevOpening = existing.boardState.openingRoll;
   const nextBoard = submitOpeningDie(existing.boardState, side, dieValue);
   if (nextBoard === existing.boardState) {
     return existing.boardState;
   }
 
-  const nextDeadline =
-    nextBoard.turnPhase === 'moving'
-      ? Math.round(Date.now() + existing.turnDurationSec * 1000)
-      : existing.turnDeadline;
+  const nextOpening = nextBoard.openingRoll;
+  const openingClockStarted =
+    existing.boardState.turnPhase === 'opening_roll' &&
+    nextBoard.turnPhase === 'opening_roll' &&
+    Boolean(nextOpening) &&
+    !nextOpening?.isTie &&
+    (prevOpening?.whiteDie ?? null) === null &&
+    (prevOpening?.blackDie ?? null) === null &&
+    ((nextOpening?.whiteDie ?? null) !== null ||
+      (nextOpening?.blackDie ?? null) !== null);
+
+  const shouldResetClock = nextBoard.turnPhase === 'moving' || openingClockStarted;
+  const nowMs = Date.now();
+  const nextDeadline = shouldResetClock
+    ? Math.round(nowMs + existing.turnDurationSec * 1000)
+    : existing.turnDeadline;
 
   writeLocalTableMap({
     ...current,
@@ -520,7 +610,8 @@ export async function submitTableOpeningDie(
       ...existing,
       boardState: nextBoard,
       turnDeadline: nextDeadline,
-      updatedAtMs: Date.now(),
+      turnStartedAtMs: shouldResetClock ? nowMs : existing.turnStartedAtMs ?? null,
+      updatedAtMs: nowMs,
     },
   });
   return nextBoard;
@@ -566,26 +657,149 @@ export async function pushTableRoundResolution(
   }
   const current = readLocalTableMap();
   const existing = current[tableId];
-  if (!existing || existing.status !== 'playing') return;
+  if (
+    !existing ||
+    (existing.status !== 'playing' && existing.status !== 'round_over') ||
+    existing.payoutSettled
+  ) {
+    return;
+  }
   const nextStatus =
     room.status === 'round_over' || room.status === 'match_over'
       ? room.status
       : existing.status;
+
+  const stake = normalizeStake(existing.stake ?? 0);
+  const pot = existing.pot ?? stake * 2;
+  const rakePercent = existing.rakePercent ?? DEFAULT_RAKE_PERCENT;
+
+  let rakeAmount = existing.rakeAmount ?? 0;
+  let winAmount = existing.winAmount ?? 0;
+  let payoutSettled = Boolean(existing.payoutSettled);
+  let payoutWinnerUid = existing.payoutWinnerUid ?? null;
+
+  if (nextStatus === 'match_over' && stake > 0 && existing.guestUid) {
+    const winnerSide: Player =
+      room.scores.white >= room.scores.black ? 'white' : 'black';
+    const winnerUid =
+      winnerSide === existing.hostSide ? existing.hostUid : existing.guestUid;
+    const loserUid =
+      winnerUid === existing.hostUid ? existing.guestUid : existing.hostUid;
+    const settled = settleLocalMatchWallets({
+      roomCode: existing.roomCode,
+      winnerUid,
+      loserUid,
+      stake,
+      pot,
+      rakePercent,
+    });
+    rakeAmount = settled.rake;
+    winAmount = settled.winAmount;
+    payoutSettled = true;
+    payoutWinnerUid = winnerUid;
+  }
+
   writeLocalTableMap({
     ...current,
     [tableId]: {
       ...existing,
       boardState: room.boardState,
       turnDeadline: room.turnDeadline,
+      turnStartedAtMs: null,
+      reserveBankMs: room.reserveBankMs ?? existing.reserveBankMs,
       status: nextStatus,
       scores: room.scores,
       lastRoundResult: room.lastRoundResult
         ? { ...room.lastRoundResult }
         : null,
       nextRoundStarter: room.nextRoundStarter ?? null,
+      winReason: room.winReason ?? null,
+      rakeAmount,
+      winAmount,
+      payoutSettled,
+      payoutWinnerUid,
       updatedAtMs: Date.now(),
     },
   });
+}
+
+export async function claimTimeoutVictory(
+  transport: LobbyTransportKind,
+  tableId: string,
+  losingSide: Player
+): Promise<OnlineTableDoc | null> {
+  if (transport === 'firebase') {
+    return claimOnlineTimeoutVictory(tableId, losingSide);
+  }
+  const current = readLocalTableMap();
+  const existing = current[tableId];
+  if (!existing || existing.status !== 'playing' || existing.payoutSettled) {
+    return existing ?? null;
+  }
+
+  const roomState = firestoreDocToRoomState(existing, existing.hostUid);
+  const nextRoom = timeoutCurrentMatch(roomState, losingSide);
+  if (nextRoom.status !== 'match_over') {
+    return existing;
+  }
+
+  const stake = normalizeStake(existing.stake ?? 0);
+  const pot = existing.pot ?? stake * 2;
+  const rakePercent = existing.rakePercent ?? DEFAULT_RAKE_PERCENT;
+
+  let rakeAmount = 0;
+  let winAmount = 0;
+  let payoutSettled = false;
+  let payoutWinnerUid: string | null = null;
+
+  if (stake > 0 && existing.guestUid) {
+    const winnerSide: Player = losingSide === 'white' ? 'black' : 'white';
+    const winnerUid =
+      winnerSide === existing.hostSide ? existing.hostUid : existing.guestUid;
+    const loserUid =
+      winnerUid === existing.hostUid ? existing.guestUid : existing.hostUid;
+    const settled = settleLocalMatchWallets({
+      roomCode: existing.roomCode,
+      winnerUid,
+      loserUid,
+      stake,
+      pot,
+      rakePercent,
+    });
+    rakeAmount = settled.rake;
+    winAmount = settled.winAmount;
+    payoutSettled = true;
+    payoutWinnerUid = winnerUid;
+  } else {
+    const settlement = calculateMatchSettlement(pot, 0);
+    rakeAmount = settlement.rake;
+    winAmount = settlement.winAmount;
+  }
+
+  const updated: OnlineTableDoc & { updatedAtMs?: number } = {
+    ...existing,
+    boardState: nextRoom.boardState,
+    turnDeadline: null,
+    turnStartedAtMs: null,
+    status: 'match_over',
+    scores: nextRoom.scores,
+    lastRoundResult: nextRoom.lastRoundResult
+      ? { ...nextRoom.lastRoundResult }
+      : null,
+    nextRoundStarter: nextRoom.nextRoundStarter ?? null,
+    winReason: 'timeout',
+    rakeAmount,
+    winAmount,
+    payoutSettled,
+    payoutWinnerUid,
+    updatedAtMs: Date.now(),
+  };
+
+  writeLocalTableMap({
+    ...current,
+    [tableId]: updated,
+  });
+  return updated;
 }
 
 export async function pushTableNextRoundOrRematch(
@@ -599,12 +813,16 @@ export async function pushTableNextRoundOrRematch(
   const current = readLocalTableMap();
   const existing = current[tableId];
   if (!existing || existing.status === 'abandoned') return;
+  if ((existing.stake ?? 0) > 0 && existing.status === 'match_over') {
+    return;
+  }
   if (
     existing.status === 'playing' &&
     existing.roundNumber === room.roundNumber
   ) {
     return;
   }
+  const nowMs = Date.now();
   writeLocalTableMap({
     ...current,
     [tableId]: {
@@ -616,7 +834,8 @@ export async function pushTableNextRoundOrRematch(
       nextRoundStarter: room.nextRoundStarter ?? null,
       boardState: room.boardState,
       turnDeadline: room.turnDeadline,
-      updatedAtMs: Date.now(),
+      turnStartedAtMs: room.turnStartedAtMs ?? nowMs,
+      updatedAtMs: nowMs,
     },
   });
 }
@@ -630,6 +849,17 @@ export async function cancelWaitingTable(
     return deleteWaitingOnlineRoom(tableId, localRoomState);
   }
   const current = readLocalTableMap();
+  const existing = current[tableId];
+  if (existing && existing.status === 'waiting') {
+    const stake = normalizeStake(existing.stake ?? 0);
+    if (stake > 0) {
+      refundLocalWalletStake({
+        uid: existing.hostUid,
+        stake,
+        roomCode: existing.roomCode,
+      });
+    }
+  }
   const nextMap = removeOrAbandonLocalTableInMap(
     current,
     tableId,
@@ -677,6 +907,17 @@ export async function closeStaleWaitingTable(
     return closeStaleWaitingRoom(tableId, localRoomState);
   }
   const current = readLocalTableMap();
+  const existing = current[tableId];
+  if (existing && existing.status === 'waiting') {
+    const stake = normalizeStake(existing.stake ?? 0);
+    if (stake > 0) {
+      refundLocalWalletStake({
+        uid: existing.hostUid,
+        stake,
+        roomCode: existing.roomCode,
+      });
+    }
+  }
   const nextMap = removeOrAbandonLocalTableInMap(
     current,
     tableId,

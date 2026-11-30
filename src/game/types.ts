@@ -141,6 +141,7 @@ export interface RoundResult {
   rank: VictoryRank;
   pointsAwarded: number;
   bySurrender: boolean;
+  byTimeout?: boolean;
   loserBorneOff: number;
 }
 
@@ -157,6 +158,54 @@ export type RoomMatchStatus =
   | 'round_over'
   | 'match_over'
   | 'abandoned';
+
+export type MatchWinReason = 'board_win' | 'surrender' | 'timeout' | null;
+
+export type WalletTransactionType =
+  | 'initial_bonus'
+  | 'faucet'
+  | 'stake_lock'
+  | 'stake_refund'
+  | 'win'
+  | 'loss'
+  | 'rake';
+
+export type WalletLastAction =
+  | 'init'
+  | 'faucet'
+  | 'stake_lock_host'
+  | 'stake_lock_guest'
+  | 'stake_refund'
+  | 'settle_win'
+  | 'settle_loss';
+
+export interface WalletDoc {
+  uid: string;
+  balance: number;
+  frozen: number;
+  lastRoomCode: string | null;
+  lastTxId: string | null;
+  lastAction: WalletLastAction;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  updatedAtMs?: number;
+}
+
+export interface WalletTransactionDoc {
+  txId: string;
+  uid: string;
+  type: WalletTransactionType;
+  amount: number;
+  signedDelta: number;
+  roomCode: string | null;
+  stake: number;
+  pot: number;
+  rakeAmount: number;
+  balanceAfter: number | null;
+  description: string;
+  createdAt?: unknown;
+  createdAtMs?: number;
+}
 
 export interface RoomState {
   roomId: string;
@@ -176,9 +225,20 @@ export interface RoomState {
   boardState: GameState;
   turnDeadline: number | null;
   turnDurationSec: number;
+  turnStartedAtMs?: number | null;
+  reserveBankMs?: Record<Player, number>;
+  stake?: number;
+  pot?: number;
+  rakePercent?: number;
+  rakeAmount?: number;
+  winAmount?: number;
+  payoutSettled?: boolean;
+  payoutWinnerUid?: string | null;
+  winReason?: MatchWinReason;
   hostUid?: string;
   guestUid?: string | null;
   localSide?: Player;
   hostSide?: Player;
   colorChoice?: TableColorChoice;
 }
+

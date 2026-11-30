@@ -2,7 +2,7 @@
   "entities": {
     "OnlineRoom": {
       "title": "OnlineRoom",
-      "description": "Multiplayer Backgammon / Narde room document synchronizing players, scores, and board state.",
+      "description": "Multiplayer Backgammon / Narde room document synchronizing players, scores, board state, escrow stakes, and server-verified turn timers.",
       "type": "object",
       "properties": {
         "roomId": {
@@ -74,6 +74,42 @@
         "turnDurationSec": {
           "type": "integer"
         },
+        "turnStartedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "turnStartedAtMs": {
+          "type": "integer"
+        },
+        "reserveBankMs": {
+          "type": "object"
+        },
+        "stake": {
+          "type": "integer"
+        },
+        "pot": {
+          "type": "integer"
+        },
+        "rakePercent": {
+          "type": "integer"
+        },
+        "rakeAmount": {
+          "type": "integer"
+        },
+        "winAmount": {
+          "type": "integer"
+        },
+        "payoutSettled": {
+          "type": "boolean"
+        },
+        "payoutWinnerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "winReason": {
+          "type": "string",
+          "enum": ["board_win", "surrender", "timeout"]
+        },
         "hostLastSeenMs": {
           "type": "integer"
         },
@@ -102,6 +138,10 @@
         "roundNumber",
         "boardState",
         "turnDurationSec",
+        "stake",
+        "pot",
+        "rakePercent",
+        "payoutSettled",
         "createdAt",
         "updatedAt"
       ]
@@ -154,6 +194,134 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "Virtual coin wallet balance and escrowed stake state for a registered player.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "balance": {
+          "type": "integer"
+        },
+        "frozen": {
+          "type": "integer"
+        },
+        "lastRoomCode": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "lastTxId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastAction": {
+          "type": "string",
+          "enum": [
+            "init",
+            "faucet",
+            "stake_lock_host",
+            "stake_lock_guest",
+            "stake_refund",
+            "settle_win",
+            "settle_loss"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "balance",
+        "frozen",
+        "lastAction",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable ledger entry for virtual coin wallet operations.",
+      "type": "object",
+      "properties": {
+        "txId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "initial_bonus",
+            "faucet",
+            "stake_lock",
+            "stake_refund",
+            "win",
+            "loss",
+            "rake"
+          ]
+        },
+        "amount": {
+          "type": "integer"
+        },
+        "signedDelta": {
+          "type": "integer"
+        },
+        "roomCode": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "stake": {
+          "type": "integer"
+        },
+        "pot": {
+          "type": "integer"
+        },
+        "rakeAmount": {
+          "type": "integer"
+        },
+        "balanceAfter": {
+          "type": "integer"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "txId",
+        "uid",
+        "type",
+        "amount",
+        "signedDelta",
+        "stake",
+        "pot",
+        "rakeAmount",
+        "description",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -168,6 +336,18 @@
         "$ref": "#/entities/UserProfile"
       },
       "description": "Registered player profiles keyed by Firebase Auth UID."
+    },
+    "/wallets/{userId}": {
+      "schema": {
+        "$ref": "#/entities/Wallet"
+      },
+      "description": "Virtual coin wallet per registered player UID."
+    },
+    "/wallets/{userId}/transactions/{txId}": {
+      "schema": {
+        "$ref": "#/entities/WalletTransaction"
+      },
+      "description": "Append-only ledger of coin wallet transactions."
     }
   }
 }

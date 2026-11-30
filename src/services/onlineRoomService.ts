@@ -1,9 +1,9 @@
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   onSnapshot,
   query,
@@ -23,6 +23,7 @@ import {
   GameMode,
   GameState,
   MatchPlayer,
+  MatchWinReason,
   Player,
   PlayerAvatar,
   PlayerProfile,
@@ -31,6 +32,7 @@ import {
   ScoringMode,
   TableColorChoice,
   TargetScore,
+  WalletDoc,
 } from '../game/types';
 import {
   OperationType,
@@ -42,7 +44,17 @@ import {
 import {
   DEFAULT_TURN_DURATION_SEC,
   generateRoomCode,
+  timeoutCurrentMatch,
 } from './matchService';
+import {
+  DEFAULT_RAKE_PERCENT,
+  calculateMatchSettlement,
+  createInitialReserveBankMs,
+  formatCoins,
+  getTurnDurationSecForStake,
+  normalizeStake,
+} from './walletLogic';
+import { ensureWalletInitialized } from './walletService';
 
 export const HOST_ONLINE_TIMEOUT_MS = 90_000;
 
@@ -68,11 +80,6 @@ function logRoomWrite(
     localRoomState: localRoomState ?? null,
   };
   console.log('[Firestore rooms diagnostic]', diagnostic);
-  try {
-    console.log('[Firestore rooms diagnostic JSON]', JSON.stringify(diagnostic));
-  } catch {
-    // Ignore non-serializable values (e.g., FieldValue sentinels)
-  }
 }
 
 export interface FirestoreRoomDoc {
@@ -95,6 +102,17 @@ export interface FirestoreRoomDoc {
   boardState: GameState;
   turnDeadline: number | null;
   turnDurationSec: number;
+  turnStartedAt?: unknown;
+  turnStartedAtMs?: number | null;
+  reserveBankMs?: Record<Player, number>;
+  stake?: number;
+  pot?: number;
+  rakePercent?: number;
+  rakeAmount?: number;
+  winAmount?: number;
+  payoutSettled?: boolean;
+  payoutWinnerUid?: string | null;
+  winReason?: MatchWinReason;
   hostLastSeenMs?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -119,7 +137,10 @@ export function extractTimestampMs(value: unknown): number | null {
 }
 
 export function getRoomHostLastSeenMs(
-  docData: Pick<FirestoreRoomDoc, 'hostLastSeenMs' | 'updatedAt' | 'createdAt' | 'createdAtMs'> & {
+  docData: Pick<
+    FirestoreRoomDoc,
+    'hostLastSeenMs' | 'updatedAt' | 'createdAt' | 'createdAtMs'
+  > & {
     updatedAtMs?: number;
   }
 ): number | null {
@@ -133,7 +154,10 @@ export function getRoomHostLastSeenMs(
 }
 
 export function isRoomHostOnline(
-  docData: Pick<FirestoreRoomDoc, 'status' | 'hostLastSeenMs' | 'updatedAt' | 'createdAt' | 'createdAtMs'> & {
+  docData: Pick<
+    FirestoreRoomDoc,
+    'status' | 'hostLastSeenMs' | 'updatedAt' | 'createdAt' | 'createdAtMs'
+  > & {
     updatedAtMs?: number;
   },
   nowMs: number = Date.now(),
@@ -162,7 +186,11 @@ export function getOppositeSide(side: Player): Player {
 
 export function sanitizeAvatarForFirestore(avatar: PlayerAvatar): PlayerAvatar {
   if (avatar.type === 'custom') {
-    if (avatar.dataUrl && avatar.dataUrl.length > 0 && avatar.dataUrl.length <= 32768) {
+    if (
+      avatar.dataUrl &&
+      avatar.dataUrl.length > 0 &&
+      avatar.dataUrl.length <= 32768
+    ) {
       return { type: 'custom', dataUrl: avatar.dataUrl };
     }
     return { type: 'preset', id: 'crown' };
@@ -284,6 +312,11 @@ export function firestoreDocToRoomState(
   const hostSide: Player = docData.hostSide === 'black' ? 'black' : 'white';
   const localSide: Player =
     docData.hostUid === currentUid ? hostSide : getOppositeSide(hostSide);
+  const stake = normalizeStake(docData.stake ?? 0);
+  const reserveBankMs =
+    docData.reserveBankMs ?? createInitialReserveBankMs(stake);
+  const turnStartedAtMs =
+    extractTimestampMs(docData.turnStartedAt) ?? docData.turnStartedAtMs ?? null;
 
   return {
     roomId: docData.roomId,
@@ -309,6 +342,16 @@ export function firestoreDocToRoomState(
     boardState: docData.boardState,
     turnDeadline: docData.turnDeadline,
     turnDurationSec: docData.turnDurationSec,
+    turnStartedAtMs,
+    reserveBankMs,
+    stake,
+    pot: docData.pot ?? stake,
+    rakePercent: docData.rakePercent ?? (stake > 0 ? DEFAULT_RAKE_PERCENT : 0),
+    rakeAmount: docData.rakeAmount ?? 0,
+    winAmount: docData.winAmount ?? 0,
+    payoutSettled: Boolean(docData.payoutSettled),
+    payoutWinnerUid: docData.payoutWinnerUid ?? null,
+    winReason: docData.winReason ?? null,
     hostUid: docData.hostUid,
     guestUid: docData.guestUid,
     localSide,
@@ -322,6 +365,7 @@ export function buildNewOnlineRoomPayload(params: {
   targetScore: TargetScore;
   scoringMode: ScoringMode;
   colorChoice?: TableColorChoice;
+  stake?: number;
   profile: PlayerProfile;
   hostUid: string;
   isPublic?: boolean;
@@ -333,6 +377,9 @@ export function buildNewOnlineRoomPayload(params: {
   const colorChoice: TableColorChoice = params.colorChoice ?? 'auto';
   const hostSide = resolveHostSide(colorChoice);
   const oppSide = getOppositeSide(hostSide);
+  const stake = normalizeStake(params.stake ?? 0);
+  const turnDurationSec = getTurnDurationSecForStake(stake);
+  const rakePercent = stake > 0 ? DEFAULT_RAKE_PERCENT : 0;
 
   const gameConfig: GameConfig = {
     mode: params.mode,
@@ -371,7 +418,17 @@ export function buildNewOnlineRoomPayload(params: {
       createInitialGameState(gameConfig)
     ),
     turnDeadline: null,
-    turnDurationSec: DEFAULT_TURN_DURATION_SEC,
+    turnDurationSec,
+    turnStartedAtMs: null,
+    reserveBankMs: createInitialReserveBankMs(stake),
+    stake,
+    pot: stake,
+    rakePercent,
+    rakeAmount: 0,
+    winAmount: 0,
+    payoutSettled: false,
+    payoutWinnerUid: null,
+    winReason: null,
     hostLastSeenMs: Date.now(),
   };
 }
@@ -381,16 +438,19 @@ export async function createOnlineRoom(params: {
   targetScore: TargetScore;
   scoringMode: ScoringMode;
   colorChoice?: TableColorChoice;
+  stake?: number;
   profile: PlayerProfile;
   hostUid: string;
   isPublic: boolean;
   customCode?: string;
 }): Promise<FirestoreRoomDoc> {
   const docPayload = buildNewOnlineRoomPayload(params);
+  const stake = docPayload.stake ?? 0;
   const roomPath = `rooms/${docPayload.roomCode}`;
   const roomRef = doc(db, 'rooms', docPayload.roomCode);
   const payload = {
     ...docPayload,
+    turnStartedAt: null,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -401,10 +461,65 @@ export async function createOnlineRoom(params: {
     status: docPayload.status,
   });
 
+  if (stake <= 0) {
+    try {
+      await setDoc(roomRef, payload);
+      return docPayload;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, roomPath, payload);
+    }
+  }
+
+  await ensureWalletInitialized('firebase', params.hostUid);
+  const walletRef = doc(db, 'wallets', params.hostUid);
+  const lockTxId = `${docPayload.roomCode}_lock_host`;
+  const lockTxRef = doc(db, 'wallets', params.hostUid, 'transactions', lockTxId);
+
   try {
-    await setDoc(roomRef, payload);
+    await runTransaction(db, async (tx) => {
+      const walletSnap = await tx.get(walletRef);
+      if (!walletSnap.exists()) {
+        throw new Error('Кошелёк игрока ещё не создан.');
+      }
+      const wallet = walletSnap.data() as WalletDoc;
+      if (wallet.balance < stake) {
+        throw new Error(
+          `Недостаточно монет на балансе. Нужно ${formatCoins(stake)}, доступно ${formatCoins(wallet.balance)}.`
+        );
+      }
+
+      const nextBalance = wallet.balance - stake;
+      const nextFrozen = wallet.frozen + stake;
+
+      tx.set(roomRef, payload);
+      tx.update(walletRef, {
+        balance: nextBalance,
+        frozen: nextFrozen,
+        lastRoomCode: docPayload.roomCode,
+        lastTxId: lockTxId,
+        lastAction: 'stake_lock_host',
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(lockTxRef, {
+        txId: lockTxId,
+        uid: params.hostUid,
+        type: 'stake_lock',
+        amount: stake,
+        signedDelta: -stake,
+        roomCode: docPayload.roomCode,
+        stake,
+        pot: stake,
+        rakeAmount: 0,
+        balanceAfter: nextBalance,
+        description: `Ставка за создание стола ${docPayload.roomCode}`,
+        createdAt: serverTimestamp(),
+      });
+    });
     return docPayload;
   } catch (error) {
+    if (error instanceof Error && error.message.includes('Недостаточно монет')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.CREATE, roomPath, payload);
   }
 }
@@ -480,88 +595,167 @@ export async function joinOnlineRoomByCode(params: {
     throw new Error('Этот стол уже закрыт или удалён.');
   }
 
-  const existing = snap.data() as FirestoreRoomDoc;
-
-  if (existing.status === 'abandoned') {
+  const initialData = snap.data() as FirestoreRoomDoc;
+  if (initialData.status === 'abandoned') {
     throw new Error('Этот стол уже закрыт.');
   }
-
-  if (existing.hostUid === params.guestUid) {
-    if (existing.status === 'waiting') {
+  if (initialData.hostUid === params.guestUid) {
+    if (initialData.status === 'waiting') {
       throw new Error('Нельзя войти за свой собственный стол с этого же аккаунта');
     }
-    return { kind: 'reconnected', room: existing };
+    return { kind: 'reconnected', room: initialData };
+  }
+  if (initialData.guestUid === params.guestUid) {
+    return { kind: 'reconnected', room: initialData };
   }
 
-  if (existing.guestUid === params.guestUid) {
-    return { kind: 'reconnected', room: existing };
+  const initialStake = normalizeStake(initialData.stake ?? 0);
+  if (initialStake > 0) {
+    await ensureWalletInitialized('firebase', params.guestUid);
   }
 
-  if (existing.status !== 'waiting' || existing.guestUid !== null) {
-    throw new Error('За этим столом уже играют два игрока.');
-  }
-
-  if (!isRoomHostOnline(existing)) {
-    await closeStaleWaitingRoom(code, {
-      hostUid: existing.hostUid,
-      guestUid: existing.guestUid,
-      status: existing.status,
-    });
-    throw new Error('Создатель стола вышел из сети — стол закрыт.');
-  }
-
-  const hostSide: Player = existing.hostSide === 'black' ? 'black' : 'white';
-  const guestSide: Player = getOppositeSide(hostSide);
-  const guestPlayer = buildSanitizedPlayer(
-    params.profile,
-    guestSide,
-    params.guestUid
-  );
-
-  const updatedPlayers: Record<Player, MatchPlayer> =
-    guestSide === 'black'
-      ? { white: existing.players.white, black: guestPlayer }
-      : { white: guestPlayer, black: existing.players.black };
-
-  const turnDurationSec =
-    typeof existing.turnDurationSec === 'number' &&
-    Number.isFinite(existing.turnDurationSec)
-      ? existing.turnDurationSec
-      : DEFAULT_TURN_DURATION_SEC;
-  const deadline = Math.round(Date.now() + turnDurationSec * 1000);
-
-  const payload = {
-    guestUid: params.guestUid,
-    players: updatedPlayers,
-    status: 'playing' as const,
-    turnDeadline: deadline,
-    updatedAt: serverTimestamp(),
-  };
-
-  logRoomWrite('updateDoc', roomPath, payload, {
-    hostUid: existing.hostUid,
-    guestUid: existing.guestUid,
-    status: existing.status,
-    hostSide: existing.hostSide,
-    existingKeys: Object.keys(existing),
-  });
+  const walletRef = doc(db, 'wallets', params.guestUid);
+  const lockTxId = `${code}_lock_guest`;
+  const lockTxRef = doc(db, 'wallets', params.guestUid, 'transactions', lockTxId);
 
   try {
-    await updateDoc(roomRef, payload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, roomPath, payload);
-  }
+    return await runTransaction(db, async (tx) => {
+      const roomSnap = await tx.get(roomRef);
+      if (!roomSnap.exists()) {
+        throw new Error('Этот стол уже закрыт или удалён.');
+      }
+      const existing = roomSnap.data() as FirestoreRoomDoc;
 
-  return {
-    kind: 'joined',
-    room: {
-      ...existing,
-      guestUid: params.guestUid,
-      players: updatedPlayers,
-      status: 'playing',
-      turnDeadline: deadline,
-    },
-  };
+      if (existing.status === 'abandoned') {
+        throw new Error('Этот стол уже закрыт.');
+      }
+      if (existing.hostUid === params.guestUid) {
+        if (existing.status === 'waiting') {
+          throw new Error(
+            'Нельзя войти за свой собственный стол с этого же аккаунта'
+          );
+        }
+        return { kind: 'reconnected' as const, room: existing };
+      }
+      if (existing.guestUid === params.guestUid) {
+        return { kind: 'reconnected' as const, room: existing };
+      }
+      if (existing.status !== 'waiting' || existing.guestUid !== null) {
+        throw new Error('За этим столом уже играют два игрока.');
+      }
+
+      if (!isRoomHostOnline(existing)) {
+        throw new Error('Создатель стола вышел из сети — стол закрыт.');
+      }
+
+      const stake = normalizeStake(existing.stake ?? 0);
+      let wallet: WalletDoc | null = null;
+      if (stake > 0) {
+        const walletSnap = await tx.get(walletRef);
+        if (!walletSnap.exists()) {
+          throw new Error('Кошелёк игрока ещё не создан.');
+        }
+        wallet = walletSnap.data() as WalletDoc;
+        if (wallet.balance < stake) {
+          throw new Error(
+            `Недостаточно монет на балансе. Нужно ${formatCoins(stake)}, доступно ${formatCoins(wallet.balance)}.`
+          );
+        }
+      }
+
+      const hostSide: Player = existing.hostSide === 'black' ? 'black' : 'white';
+      const guestSide: Player = getOppositeSide(hostSide);
+      const guestPlayer = buildSanitizedPlayer(
+        params.profile,
+        guestSide,
+        params.guestUid
+      );
+
+      const updatedPlayers: Record<Player, MatchPlayer> =
+        guestSide === 'black'
+          ? { white: existing.players.white, black: guestPlayer }
+          : { white: guestPlayer, black: existing.players.black };
+
+      const turnDurationSec =
+        typeof existing.turnDurationSec === 'number' &&
+        Number.isFinite(existing.turnDurationSec)
+          ? existing.turnDurationSec
+          : DEFAULT_TURN_DURATION_SEC;
+      const nowMs = Date.now();
+      const deadline = Math.round(nowMs + turnDurationSec * 1000);
+      const pot = stake * 2;
+
+      const roomPayload = {
+        guestUid: params.guestUid,
+        players: updatedPlayers,
+        status: 'playing' as const,
+        pot,
+        turnDeadline: deadline,
+        turnStartedAt: serverTimestamp(),
+        turnStartedAtMs: nowMs,
+        updatedAt: serverTimestamp(),
+      };
+
+      logRoomWrite('updateDoc', roomPath, roomPayload, {
+        hostUid: existing.hostUid,
+        guestUid: existing.guestUid,
+        status: existing.status,
+      });
+
+      tx.update(roomRef, roomPayload);
+
+      if (stake > 0 && wallet) {
+        const nextBalance = wallet.balance - stake;
+        const nextFrozen = wallet.frozen + stake;
+        tx.update(walletRef, {
+          balance: nextBalance,
+          frozen: nextFrozen,
+          lastRoomCode: code,
+          lastTxId: lockTxId,
+          lastAction: 'stake_lock_guest',
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(lockTxRef, {
+          txId: lockTxId,
+          uid: params.guestUid,
+          type: 'stake_lock',
+          amount: stake,
+          signedDelta: -stake,
+          roomCode: code,
+          stake,
+          pot,
+          rakeAmount: 0,
+          balanceAfter: nextBalance,
+          description: `Ставка за вход за стол ${code}`,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      return {
+        kind: 'joined' as const,
+        room: {
+          ...existing,
+          guestUid: params.guestUid,
+          players: updatedPlayers,
+          status: 'playing',
+          pot,
+          turnDeadline: deadline,
+          turnStartedAtMs: nowMs,
+        },
+      };
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Недостаточно монет') ||
+        error.message.includes('уже') ||
+        error.message.includes('Нельзя') ||
+        error.message.includes('вышел из сети'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, roomPath);
+  }
 }
 
 export function subscribeToOnlineRoom(
@@ -598,15 +792,31 @@ export async function pushOnlineMove(
   roomCode: string,
   boardState: GameState,
   turnDeadline: number | null,
-  localRoomState?: LocalRoomStateSnapshot
+  localRoomState?: LocalRoomStateSnapshot,
+  clockMeta?: {
+    resetTurnClock?: boolean;
+    turnStartedAtMs?: number | null;
+    reserveBankMs?: Record<Player, number>;
+  }
 ): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
-  const payload = {
+  const payload: Record<string, unknown> = {
     boardState: sanitizeBoardStateForFirestore(boardState),
     turnDeadline: turnDeadline === null ? null : Math.round(turnDeadline),
     updatedAt: serverTimestamp(),
   };
+
+  if (clockMeta?.resetTurnClock) {
+    payload.turnStartedAt = serverTimestamp();
+    payload.turnStartedAtMs = clockMeta.turnStartedAtMs ?? Date.now();
+  }
+  if (clockMeta?.reserveBankMs) {
+    payload.reserveBankMs = {
+      white: Math.max(0, Math.round(clockMeta.reserveBankMs.white)),
+      black: Math.max(0, Math.round(clockMeta.reserveBankMs.black)),
+    };
+  }
 
   logRoomWrite('updateDoc', roomPath, payload, localRoomState);
 
@@ -646,16 +856,36 @@ export async function submitOnlineOpeningDie(
           ? existing.turnDurationSec
           : DEFAULT_TURN_DURATION_SEC;
 
-      const nextDeadline =
-        nextBoard.turnPhase === 'moving'
-          ? Math.round(Date.now() + turnDurationSec * 1000)
-          : existing.turnDeadline ?? null;
+      const prevOpening = currentBoard.openingRoll;
+      const nextOpening = nextBoard.openingRoll;
+      const openingClockStarted =
+        currentBoard.turnPhase === 'opening_roll' &&
+        nextBoard.turnPhase === 'opening_roll' &&
+        Boolean(nextOpening) &&
+        !nextOpening?.isTie &&
+        (prevOpening?.whiteDie ?? null) === null &&
+        (prevOpening?.blackDie ?? null) === null &&
+        ((nextOpening?.whiteDie ?? null) !== null ||
+          (nextOpening?.blackDie ?? null) !== null);
 
-      const payload = {
+      const shouldResetClock =
+        nextBoard.turnPhase === 'moving' || openingClockStarted;
+
+      const nowMs = Date.now();
+      const nextDeadline = shouldResetClock
+        ? Math.round(nowMs + turnDurationSec * 1000)
+        : existing.turnDeadline ?? null;
+
+      const payload: Record<string, unknown> = {
         boardState: sanitizeBoardStateForFirestore(nextBoard),
         turnDeadline: nextDeadline === null ? null : Math.round(nextDeadline),
         updatedAt: serverTimestamp(),
       };
+      if (shouldResetClock) {
+        payload.turnStartedAt = serverTimestamp();
+        payload.turnStartedAtMs = nowMs;
+      }
+
       logRoomWrite('updateDoc', roomPath, payload, localRoomState);
       tx.update(roomRef, payload);
       return nextBoard;
@@ -705,6 +935,128 @@ export async function resetOnlineOpeningTie(
   }
 }
 
+function applySettlementWritesInTx(params: {
+  tx: Parameters<Parameters<typeof runTransaction>[1]>[0];
+  cleanCode: string;
+  existing: FirestoreRoomDoc;
+  roomRef: ReturnType<typeof doc>;
+  roomPayload: Record<string, unknown>;
+  winnerUid: string;
+  loserUid: string;
+  stake: number;
+  pot: number;
+  rakePercent: number;
+  myUid: string | null;
+  myWalletBalanceAfterWin: number | null;
+  myWalletBalanceAfterLoss: number | null;
+}): void {
+  const {
+    tx,
+    cleanCode,
+    roomRef,
+    roomPayload,
+    winnerUid,
+    loserUid,
+    stake,
+    pot,
+    rakePercent,
+    myUid,
+    myWalletBalanceAfterWin,
+    myWalletBalanceAfterLoss,
+  } = params;
+
+  const { rake, winAmount } = calculateMatchSettlement(pot, rakePercent);
+
+  tx.update(roomRef, {
+    ...roomPayload,
+    rakeAmount: rake,
+    winAmount,
+    payoutSettled: true,
+    payoutWinnerUid: winnerUid,
+    turnStartedAt: null,
+    turnStartedAtMs: null,
+  });
+
+  const winnerWalletRef = doc(db, 'wallets', winnerUid);
+  const loserWalletRef = doc(db, 'wallets', loserUid);
+  const winTxId = `${cleanCode}_win`;
+  const rakeTxId = `${cleanCode}_rake`;
+  const lossTxId = `${cleanCode}_loss`;
+
+  tx.update(winnerWalletRef, {
+    balance: increment(winAmount),
+    frozen: increment(-stake),
+    lastRoomCode: cleanCode,
+    lastTxId: winTxId,
+    lastAction: 'settle_win',
+    updatedAt: serverTimestamp(),
+  });
+
+  tx.set(doc(db, 'wallets', winnerUid, 'transactions', winTxId), {
+    txId: winTxId,
+    uid: winnerUid,
+    type: 'win',
+    amount: winAmount,
+    signedDelta: winAmount,
+    roomCode: cleanCode,
+    stake,
+    pot,
+    rakeAmount: rake,
+    balanceAfter:
+      myUid === winnerUid && myWalletBalanceAfterWin !== null
+        ? myWalletBalanceAfterWin
+        : null,
+    description: `Выигрыш за столом ${cleanCode} (банк ${pot}, комиссия ${rake})`,
+    createdAt: serverTimestamp(),
+  });
+
+  if (rake > 0) {
+    tx.set(doc(db, 'wallets', winnerUid, 'transactions', rakeTxId), {
+      txId: rakeTxId,
+      uid: winnerUid,
+      type: 'rake',
+      amount: rake,
+      signedDelta: 0,
+      roomCode: cleanCode,
+      stake,
+      pot,
+      rakeAmount: rake,
+      balanceAfter:
+        myUid === winnerUid && myWalletBalanceAfterWin !== null
+          ? myWalletBalanceAfterWin
+          : null,
+      description: `Комиссия платформы (${rakePercent}%) со стола ${cleanCode}`,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  tx.update(loserWalletRef, {
+    frozen: increment(-stake),
+    lastRoomCode: cleanCode,
+    lastTxId: lossTxId,
+    lastAction: 'settle_loss',
+    updatedAt: serverTimestamp(),
+  });
+
+  tx.set(doc(db, 'wallets', loserUid, 'transactions', lossTxId), {
+    txId: lossTxId,
+    uid: loserUid,
+    type: 'loss',
+    amount: stake,
+    signedDelta: -stake,
+    roomCode: cleanCode,
+    stake,
+    pot,
+    rakeAmount: 0,
+    balanceAfter:
+      myUid === loserUid && myWalletBalanceAfterLoss !== null
+        ? myWalletBalanceAfterLoss
+        : null,
+    description: `Поражение за столом ${cleanCode}`,
+    createdAt: serverTimestamp(),
+  });
+}
+
 export async function pushOnlineRoundResolution(
   roomCode: string,
   room: RoomState
@@ -712,7 +1064,7 @@ export async function pushOnlineRoundResolution(
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
-  const payload = {
+  const basePayload: Record<string, unknown> = {
     boardState: sanitizeBoardStateForFirestore(room.boardState),
     turnDeadline:
       room.turnDeadline === null ? null : Math.round(room.turnDeadline),
@@ -725,25 +1077,180 @@ export async function pushOnlineRoundResolution(
       ? { ...room.lastRoundResult }
       : null,
     nextRoundStarter: room.nextRoundStarter ?? null,
+    winReason: room.winReason ?? null,
     updatedAt: serverTimestamp(),
   };
 
-  logRoomWrite('updateDoc', roomPath, payload, {
+  if (room.reserveBankMs) {
+    basePayload.reserveBankMs = {
+      white: Math.max(0, Math.round(room.reserveBankMs.white)),
+      black: Math.max(0, Math.round(room.reserveBankMs.black)),
+    };
+  }
+
+  logRoomWrite('updateDoc', roomPath, basePayload, {
     hostUid: room.hostUid,
     guestUid: room.guestUid,
     status: room.status,
   });
+
+  const myUid = auth.currentUser?.uid ?? null;
+  const myWalletRef = myUid ? doc(db, 'wallets', myUid) : null;
 
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(roomRef);
       if (!snap.exists()) return;
       const existing = snap.data() as FirestoreRoomDoc;
-      if (existing.status !== 'playing') return;
-      tx.update(roomRef, payload);
+      if (existing.status !== 'playing' && existing.status !== 'round_over') {
+        return;
+      }
+      if (existing.payoutSettled) return;
+
+      const stake = normalizeStake(existing.stake ?? 0);
+      if (room.status !== 'match_over' || stake <= 0 || !existing.guestUid) {
+        tx.update(roomRef, basePayload);
+        return;
+      }
+
+      const myWalletSnap = myWalletRef ? await tx.get(myWalletRef) : null;
+      const myWallet = myWalletSnap?.exists()
+        ? (myWalletSnap.data() as WalletDoc)
+        : null;
+
+      const winnerSide: Player =
+        room.scores.white >= room.scores.black ? 'white' : 'black';
+      const winnerUid =
+        winnerSide === existing.hostSide ? existing.hostUid : existing.guestUid;
+      const loserUid =
+        winnerUid === existing.hostUid ? existing.guestUid : existing.hostUid;
+      const pot = existing.pot ?? stake * 2;
+      const rakePercent = existing.rakePercent ?? DEFAULT_RAKE_PERCENT;
+      const { winAmount } = calculateMatchSettlement(pot, rakePercent);
+
+      applySettlementWritesInTx({
+        tx,
+        cleanCode,
+        existing,
+        roomRef,
+        roomPayload: basePayload,
+        winnerUid,
+        loserUid,
+        stake,
+        pot,
+        rakePercent,
+        myUid,
+        myWalletBalanceAfterWin:
+          myWallet && myUid === winnerUid ? myWallet.balance + winAmount : null,
+        myWalletBalanceAfterLoss:
+          myWallet && myUid === loserUid ? myWallet.balance : null,
+      });
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, roomPath, payload);
+    handleFirestoreError(error, OperationType.UPDATE, roomPath, basePayload);
+  }
+}
+
+export async function claimOnlineTimeoutVictory(
+  roomCode: string,
+  losingSide: Player
+): Promise<FirestoreRoomDoc | null> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+  const myUid = auth.currentUser?.uid ?? null;
+  const myWalletRef = myUid ? doc(db, 'wallets', myUid) : null;
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return null;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (existing.status !== 'playing' || existing.payoutSettled) {
+        return existing;
+      }
+
+      const myWalletSnap = myWalletRef ? await tx.get(myWalletRef) : null;
+      const myWallet = myWalletSnap?.exists()
+        ? (myWalletSnap.data() as WalletDoc)
+        : null;
+
+      const roomState = firestoreDocToRoomState(
+        existing,
+        myUid ?? existing.hostUid
+      );
+      const nextRoom = timeoutCurrentMatch(roomState, losingSide);
+      if (nextRoom.status !== 'match_over') {
+        return existing;
+      }
+
+      const payload: Record<string, unknown> = {
+        boardState: sanitizeBoardStateForFirestore(nextRoom.boardState),
+        turnDeadline: null,
+        turnStartedAt: null,
+        turnStartedAtMs: null,
+        status: 'match_over' as const,
+        scores: {
+          white: Math.round(nextRoom.scores.white),
+          black: Math.round(nextRoom.scores.black),
+        },
+        lastRoundResult: nextRoom.lastRoundResult
+          ? { ...nextRoom.lastRoundResult }
+          : null,
+        nextRoundStarter: nextRoom.nextRoundStarter ?? null,
+        winReason: 'timeout' as const,
+        updatedAt: serverTimestamp(),
+      };
+
+      const stake = normalizeStake(existing.stake ?? 0);
+      if (stake <= 0 || !existing.guestUid) {
+        tx.update(roomRef, payload);
+        return {
+          ...existing,
+          ...payload,
+          status: 'match_over',
+        };
+      }
+
+      const winnerSide: Player = losingSide === 'white' ? 'black' : 'white';
+      const winnerUid =
+        winnerSide === existing.hostSide ? existing.hostUid : existing.guestUid;
+      const loserUid =
+        winnerUid === existing.hostUid ? existing.guestUid : existing.hostUid;
+      const pot = existing.pot ?? stake * 2;
+      const rakePercent = existing.rakePercent ?? DEFAULT_RAKE_PERCENT;
+      const { rake, winAmount } = calculateMatchSettlement(pot, rakePercent);
+
+      applySettlementWritesInTx({
+        tx,
+        cleanCode,
+        existing,
+        roomRef,
+        roomPayload: payload,
+        winnerUid,
+        loserUid,
+        stake,
+        pot,
+        rakePercent,
+        myUid,
+        myWalletBalanceAfterWin:
+          myWallet && myUid === winnerUid ? myWallet.balance + winAmount : null,
+        myWalletBalanceAfterLoss:
+          myWallet && myUid === loserUid ? myWallet.balance : null,
+      });
+
+      return {
+        ...existing,
+        ...payload,
+        status: 'match_over',
+        rakeAmount: rake,
+        winAmount,
+        payoutSettled: true,
+        payoutWinnerUid: winnerUid,
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, roomPath);
   }
 }
 
@@ -754,6 +1261,7 @@ export async function pushOnlineNextRoundOrRematch(
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
+  const nowMs = Date.now();
   const payload = {
     status: 'playing' as const,
     scores: {
@@ -766,6 +1274,8 @@ export async function pushOnlineNextRoundOrRematch(
     boardState: sanitizeBoardStateForFirestore(room.boardState),
     turnDeadline:
       room.turnDeadline === null ? null : Math.round(room.turnDeadline),
+    turnStartedAt: serverTimestamp(),
+    turnStartedAtMs: nowMs,
     updatedAt: serverTimestamp(),
   };
 
@@ -781,6 +1291,9 @@ export async function pushOnlineNextRoundOrRematch(
       if (!snap.exists()) return;
       const existing = snap.data() as FirestoreRoomDoc;
       if (existing.status === 'abandoned') return;
+      if ((existing.stake ?? 0) > 0 && existing.status === 'match_over') {
+        return;
+      }
       if (
         existing.status === 'playing' &&
         existing.roundNumber === room.roundNumber
@@ -794,18 +1307,76 @@ export async function pushOnlineNextRoundOrRematch(
   }
 }
 
+async function deleteWaitingRoomWithOptionalRefund(
+  cleanCode: string,
+  swallowErrors: boolean
+): Promise<void> {
+  const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+  const myUid = auth.currentUser?.uid ?? null;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (existing.status !== 'waiting') {
+        return;
+      }
+      const stake = normalizeStake(existing.stake ?? 0);
+      const hostWalletRef = doc(db, 'wallets', existing.hostUid);
+      const hostWalletSnap =
+        stake > 0 && myUid === existing.hostUid
+          ? await tx.get(hostWalletRef)
+          : null;
+      const hostWallet = hostWalletSnap?.exists()
+        ? (hostWalletSnap.data() as WalletDoc)
+        : null;
+
+      tx.delete(roomRef);
+
+      if (stake > 0) {
+        const refundTxId = `${cleanCode}_refund`;
+        tx.update(hostWalletRef, {
+          balance: increment(stake),
+          frozen: increment(-stake),
+          lastRoomCode: cleanCode,
+          lastTxId: refundTxId,
+          lastAction: 'stake_refund',
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(doc(db, 'wallets', existing.hostUid, 'transactions', refundTxId), {
+          txId: refundTxId,
+          uid: existing.hostUid,
+          type: 'stake_refund',
+          amount: stake,
+          signedDelta: stake,
+          roomCode: cleanCode,
+          stake,
+          pot: stake,
+          rakeAmount: 0,
+          balanceAfter: hostWallet ? hostWallet.balance + stake : null,
+          description: `Возврат ставки (стол ${cleanCode} отменён)`,
+          createdAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (error) {
+    if (swallowErrors) {
+      logFirestoreError(error, OperationType.DELETE, roomPath);
+      return;
+    }
+    handleFirestoreError(error, OperationType.DELETE, roomPath);
+  }
+}
+
 export async function deleteWaitingOnlineRoom(
   roomCode: string,
   localRoomState?: LocalRoomStateSnapshot
 ): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
-  const roomPath = `rooms/${cleanCode}`;
-  logRoomWrite('deleteDoc', roomPath, null, localRoomState);
-  try {
-    await deleteDoc(doc(db, 'rooms', cleanCode));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, roomPath);
-  }
+  logRoomWrite('deleteDoc', `rooms/${cleanCode}`, null, localRoomState);
+  await deleteWaitingRoomWithOptionalRefund(cleanCode, false);
 }
 
 export async function abandonOnlineRoom(
@@ -854,11 +1425,6 @@ export async function closeStaleWaitingRoom(
   localRoomState?: LocalRoomStateSnapshot
 ): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
-  const roomPath = `rooms/${cleanCode}`;
-  logRoomWrite('deleteDoc', roomPath, null, localRoomState);
-  try {
-    await deleteDoc(doc(db, 'rooms', cleanCode));
-  } catch (error) {
-    logFirestoreError(error, OperationType.DELETE, roomPath);
-  }
+  logRoomWrite('deleteDoc', `rooms/${cleanCode}`, null, localRoomState);
+  await deleteWaitingRoomWithOptionalRefund(cleanCode, true);
 }
