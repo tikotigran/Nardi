@@ -25,7 +25,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   const { status, lastRoundResult, players, scores, targetScore, mode, boardState } =
     room;
 
-  const isAbandoned = status === 'abandoned';
+  const isAbandoned = status === 'abandoned' || status === 'cancelled';
   if (
     !isAbandoned &&
     (!lastRoundResult || (status !== 'round_over' && status !== 'match_over'))

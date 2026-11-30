@@ -10,6 +10,7 @@ import {
   playVictorySound,
 } from './audio/soundEffects';
 import { AccountPage } from './components/AccountPage';
+import { AdminDashboard } from './components/AdminDashboard';
 import { BackgammonBoard } from './components/BackgammonBoard';
 import { GameOverModal } from './components/GameOverModal';
 import { GameSidebar } from './components/GameSidebar';
@@ -40,6 +41,7 @@ import {
 } from './game/rules';
 import {
   AIDifficulty,
+  EconomyConfigDoc,
   GameConfig,
   GameMode,
   GameState,
@@ -99,6 +101,11 @@ import {
   fetchCloudUserProfile,
   saveCloudUserProfile,
 } from './services/userProfileService';
+import { DEFAULT_ECONOMY_CONFIG } from './services/adminLogic';
+import {
+  checkUserIsAdmin,
+  subscribeToEconomyConfig,
+} from './services/adminService';
 import { computePaidTimerDisplay } from './services/walletLogic';
 import {
   claimTestFaucet,
@@ -135,9 +142,9 @@ export default function App() {
     scoringMode: 'wins',
   }));
 
-  const [screen, setScreen] = useState<'lobby' | 'playing' | 'account'>(() =>
-    getInitialAutostart() ? 'playing' : 'lobby'
-  );
+  const [screen, setScreen] = useState<
+    'lobby' | 'playing' | 'account' | 'admin'
+  >(() => (getInitialAutostart() ? 'playing' : 'lobby'));
 
   const [room, setRoom] = useState<RoomState>(() =>
     createMatchRoom({
@@ -158,6 +165,10 @@ export default function App() {
   );
   const [cloudProfileLoaded, setCloudProfileLoaded] = useState(false);
   const [regBusy, setRegBusy] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [economyConfig, setEconomyConfig] = useState<EconomyConfigDoc>(
+    DEFAULT_ECONOMY_CONFIG
+  );
 
   const [lobbyTables, setLobbyTables] = useState<OnlineTableDoc[]>([]);
   const [lobbyLoading, setLobbyLoading] = useState(false);
@@ -255,9 +266,21 @@ export default function App() {
       setAuthLoading(false);
 
       if (!user) {
+        setIsAdmin(false);
+        if (screenRef.current === 'admin') {
+          setScreen('lobby');
+        }
         setCloudProfileLoaded(true);
         return;
       }
+
+      void checkUserIsAdmin(user)
+        .then((flag) => {
+          if (active) setIsAdmin(flag);
+        })
+        .catch(() => {
+          if (active) setIsAdmin(false);
+        });
 
       // If explicit sign-in/register call is running, it handles cloud profile fetch/creation
       if (isSigningInRef.current) {
@@ -271,12 +294,19 @@ export default function App() {
           if (cloudProfile) {
             savePlayerProfile(cloudProfile);
             setProfile(cloudProfile);
+            void saveCloudUserProfile(user.uid, cloudProfile, {
+              email: user.email,
+              touchLogin: true,
+            }).catch(() => {});
           } else {
             const autoProfile = buildDefaultProfileFromGoogleUser(
               user,
               profileRef.current
             );
-            const saved = await saveCloudUserProfile(user.uid, autoProfile);
+            const saved = await saveCloudUserProfile(user.uid, autoProfile, {
+              email: user.email,
+              touchLogin: true,
+            });
             if (!active) return;
             savePlayerProfile(saved);
             setProfile(saved);
@@ -299,11 +329,19 @@ export default function App() {
     };
   }, []);
 
+  // Subscribe to global platform economy config (rake %, initial bonus, faucet)
+  useEffect(() => {
+    if (authLoading) return;
+    return subscribeToEconomyConfig(lobbyTransport === 'firebase', (cfg) => {
+      setEconomyConfig(cfg);
+    });
+  }, [authLoading, lobbyTransport]);
+
   // Initialize & subscribe to player's coin wallet and ledger
   useEffect(() => {
     if (authLoading) return;
     let active = true;
-    void ensureWalletInitialized(lobbyTransport, currentActorId)
+    void ensureWalletInitialized(lobbyTransport, currentActorId, economyConfig)
       .then((docData) => {
         if (active) setWallet(docData);
       })
@@ -338,7 +376,7 @@ export default function App() {
       unsubWallet();
       unsubTxs();
     };
-  }, [authLoading, currentActorId, lobbyTransport]);
+  }, [authLoading, currentActorId, economyConfig, lobbyTransport]);
 
   // Subscribe to open lobby tables when viewing the lobby screen
   useEffect(() => {
@@ -702,12 +740,18 @@ export default function App() {
     const gating =
       !getInitialAutostart() &&
       (authLoading || (authUser ? !cloudProfileLoaded : !guestEntered));
-    if (gating || screen === 'lobby' || screen === 'account') {
+    if (
+      gating ||
+      screen === 'lobby' ||
+      screen === 'account' ||
+      screen === 'admin'
+    ) {
       document.body.dataset.state = 'title';
     } else if (
       room.status === 'round_over' ||
       room.status === 'match_over' ||
-      room.status === 'abandoned'
+      room.status === 'abandoned' ||
+      room.status === 'cancelled'
     ) {
       document.body.dataset.state = 'gameover';
     } else {
@@ -894,16 +938,27 @@ export default function App() {
     isSigningInRef.current = true;
     try {
       const user = await signInWithGoogle();
-      const existingCloud = await fetchCloudUserProfile(user.uid);
+      const [existingCloud, adminFlag] = await Promise.all([
+        fetchCloudUserProfile(user.uid),
+        checkUserIsAdmin(user).catch(() => false),
+      ]);
+      setIsAdmin(adminFlag);
       if (existingCloud) {
         savePlayerProfile(existingCloud);
         setProfile(existingCloud);
+        void saveCloudUserProfile(user.uid, existingCloud, {
+          email: user.email,
+          touchLogin: true,
+        }).catch(() => {});
       } else {
         const autoProfile = buildDefaultProfileFromGoogleUser(
           user,
           profileRef.current
         );
-        const saved = await saveCloudUserProfile(user.uid, autoProfile);
+        const saved = await saveCloudUserProfile(user.uid, autoProfile, {
+          email: user.email,
+          touchLogin: true,
+        });
         savePlayerProfile(saved);
         setProfile(saved);
       }
@@ -966,6 +1021,7 @@ export default function App() {
         ).catch(() => {});
       } else if (
         currentRoom.status !== 'abandoned' &&
+        currentRoom.status !== 'cancelled' &&
         currentRoom.status !== 'match_over'
       ) {
         await abandonTable(
@@ -977,6 +1033,7 @@ export default function App() {
     }
     detachOnlineRoom();
     setOnlineError(null);
+    setIsAdmin(false);
     setGuestEntered(false);
     setScreen('lobby');
     await signOutFirebase();
@@ -1000,9 +1057,13 @@ export default function App() {
   }, [lobbyTransport]);
 
   const handleClaimFaucet = useCallback(async () => {
-    const updated = await claimTestFaucet(lobbyTransport, currentActorId);
+    const updated = await claimTestFaucet(
+      lobbyTransport,
+      currentActorId,
+      economyConfig
+    );
     setWallet(updated);
-  }, [currentActorId, lobbyTransport]);
+  }, [currentActorId, economyConfig, lobbyTransport]);
 
   const handleCreateLobbyTable = useCallback(
     async (params: {
@@ -1029,6 +1090,7 @@ export default function App() {
           scoringMode: params.scoringMode,
           colorChoice: params.colorChoice,
           stake: params.stake,
+          rakePercent: economyConfig.rakePercent,
           profile,
           hostUid: currentActorId,
         });
@@ -1050,6 +1112,7 @@ export default function App() {
       attachOnlineRoom,
       clearScheduledTimers,
       currentActorId,
+      economyConfig.rakePercent,
       lobbyTransport,
       profile,
     ]
@@ -1224,6 +1287,7 @@ export default function App() {
         ).catch(() => {});
       } else if (
         currentRoom.status !== 'abandoned' &&
+        currentRoom.status !== 'cancelled' &&
         currentRoom.status !== 'match_over'
       ) {
         void abandonTable(
@@ -1329,7 +1393,9 @@ export default function App() {
       setProfile(updated);
       setRoom((prev) => syncProfileToRoom(prev, updated));
       if (authUser) {
-        void saveCloudUserProfile(authUser.uid, updated).catch((err) => {
+        void saveCloudUserProfile(authUser.uid, updated, {
+          email: authUser.email,
+        }).catch((err) => {
           console.error('Failed to update cloud profile:', err);
         });
       }
@@ -1676,7 +1742,7 @@ export default function App() {
         return;
       }
 
-      if (screen === 'account') {
+      if (screen === 'account' || screen === 'admin') {
         if (e.key === 'Escape') setScreen('lobby');
         return;
       }
@@ -1728,8 +1794,10 @@ export default function App() {
     if (room.status === 'lobby') {
       return 'Ожидание соперника за столом…';
     }
-    if (room.status === 'abandoned') {
-      return 'Соперник покинул игру';
+    if (room.status === 'abandoned' || room.status === 'cancelled') {
+      return room.status === 'cancelled'
+        ? 'Стол закрыт администратором'
+        : 'Соперник покинул игру';
     }
     if (room.status === 'round_over' || room.status === 'match_over') {
       return 'Партия завершена';
@@ -1826,6 +1894,13 @@ export default function App() {
           onSignInGoogle={handleSignInGoogle}
           onContinueAsGuest={handleContinueAsGuest}
         />
+      ) : screen === 'admin' && isAdmin ? (
+        <AdminDashboard
+          currentUid={currentActorId}
+          currentEmail={authUser?.email}
+          economyConfig={economyConfig}
+          onBackToLobby={() => setScreen('lobby')}
+        />
       ) : screen === 'account' ? (
         <AccountPage
           profile={profile}
@@ -1834,20 +1909,25 @@ export default function App() {
           initialTab={accountInitialTab}
           authUser={authUser}
           authError={authError}
+          isAdmin={isAdmin}
+          economyConfig={economyConfig}
           busy={regBusy}
           onBack={() => setScreen('lobby')}
+          onOpenAdmin={() => setScreen('admin')}
           onSaveProfile={handleSaveProfile}
           onClaimFaucet={handleClaimFaucet}
           onRegisterGoogle={handleRegisterGoogle}
           onSignInGoogle={handleSignInGoogle}
           onSignOutGoogle={handleSignOutGoogle}
         />
-      ) : screen === 'lobby' ? (
+      ) : screen === 'lobby' || screen === 'admin' ? (
         <OnlineLobbyScreen
           profile={profile}
           wallet={wallet}
           authUser={authUser}
           authError={authError}
+          isAdmin={isAdmin}
+          economyConfig={economyConfig}
           transport={lobbyTransport}
           currentActorId={currentActorId}
           tables={lobbyTables}
@@ -1864,6 +1944,7 @@ export default function App() {
             setAccountInitialTab('wallet');
             setScreen('account');
           }}
+          onOpenAdmin={() => setScreen('admin')}
           onOpenAuth={() => {
             setAuthError(null);
             setGuestEntered(false);
@@ -1982,7 +2063,8 @@ export default function App() {
       {screen === 'playing' &&
         (room.status === 'round_over' ||
           room.status === 'match_over' ||
-          room.status === 'abandoned') && (
+          room.status === 'abandoned' ||
+          room.status === 'cancelled') && (
           <GameOverModal
             room={room}
             onNextRound={handleNextRound}

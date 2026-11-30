@@ -35,10 +35,15 @@ export interface PlayerProfile {
   id: string;
   name: string;
   country: string;
+  email?: string;
   preferredMode?: GameMode;
   avatar: PlayerAvatar;
   rating: number;
   stats: PlayerStats;
+  isBanned?: boolean;
+  bannedReason?: string | null;
+  createdAtMs?: number;
+  lastLoginAtMs?: number;
 }
 
 export interface PointData {
@@ -157,7 +162,8 @@ export type RoomMatchStatus =
   | 'playing'
   | 'round_over'
   | 'match_over'
-  | 'abandoned';
+  | 'abandoned'
+  | 'cancelled';
 
 export type MatchWinReason = 'board_win' | 'surrender' | 'timeout' | null;
 
@@ -168,7 +174,8 @@ export type WalletTransactionType =
   | 'stake_refund'
   | 'win'
   | 'loss'
-  | 'rake';
+  | 'rake'
+  | 'admin_adjustment';
 
 export type WalletLastAction =
   | 'init'
@@ -177,7 +184,8 @@ export type WalletLastAction =
   | 'stake_lock_guest'
   | 'stake_refund'
   | 'settle_win'
-  | 'settle_loss';
+  | 'settle_loss'
+  | 'admin_adjustment';
 
 export interface WalletDoc {
   uid: string;
@@ -205,6 +213,51 @@ export interface WalletTransactionDoc {
   description: string;
   createdAt?: unknown;
   createdAtMs?: number;
+}
+
+export interface PlatformLedgerEntry {
+  entryId: string;
+  roomCode: string;
+  mode: GameMode;
+  stake: number;
+  pot: number;
+  rakePercent: number;
+  rakeAmount: number;
+  winAmount: number;
+  hostUid: string;
+  guestUid: string;
+  hostName: string;
+  guestName: string;
+  winnerUid: string;
+  winnerName: string;
+  winReason: Exclude<MatchWinReason, null>;
+  createdAt?: unknown;
+  createdAtMs?: number;
+}
+
+export interface EconomyConfigDoc {
+  rakePercent: number;
+  initialBalance: number;
+  faucetThreshold: number;
+  faucetAmount: number;
+  updatedAt?: unknown;
+  updatedAtMs?: number;
+  updatedByUid?: string | null;
+}
+
+export interface AdminUserRecord {
+  uid: string;
+  name: string;
+  email: string;
+  country: string;
+  avatar: PlayerAvatar;
+  rating: number;
+  stats: PlayerStats;
+  isBanned: boolean;
+  bannedReason: string | null;
+  createdAtMs: number | null;
+  lastLoginAtMs: number | null;
+  updatedAtMs: number | null;
 }
 
 export interface RoomState {

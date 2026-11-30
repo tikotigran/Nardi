@@ -1,5 +1,6 @@
 import { User } from 'firebase/auth';
 import {
+  deleteField,
   doc,
   getDoc,
   serverTimestamp,
@@ -13,10 +14,15 @@ import { PRESET_AVATARS, createDefaultProfile } from './profileService';
 interface FirestoreUserDoc {
   uid: string;
   name: string;
+  email?: string | null;
   country: string;
   avatar: PlayerAvatar;
   rating: number;
   stats: PlayerProfile['stats'];
+  isBanned?: boolean;
+  bannedReason?: string | null;
+  createdAt?: { toMillis?: () => number } | null;
+  lastLoginAt?: { toMillis?: () => number } | null;
 }
 
 function sanitizeAvatar(avatar: PlayerAvatar): PlayerAvatar {
@@ -86,6 +92,7 @@ export function buildDefaultProfileFromGoogleUser(
   return {
     ...base,
     id: user.uid,
+    email: user.email?.trim() || base.email,
     name: resolvedName,
     avatar: resolvedAvatar,
   };
@@ -112,6 +119,7 @@ export async function fetchCloudUserProfile(
   return {
     id: uid,
     name: data.name || 'Игрок',
+    email: typeof data.email === 'string' ? data.email : undefined,
     country: data.country || '',
     avatar: sanitizeAvatar(data.avatar),
     rating: typeof data.rating === 'number' ? data.rating : 1200,
@@ -125,21 +133,29 @@ export async function fetchCloudUserProfile(
         bestStreak: 0,
       }
     ),
+    isBanned: data.isBanned === true,
+    bannedReason: typeof data.bannedReason === 'string' ? data.bannedReason : null,
+    createdAtMs: data.createdAt?.toMillis ? data.createdAt.toMillis() : undefined,
+    lastLoginAtMs: data.lastLoginAt?.toMillis ? data.lastLoginAt.toMillis() : undefined,
   };
 }
 
 export async function saveCloudUserProfile(
   uid: string,
-  profile: PlayerProfile
+  profile: PlayerProfile,
+  options?: { email?: string | null; touchLogin?: boolean }
 ): Promise<PlayerProfile> {
   const path = `users/${uid}`;
   const ref = doc(db, 'users', uid);
   const payload = sanitizeUserPayload(uid, profile);
+  const cleanEmail = (options?.email ?? profile.email ?? '').trim().slice(0, 128) || null;
 
   let exists = false;
+  let existingData: FirestoreUserDoc | null = null;
   try {
     const snap = await getDoc(ref);
     exists = snap.exists();
+    existingData = exists ? (snap.data() as FirestoreUserDoc) : null;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
@@ -148,18 +164,42 @@ export async function saveCloudUserProfile(
     if (!exists) {
       await setDoc(ref, {
         ...payload,
+        email: cleanEmail,
+        isBanned: false,
+        bannedReason: null,
+        lastLoginAt: serverTimestamp(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } else {
-      await updateDoc(ref, {
+      const rawExisting = existingData as Record<string, unknown> | null;
+      const updatePayload: Record<string, unknown> = {
         name: payload.name,
         country: payload.country,
         avatar: payload.avatar,
         rating: payload.rating,
         stats: payload.stats,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (!rawExisting?.uid) {
+        updatePayload.uid = uid;
+      }
+      if (!rawExisting?.createdAt) {
+        updatePayload.createdAt = serverTimestamp();
+      }
+      if (rawExisting && 'preferredMode' in rawExisting) {
+        updatePayload.preferredMode = deleteField();
+      }
+      if (rawExisting && 'id' in rawExisting) {
+        updatePayload.id = deleteField();
+      }
+      if (cleanEmail) {
+        updatePayload.email = cleanEmail;
+      }
+      if (options?.touchLogin) {
+        updatePayload.lastLoginAt = serverTimestamp();
+      }
+      await updateDoc(ref, updatePayload);
     }
   } catch (error) {
     handleFirestoreError(
@@ -172,10 +212,16 @@ export async function saveCloudUserProfile(
   return {
     ...profile,
     id: uid,
+    email: cleanEmail ?? (typeof existingData?.email === 'string' ? existingData.email : undefined),
     name: payload.name,
     country: payload.country,
     avatar: payload.avatar,
     rating: payload.rating,
     stats: payload.stats,
+    isBanned: existingData?.isBanned === true,
+    bannedReason:
+      typeof existingData?.bannedReason === 'string'
+        ? existingData.bannedReason
+        : null,
   };
 }

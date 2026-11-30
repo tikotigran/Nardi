@@ -1,0 +1,1578 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  ArrowDownLeft,
+  ArrowLeft,
+  ArrowUpRight,
+  Ban,
+  CheckCircle2,
+  Coins,
+  Eye,
+  Layers,
+  Loader2,
+  Percent,
+  Search,
+  Settings,
+  ShieldCheck,
+  SlidersHorizontal,
+  Trash2,
+  TrendingUp,
+  Users,
+  Wallet,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {
+  AdminUserRecord,
+  EconomyConfigDoc,
+  PlatformLedgerEntry,
+  WalletDoc,
+  WalletTransactionDoc,
+} from '../game/types';
+import {
+  AdminPlayerSortField,
+  computePlatformKpis,
+  extractAnyTimestampMs,
+  filterAndSortAdminPlayers,
+  isAdminRoomStale,
+  sanitizeEconomyConfig,
+} from '../services/adminLogic';
+import {
+  adminAdjustPlayerBalance,
+  adminCleanupStaleRooms,
+  adminForceCloseRoom,
+  adminSetPlayerBan,
+  fetchPlayerTransactionsAdmin,
+  saveEconomyConfig,
+  subscribeToAllRoomsAdmin,
+  subscribeToAllUsersAdmin,
+  subscribeToAllWalletsAdmin,
+  subscribeToPlatformLedger,
+} from '../services/adminService';
+import { FirestoreRoomDoc } from '../services/onlineRoomService';
+import { calculateMatchSettlement, formatCoins } from '../services/walletLogic';
+import { AvatarDisplay } from './AvatarDisplay';
+import { SpectatorBoardView } from './SpectatorBoardView';
+
+interface AdminDashboardProps {
+  currentUid: string;
+  currentEmail?: string | null;
+  economyConfig: EconomyConfigDoc;
+  onBackToLobby: () => void;
+}
+
+type AdminTab = 'ledger' | 'players' | 'tables' | 'economy';
+
+function formatDateTime(ms: number | null | undefined): string {
+  if (!ms || !Number.isFinite(ms)) return '—';
+  try {
+    return new Date(ms).toLocaleString('ru-RU', {
+      day: '2-digit',
+      month: '2-digit',
+      year: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '—';
+  }
+}
+
+function getRoomStatusLabel(status: FirestoreRoomDoc['status']): {
+  label: string;
+  className: string;
+} {
+  switch (status) {
+    case 'waiting':
+      return { label: 'Ожидание', className: 'text-[#e5b869]' };
+    case 'playing':
+      return { label: 'Идёт матч', className: 'text-[#4ade80]' };
+    case 'round_over':
+      return { label: 'Пауза раунда', className: 'text-[#60a5fa]' };
+    case 'match_over':
+      return { label: 'Завершён', className: 'text-[#bfa98a]' };
+    case 'abandoned':
+      return { label: 'Закрыт', className: 'text-[#f87171]' };
+    case 'cancelled':
+      return { label: 'Отменён админом', className: 'text-[#f87171]' };
+  }
+}
+
+export const AdminDashboard: React.FC<AdminDashboardProps> = ({
+  currentUid,
+  currentEmail,
+  economyConfig,
+  onBackToLobby,
+}) => {
+  const [activeTab, setActiveTab] = useState<AdminTab>('ledger');
+
+  const [ledger, setLedger] = useState<PlatformLedgerEntry[]>([]);
+  const [users, setUsers] = useState<AdminUserRecord[]>([]);
+  const [wallets, setWallets] = useState<WalletDoc[]>([]);
+  const [rooms, setRooms] = useState<FirestoreRoomDoc[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [feedError, setFeedError] = useState<string | null>(null);
+
+  // Ledger filters
+  const [ledgerSearch, setLedgerSearch] = useState('');
+  const [ledgerMode, setLedgerMode] = useState<'all' | 'short' | 'long'>('all');
+
+  // Player filters
+  const [playerSearch, setPlayerSearch] = useState('');
+  const [playerSort, setPlayerSort] = useState<AdminPlayerSortField>('balance');
+
+  // Table filters, spectator & close state
+  const [tableScope, setTableScope] = useState<'active' | 'stale' | 'all'>('active');
+  const [closingRoomCode, setClosingRoomCode] = useState<string | null>(null);
+  const [cleaningStale, setCleaningStale] = useState(false);
+  const [spectatingRoomCode, setSpectatingRoomCode] = useState<string | null>(null);
+  const [tableNotice, setTableNotice] = useState<string | null>(null);
+  const [tableError, setTableError] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // Player detail drawer/modal
+  const [selectedUid, setSelectedUid] = useState<string | null>(null);
+  const [playerModalTab, setPlayerModalTab] = useState<'finance' | 'matches'>('finance');
+  const [playerTxs, setPlayerTxs] = useState<WalletTransactionDoc[]>([]);
+  const [playerTxsLoading, setPlayerTxsLoading] = useState(false);
+  const [playerTxsError, setPlayerTxsError] = useState<string | null>(null);
+
+  // Balance adjustment form
+  const [adjustDirection, setAdjustDirection] = useState<'credit' | 'debit'>('credit');
+  const [adjustAmount, setAdjustAmount] = useState<string>('100');
+  const [adjustComment, setAdjustComment] = useState<string>('');
+  const [adjustBusy, setAdjustBusy] = useState(false);
+  const [adjustError, setAdjustError] = useState<string | null>(null);
+  const [adjustNotice, setAdjustNotice] = useState<string | null>(null);
+
+  // Ban form
+  const [banReason, setBanReason] = useState<string>('');
+  const [banBusy, setBanBusy] = useState(false);
+  const [banError, setBanError] = useState<string | null>(null);
+
+  // Economy settings form
+  const [econRake, setEconRake] = useState<string>(String(economyConfig.rakePercent));
+  const [econInitBal, setEconInitBal] = useState<string>(String(economyConfig.initialBalance));
+  const [econThreshold, setEconThreshold] = useState<string>(
+    String(economyConfig.faucetThreshold)
+  );
+  const [econFaucetAmount, setEconFaucetAmount] = useState<string>(
+    String(economyConfig.faucetAmount)
+  );
+  const [econBusy, setEconBusy] = useState(false);
+  const [econError, setEconError] = useState<string | null>(null);
+  const [econNotice, setEconNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEconRake(String(economyConfig.rakePercent));
+    setEconInitBal(String(economyConfig.initialBalance));
+    setEconThreshold(String(economyConfig.faucetThreshold));
+    setEconFaucetAmount(String(economyConfig.faucetAmount));
+  }, [economyConfig]);
+
+  useEffect(() => {
+    setLoading(true);
+    setFeedError(null);
+    let settledFeeds = 0;
+    const markFeedReady = () => {
+      settledFeeds += 1;
+      if (settledFeeds >= 4) {
+        setLoading(false);
+      }
+    };
+    const handleErr = (err: Error) => {
+      setFeedError(err.message || 'Ошибка загрузки административных данных.');
+      setLoading(false);
+    };
+
+    const unsubLedger = subscribeToPlatformLedger((rows) => {
+      setLedger(rows);
+      markFeedReady();
+    }, handleErr);
+    const unsubUsers = subscribeToAllUsersAdmin((rows) => {
+      setUsers(rows);
+      markFeedReady();
+    }, handleErr);
+    const unsubWallets = subscribeToAllWalletsAdmin((rows) => {
+      setWallets(rows);
+      markFeedReady();
+    }, handleErr);
+    const unsubRooms = subscribeToAllRoomsAdmin((rows) => {
+      setRooms(rows);
+      markFeedReady();
+    }, handleErr);
+
+    const fallback = window.setTimeout(() => setLoading(false), 1800);
+    const staleTimer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+
+    return () => {
+      window.clearTimeout(fallback);
+      window.clearInterval(staleTimer);
+      unsubLedger();
+      unsubUsers();
+      unsubWallets();
+      unsubRooms();
+    };
+  }, []);
+
+  const walletMap = useMemo(() => {
+    const map: Record<string, WalletDoc> = {};
+    for (const w of wallets) {
+      map[w.uid] = w;
+    }
+    return map;
+  }, [wallets]);
+
+  const kpis = useMemo(
+    () =>
+      computePlatformKpis({
+        ledger,
+        wallets,
+        rooms,
+        usersCount: users.length,
+        nowMs,
+      }),
+    [ledger, nowMs, rooms, users.length, wallets]
+  );
+
+  const filteredLedger = useMemo(() => {
+    const q = ledgerSearch.trim().toLowerCase();
+    return ledger.filter((entry) => {
+      if (ledgerMode !== 'all' && entry.mode !== ledgerMode) return false;
+      if (!q) return true;
+      return (
+        entry.roomCode.toLowerCase().includes(q) ||
+        entry.winnerName.toLowerCase().includes(q) ||
+        entry.hostName.toLowerCase().includes(q) ||
+        entry.guestName.toLowerCase().includes(q) ||
+        entry.winnerUid.toLowerCase().includes(q) ||
+        entry.hostUid.toLowerCase().includes(q) ||
+        entry.guestUid.toLowerCase().includes(q)
+      );
+    });
+  }, [ledger, ledgerMode, ledgerSearch]);
+
+  const sortedPlayers = useMemo(
+    () => filterAndSortAdminPlayers(users, walletMap, playerSearch, playerSort),
+    [playerSearch, playerSort, users, walletMap]
+  );
+
+  const staleRooms = useMemo(
+    () => rooms.filter((r) => isAdminRoomStale(r, nowMs)),
+    [nowMs, rooms]
+  );
+
+  const visibleRooms = useMemo(() => {
+    if (tableScope === 'active') {
+      return rooms.filter(
+        (r) =>
+          (r.status === 'waiting' ||
+            r.status === 'playing' ||
+            r.status === 'round_over') &&
+          !isAdminRoomStale(r, nowMs)
+      );
+    }
+    if (tableScope === 'stale') {
+      return staleRooms;
+    }
+    return rooms;
+  }, [nowMs, rooms, staleRooms, tableScope]);
+
+  const selectedPlayer = useMemo(
+    () => (selectedUid ? users.find((u) => u.uid === selectedUid) ?? null : null),
+    [selectedUid, users]
+  );
+
+  const selectedWallet = selectedPlayer ? walletMap[selectedPlayer.uid] : undefined;
+
+  const selectedPlayerRooms = useMemo(() => {
+    if (!selectedPlayer) return [];
+    return rooms.filter(
+      (r) => r.hostUid === selectedPlayer.uid || r.guestUid === selectedPlayer.uid
+    );
+  }, [rooms, selectedPlayer]);
+
+  const openPlayerDetail = (uid: string) => {
+    setSelectedUid(uid);
+    setPlayerModalTab('finance');
+    setAdjustError(null);
+    setAdjustNotice(null);
+    setAdjustAmount('100');
+    setAdjustComment('');
+    setBanError(null);
+    const target = users.find((u) => u.uid === uid);
+    setBanReason(target?.bannedReason ?? '');
+    setPlayerTxs([]);
+    setPlayerTxsError(null);
+    setPlayerTxsLoading(true);
+    void fetchPlayerTransactionsAdmin(uid)
+      .then((rows) => {
+        setPlayerTxs(rows);
+      })
+      .catch((err) => {
+        setPlayerTxsError(
+          err instanceof Error ? err.message : 'Не удалось загрузить историю операций.'
+        );
+      })
+      .finally(() => {
+        setPlayerTxsLoading(false);
+      });
+  };
+
+  const handleBalanceAdjust = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPlayer) return;
+    const rawAmount = Math.round(Number(adjustAmount));
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
+      setAdjustError('Введите сумму больше нуля.');
+      return;
+    }
+    const delta = adjustDirection === 'credit' ? rawAmount : -rawAmount;
+
+    setAdjustBusy(true);
+    setAdjustError(null);
+    setAdjustNotice(null);
+    try {
+      await adminAdjustPlayerBalance({
+        targetUid: selectedPlayer.uid,
+        delta,
+        comment: adjustComment,
+      });
+      setAdjustNotice(
+        delta > 0
+          ? `Начислено +${formatCoins(rawAmount)}.`
+          : `Списано -${formatCoins(rawAmount)}.`
+      );
+      setAdjustComment('');
+      const refreshedTxs = await fetchPlayerTransactionsAdmin(selectedPlayer.uid);
+      setPlayerTxs(refreshedTxs);
+    } catch (err) {
+      setAdjustError(
+        err instanceof Error ? err.message : 'Не удалось изменить баланс.'
+      );
+    } finally {
+      setAdjustBusy(false);
+    }
+  };
+
+  const handleToggleBan = async () => {
+    if (!selectedPlayer) return;
+    if (selectedPlayer.uid === currentUid) {
+      setBanError('Нельзя заблокировать собственный аккаунт администратора.');
+      return;
+    }
+    setBanBusy(true);
+    setBanError(null);
+    try {
+      await adminSetPlayerBan({
+        targetUid: selectedPlayer.uid,
+        isBanned: !selectedPlayer.isBanned,
+        reason: banReason,
+      });
+    } catch (err) {
+      setBanError(
+        err instanceof Error ? err.message : 'Не удалось обновить статус аккаунта.'
+      );
+    } finally {
+      setBanBusy(false);
+    }
+  };
+
+  const handleForceCloseRoom = async (roomCode: string) => {
+    setClosingRoomCode(roomCode);
+    setTableNotice(null);
+    setTableError(null);
+    try {
+      const res = await adminForceCloseRoom(roomCode);
+      setTableNotice(
+        res.refundedStake
+          ? `Стол ${roomCode} закрыт, замороженные ставки возвращены игрокам.`
+          : `Стол ${roomCode} закрыт.`
+      );
+      window.setTimeout(() => setTableNotice(null), 5000);
+    } catch (err) {
+      setTableError(
+        err instanceof Error ? err.message : 'Не удалось закрыть комнату.'
+      );
+    } finally {
+      setClosingRoomCode(null);
+    }
+  };
+
+  const handleCleanupStaleRooms = async () => {
+    if (staleRooms.length === 0) return;
+    setCleaningStale(true);
+    setTableNotice(null);
+    setTableError(null);
+    try {
+      const res = await adminCleanupStaleRooms(staleRooms.map((r) => r.roomCode));
+      if (res.closed > 0) {
+        setTableNotice(
+          `Очищено зависших столов: ${res.closed}${
+            res.refundedCount > 0
+              ? ` (возврат ставок по ${res.refundedCount} столам)`
+              : ''
+          }.`
+        );
+        window.setTimeout(() => setTableNotice(null), 5000);
+      }
+      if (res.errors.length > 0) {
+        setTableError(`Не удалось закрыть: ${res.errors.join('; ')}`);
+      }
+    } catch (err) {
+      setTableError(
+        err instanceof Error ? err.message : 'Ошибка очистки зависших столов.'
+      );
+    } finally {
+      setCleaningStale(false);
+    }
+  };
+
+  const handleSaveEconomy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEconBusy(true);
+    setEconError(null);
+    setEconNotice(null);
+    try {
+      const nextCfg = sanitizeEconomyConfig({
+        rakePercent: Number(econRake),
+        initialBalance: Number(econInitBal),
+        faucetThreshold: Number(econThreshold),
+        faucetAmount: Number(econFaucetAmount),
+      });
+      await saveEconomyConfig({
+        config: nextCfg,
+        adminUid: currentUid,
+      });
+      setEconNotice('Настройки экономики сохранены и применены.');
+      window.setTimeout(() => setEconNotice(null), 3500);
+    } catch (err) {
+      setEconError(
+        err instanceof Error ? err.message : 'Не удалось сохранить настройки экономики.'
+      );
+    } finally {
+      setEconBusy(false);
+    }
+  };
+
+  const previewRakePct = sanitizeEconomyConfig({ rakePercent: Number(econRake) }).rakePercent;
+  const previewSample = calculateMatchSettlement(200, previewRakePct);
+
+  return (
+    <main
+      className="min-h-screen w-full wood-table-bg px-4 py-5 sm:px-8 sm:py-7"
+      data-testid="admin-dashboard"
+    >
+      <div className="max-w-7xl mx-auto space-y-5">
+        {/* Top Bar */}
+        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#4a311e] bg-[#1a110b] px-4 py-3 sm:px-5">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onBackToLobby}
+              data-testid="admin-back-btn"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#4e3421] bg-[#241810] hover:bg-[#322116] text-xs sm:text-sm font-semibold text-[#f3ead8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 text-[#d4a359]" />
+              <span>В лобби</span>
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-[#e5b869] shrink-0" />
+                <h1 className="font-display text-xl sm:text-2xl font-bold text-[#faf2e4] truncate">
+                  Панель администратора
+                </h1>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 text-xs text-[#bfa98a]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#86efac]">
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Доступ подтверждён</span>
+            </span>
+            {currentEmail && (
+              <span className="hidden sm:inline font-mono-tabular text-[#d9c7ad]">
+                · {currentEmail}
+              </span>
+            )}
+          </div>
+        </header>
+
+        {feedError && (
+          <div
+            className="rounded-xl border border-[#6b342e] bg-[#2a1513] px-4 py-3 text-xs sm:text-sm text-[#fca5a5]"
+            data-testid="admin-error-banner"
+          >
+            {feedError}
+          </div>
+        )}
+
+        {/* Executive KPI Summary Strip */}
+        <section
+          className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5"
+          aria-label="Сводные показатели платформы"
+        >
+          <article className="rounded-2xl border border-[#5a3d24] bg-[#20150e] p-4 sm:p-5">
+            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
+              <span>Заработанный рейк</span>
+              <Percent className="w-4 h-4 text-[#e5b869]" />
+            </div>
+            <div
+              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#faf2e4]"
+              data-testid="admin-kpi-total-rake"
+            >
+              {formatCoins(kpis.totalRake)}
+            </div>
+            <div className="mt-1.5 text-xs text-[#bfa98a] font-mono-tabular">
+              Сегодня: {formatCoins(kpis.todayRake)} · 7 дн.: {formatCoins(kpis.last7dRake)}
+            </div>
+          </article>
+
+          <article className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5">
+            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
+              <span>Оборот ставок</span>
+              <TrendingUp className="w-4 h-4 text-[#4ade80]" />
+            </div>
+            <div
+              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#faf2e4]"
+              data-testid="admin-kpi-turnover"
+            >
+              {formatCoins(kpis.totalTurnover)}
+            </div>
+            <div className="mt-1.5 text-xs text-[#bfa98a] font-mono-tabular">
+              Расчётных матчей: {kpis.settledMatchesCount} · Рейк {economyConfig.rakePercent}%
+            </div>
+          </article>
+
+          <article className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5">
+            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
+              <span>Баланс игроков</span>
+              <Wallet className="w-4 h-4 text-[#e5b869]" />
+            </div>
+            <div
+              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#e5b869]"
+              data-testid="admin-kpi-system-coins"
+            >
+              {formatCoins(kpis.totalSystemCoins)}
+            </div>
+            <div className="mt-1.5 text-xs text-[#bfa98a] font-mono-tabular">
+              Доступно: {formatCoins(kpis.totalPlayerAvailable)} · В игре:{' '}
+              {formatCoins(kpis.totalPlayerFrozen)}
+            </div>
+          </article>
+
+          <article className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5">
+            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
+              <span>Столы и онлайн</span>
+              <Activity className="w-4 h-4 text-[#60a5fa]" />
+            </div>
+            <div
+              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#faf2e4]"
+              data-testid="admin-kpi-tables"
+            >
+              {kpis.waitingTablesCount + kpis.activePlayingTablesCount}
+            </div>
+            <div className="mt-1.5 text-xs text-[#bfa98a] font-mono-tabular">
+              Ждут: {kpis.waitingTablesCount} · Играют: {kpis.activePlayingTablesCount} · В
+              лобби/игре: {kpis.activePlayersCount}
+              {kpis.staleTablesCount > 0 ? ` · Зависших: ${kpis.staleTablesCount}` : ''}
+            </div>
+          </article>
+        </section>
+
+        {/* Navigation Tabs */}
+        <div
+          className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border border-[#4a311e] bg-[#1a110b] w-fit max-w-full overflow-x-auto"
+          role="tablist"
+          aria-label="Разделы панели администратора"
+        >
+          {(
+            [
+              { id: 'ledger', label: 'Касса комиссии', Icon: Coins },
+              { id: 'players', label: 'Игроки и балансы', Icon: Users },
+              { id: 'tables', label: 'Столы и матчи', Icon: Layers },
+              { id: 'economy', label: 'Настройки экономики', Icon: Settings },
+            ] as { id: AdminTab; label: string; Icon: React.FC<{ className?: string }> }[]
+          ).map((tab) => {
+            const Icon = tab.Icon;
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setActiveTab(tab.id)}
+                data-testid={`admin-tab-${tab.id}`}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  selected
+                    ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                    : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                }`}
+              >
+                <Icon className="w-4 h-4 text-[#d4a359]" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Tab Content */}
+        {activeTab === 'ledger' && (
+          <section
+            className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5 space-y-4"
+            data-testid="admin-ledger-panel"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#342215]">
+              <div>
+                <h2 className="font-display text-xl font-bold text-[#faf2e4]">
+                  История начислений комиссии
+                </h2>
+                <p className="text-xs text-[#9c8467] mt-0.5">
+                  Автоматический учёт удержанного рейка по всем завершённым платным матчам
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#9c8467] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={ledgerSearch}
+                    onChange={(e) => setLedgerSearch(e.target.value)}
+                    placeholder="Комната или игрок…"
+                    data-testid="admin-ledger-search"
+                    className="pl-8 pr-3 py-2 rounded-xl border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                  />
+                </div>
+                <select
+                  value={ledgerMode}
+                  onChange={(e) =>
+                    setLedgerMode(e.target.value as 'all' | 'short' | 'long')
+                  }
+                  aria-label="Фильтр по режиму"
+                  className="px-3 py-2 rounded-xl border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                >
+                  <option value="all">Все режимы</option>
+                  <option value="short">Короткие</option>
+                  <option value="long">Длинные</option>
+                </select>
+              </div>
+            </div>
+
+            {loading ? (
+              <div className="py-10 text-center text-xs text-[#9c8467]">
+                Загрузка кассы комиссии…
+              </div>
+            ) : filteredLedger.length === 0 ? (
+              <div className="py-10 text-center text-xs text-[#9c8467]">
+                Записей о начислении комиссии пока нет.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[#342215] text-[11px] uppercase tracking-wider text-[#9c8467]">
+                      <th className="py-2.5 pr-3 font-semibold">Дата и время</th>
+                      <th className="py-2.5 px-3 font-semibold">Комната</th>
+                      <th className="py-2.5 px-3 font-semibold">Режим</th>
+                      <th className="py-2.5 px-3 font-semibold">Участники (Победитель / Соперник)</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Банк</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Рейк %</th>
+                      <th className="py-2.5 pl-3 font-semibold text-right">Комиссия</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#2a1c12]">
+                    {filteredLedger.map((entry) => {
+                      const ts = extractAnyTimestampMs(entry.createdAt, entry.createdAtMs);
+                      const loserName =
+                        entry.winnerUid === entry.hostUid
+                          ? entry.guestName
+                          : entry.hostName;
+                      return (
+                        <tr
+                          key={entry.entryId || entry.roomCode}
+                          className="hover:bg-[#22170f]/70 transition-colors"
+                        >
+                          <td className="py-3 pr-3 font-mono-tabular text-[#bfa98a] whitespace-nowrap">
+                            {formatDateTime(ts)}
+                          </td>
+                          <td className="py-3 px-3 font-mono-tabular font-semibold text-[#e5b869] whitespace-nowrap">
+                            {entry.roomCode}
+                          </td>
+                          <td className="py-3 px-3 text-[#dfd1bc] whitespace-nowrap">
+                            {entry.mode === 'short' ? 'Короткие' : 'Длинные'}
+                          </td>
+                          <td className="py-3 px-3">
+                            <span className="font-semibold text-[#86efac]">
+                              {entry.winnerName}
+                            </span>
+                            <span className="text-[#8d7458] mx-1.5">vs</span>
+                            <span className="text-[#d8c7ae]">{loserName}</span>
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular text-[#faf2e4] whitespace-nowrap">
+                            {formatCoins(entry.pot)}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular text-[#bfa98a] whitespace-nowrap">
+                            {entry.rakePercent}%
+                          </td>
+                          <td className="py-3 pl-3 text-right font-mono-tabular font-bold text-[#4ade80] whitespace-nowrap">
+                            +{formatCoins(entry.rakeAmount)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeTab === 'players' && (
+          <section
+            className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5 space-y-4"
+            data-testid="admin-players-panel"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#342215]">
+              <div>
+                <h2 className="font-display text-xl font-bold text-[#faf2e4]">
+                  Игроки и балансы
+                </h2>
+                <p className="text-xs text-[#9c8467] mt-0.5">
+                  Нажмите на строку игрока, чтобы открыть полную анкету, историю и управление балансом
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#9c8467] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={playerSearch}
+                    onChange={(e) => setPlayerSearch(e.target.value)}
+                    placeholder="Ник, email, UID или город…"
+                    data-testid="admin-players-search"
+                    className="pl-8 pr-3 py-2 rounded-xl border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359] min-w-[210px]"
+                  />
+                </div>
+                <select
+                  value={playerSort}
+                  onChange={(e) =>
+                    setPlayerSort(e.target.value as AdminPlayerSortField)
+                  }
+                  aria-label="Сортировка игроков"
+                  data-testid="admin-players-sort"
+                  className="px-3 py-2 rounded-xl border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                >
+                  <option value="balance">По доступному балансу</option>
+                  <option value="totalBalance">По общему балансу</option>
+                  <option value="rating">По рейтингу</option>
+                  <option value="lastLogin">По последнему входу</option>
+                  <option value="createdAt">По дате регистрации</option>
+                </select>
+              </div>
+            </div>
+
+            {sortedPlayers.length === 0 ? (
+              <div className="py-10 text-center text-xs text-[#9c8467]">
+                Игроки по заданному фильтру не найдены.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[#342215] text-[11px] uppercase tracking-wider text-[#9c8467]">
+                      <th className="py-2.5 pr-3 font-semibold">Игрок</th>
+                      <th className="py-2.5 px-3 font-semibold">Email</th>
+                      <th className="py-2.5 px-3 font-semibold">Город / Страна</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Рейтинг</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Матчи / Победы</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Доступно</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">В ставках</th>
+                      <th className="py-2.5 px-3 font-semibold">Последний вход</th>
+                      <th className="py-2.5 pl-3 font-semibold">Статус</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#2a1c12]">
+                    {sortedPlayers.map((player) => {
+                      const w = walletMap[player.uid];
+                      return (
+                        <tr
+                          key={player.uid}
+                          onClick={() => openPlayerDetail(player.uid)}
+                          data-testid={`admin-player-row-${player.uid}`}
+                          className="hover:bg-[#261a11] transition-colors cursor-pointer"
+                        >
+                          <td className="py-3 pr-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <AvatarDisplay
+                                avatar={player.avatar}
+                                name={player.name}
+                                size="sm"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-semibold text-[#faf2e4] truncate max-w-[160px]">
+                                  {player.name}
+                                </div>
+                                <div className="font-mono-tabular text-[10px] text-[#8d7458] truncate max-w-[140px]">
+                                  {player.uid}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-[#d8c7ae] max-w-[180px] truncate">
+                            {player.email || '—'}
+                          </td>
+                          <td className="py-3 px-3 text-[#bfa98a] whitespace-nowrap">
+                            {player.country || '—'}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular font-semibold text-[#e5b869] whitespace-nowrap">
+                            {player.rating}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular text-[#dfd1bc] whitespace-nowrap">
+                            {player.stats.matchesPlayed} / {player.stats.wins}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular font-bold text-[#faf2e4] whitespace-nowrap">
+                            {w ? formatCoins(w.balance) : '—'}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular text-[#bfa98a] whitespace-nowrap">
+                            {w ? formatCoins(w.frozen) : '—'}
+                          </td>
+                          <td className="py-3 px-3 font-mono-tabular text-[#bfa98a] whitespace-nowrap">
+                            {formatDateTime(player.lastLoginAtMs ?? player.updatedAtMs)}
+                          </td>
+                          <td className="py-3 pl-3 whitespace-nowrap">
+                            {player.isBanned ? (
+                              <span className="inline-flex items-center gap-1 text-[#f87171] font-semibold">
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>Заблокирован</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[#86efac] font-semibold">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Активен</span>
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeTab === 'tables' && (
+          <section
+            className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5 space-y-4"
+            data-testid="admin-tables-panel"
+          >
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#342215]">
+              <div>
+                <h2 className="font-display text-xl font-bold text-[#faf2e4]">
+                  Мониторинг столов и матчей
+                </h2>
+                <p className="text-xs text-[#9c8467] mt-0.5">
+                  Принудительное закрытие комнат и автоматический поиск зависших (&gt; 30 мин без активности)
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {staleRooms.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={cleaningStale}
+                    onClick={() => void handleCleanupStaleRooms()}
+                    data-testid="admin-cleanup-stale-btn"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#74342d] bg-[#2a1513] hover:bg-[#3a1c19] disabled:opacity-50 text-xs font-semibold text-[#fca5a5] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {cleaningStale ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {cleaningStale
+                        ? 'Очистка…'
+                        : `Очистить все зависшие столы (${staleRooms.length})`}
+                    </span>
+                  </button>
+                )}
+
+                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#120b07] border border-[#3a2618]">
+                  <button
+                    type="button"
+                    onClick={() => setTableScope('active')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      tableScope === 'active'
+                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                    }`}
+                  >
+                    Активные ({kpis.waitingTablesCount + kpis.activePlayingTablesCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTableScope('stale')}
+                    data-testid="admin-tables-stale-tab"
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      tableScope === 'stale'
+                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                    }`}
+                  >
+                    Зависшие ({staleRooms.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTableScope('all')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      tableScope === 'all'
+                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                    }`}
+                  >
+                    Все ({rooms.length})
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {tableError && (
+              <div
+                className="rounded-xl border border-[#74342d] bg-[#2a1513] px-4 py-2.5 text-xs font-semibold text-[#fca5a5] flex items-center justify-between gap-2"
+                role="alert"
+                data-testid="admin-table-error"
+              >
+                <span>Ошибка закрытия стола: {tableError}</span>
+                <button
+                  type="button"
+                  onClick={() => setTableError(null)}
+                  className="text-[#fca5a5]/80 hover:text-white cursor-pointer"
+                  aria-label="Скрыть ошибку"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {tableNotice && (
+              <div
+                className="rounded-xl border border-[#2d4932] bg-[#142017] px-4 py-2.5 text-xs font-semibold text-[#86efac]"
+                data-testid="admin-table-notice"
+              >
+                {tableNotice}
+              </div>
+            )}
+
+            {visibleRooms.length === 0 ? (
+              <div className="py-10 text-center text-xs text-[#9c8467]">
+                {tableScope === 'active'
+                  ? 'Открытых или активных столов сейчас нет.'
+                  : tableScope === 'stale'
+                  ? 'Зависших комнат (> 30 мин без активности) не найдено.'
+                  : 'Комнат пока не найдено.'}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[#342215] text-[11px] uppercase tracking-wider text-[#9c8467]">
+                      <th className="py-2.5 pr-3 font-semibold">Стол</th>
+                      <th className="py-2.5 px-3 font-semibold">Режим / Формат</th>
+                      <th className="py-2.5 px-3 font-semibold">Игроки</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Ставка / Банк</th>
+                      <th className="py-2.5 px-3 font-semibold">Статус</th>
+                      <th className="py-2.5 pl-3 font-semibold text-right">Действие</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#2a1c12]">
+                    {visibleRooms.map((r) => {
+                      const statusMeta = getRoomStatusLabel(r.status);
+                      const isStale = isAdminRoomStale(r, nowMs);
+                      const canClose =
+                        r.status === 'waiting' ||
+                        r.status === 'playing' ||
+                        r.status === 'round_over';
+                      const stake = Math.max(0, Math.floor(r.stake ?? 0));
+                      const pot = Math.max(0, Math.floor(r.pot ?? 0));
+                      const hostSide = r.hostSide === 'black' ? 'black' : 'white';
+                      const guestSide = hostSide === 'white' ? 'black' : 'white';
+
+                      return (
+                        <tr key={r.roomCode} className="hover:bg-[#22170f]/70">
+                          <td className="py-3 pr-3 font-mono-tabular font-bold text-[#e5b869] whitespace-nowrap">
+                            {r.roomCode}
+                          </td>
+                          <td className="py-3 px-3 text-[#dfd1bc] whitespace-nowrap">
+                            {r.mode === 'short' ? 'Короткие' : 'Длинные'} ·{' '}
+                            {r.targetScore === 1 ? '1 игра' : `До ${r.targetScore}`}
+                          </td>
+                          <td className="py-3 px-3">
+                            <span className="text-[#faf2e4] font-semibold">
+                              {r.players[hostSide]?.name ?? 'Хост'}
+                            </span>
+                            <span className="text-[#8d7458] mx-1.5">vs</span>
+                            <span className="text-[#bfa98a]">
+                              {r.guestUid
+                                ? r.players[guestSide]?.name ?? 'Соперник'
+                                : 'ожидание…'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular text-[#faf2e4] whitespace-nowrap">
+                            {stake > 0
+                              ? `${formatCoins(stake)} (банк ${formatCoins(pot)})`
+                              : 'Бесплатный'}
+                          </td>
+                          <td className={`py-3 px-3 font-semibold whitespace-nowrap ${statusMeta.className}`}>
+                            <span>{statusMeta.label}</span>
+                            {isStale && (
+                              <span className="ml-1.5 text-[10px] text-[#fbbf24]">
+                                · зависший (&gt;30 мин)
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 pl-3 text-right whitespace-nowrap">
+                            {canClose ? (
+                              <div className="inline-flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setSpectatingRoomCode(r.roomCode)}
+                                  data-testid={`admin-spectate-room-${r.roomCode}`}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#5a3b22] bg-[#2a1b10] hover:bg-[#382416] text-[11px] font-semibold text-[#f3d193] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>Смотреть игру</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={closingRoomCode === r.roomCode || cleaningStale}
+                                  onClick={() => void handleForceCloseRoom(r.roomCode)}
+                                  data-testid={`admin-close-room-${r.roomCode}`}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] disabled:opacity-50 text-[11px] font-semibold text-[#fca5a5] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                                >
+                                  {closingRoomCode === r.roomCode ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <XCircle className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>
+                                    {closingRoomCode === r.roomCode
+                                      ? 'Закрытие…'
+                                      : stake > 0
+                                      ? 'Закрыть и вернуть ставки'
+                                      : 'Закрыть стол'}
+                                  </span>
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-[#7c644c]">Архив</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeTab === 'economy' && (
+          <section
+            className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-5 sm:p-6 max-w-2xl space-y-5"
+            data-testid="admin-economy-panel"
+          >
+            <div className="pb-3 border-b border-[#342215]">
+              <h2 className="font-display text-xl font-bold text-[#faf2e4]">
+                Настройки экономики платформы
+              </h2>
+              <p className="text-xs text-[#9c8467] mt-1">
+                Изменения сразу применяются к новым столам со ставками, стартовому бонусу и тестовому пополнению.
+              </p>
+            </div>
+
+            <form onSubmit={(e) => void handleSaveEconomy(e)} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="econ-rake-input"
+                    className="block text-xs font-semibold text-[#b99f7d] mb-1.5"
+                  >
+                    Комиссия (рейк), % (0–30)
+                  </label>
+                  <input
+                    id="econ-rake-input"
+                    type="number"
+                    min={0}
+                    max={30}
+                    step={1}
+                    value={econRake}
+                    onChange={(e) => setEconRake(e.target.value)}
+                    data-testid="admin-econ-rake"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] font-mono-tabular text-sm text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="econ-initial-balance-input"
+                    className="block text-xs font-semibold text-[#b99f7d] mb-1.5"
+                  >
+                    Стартовый баланс нового игрока
+                  </label>
+                  <input
+                    id="econ-initial-balance-input"
+                    type="number"
+                    min={0}
+                    max={100000}
+                    step={50}
+                    value={econInitBal}
+                    onChange={(e) => setEconInitBal(e.target.value)}
+                    data-testid="admin-econ-initial-balance"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] font-mono-tabular text-sm text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="econ-threshold-input"
+                    className="block text-xs font-semibold text-[#b99f7d] mb-1.5"
+                  >
+                    Порог доступности пополнения (&lt; монет)
+                  </label>
+                  <input
+                    id="econ-threshold-input"
+                    type="number"
+                    min={0}
+                    max={10000}
+                    step={10}
+                    value={econThreshold}
+                    onChange={(e) => setEconThreshold(e.target.value)}
+                    data-testid="admin-econ-threshold"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] font-mono-tabular text-sm text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="econ-faucet-amount-input"
+                    className="block text-xs font-semibold text-[#b99f7d] mb-1.5"
+                  >
+                    Сумма тестового пополнения (монет)
+                  </label>
+                  <input
+                    id="econ-faucet-amount-input"
+                    type="number"
+                    min={0}
+                    max={50000}
+                    step={50}
+                    value={econFaucetAmount}
+                    onChange={(e) => setEconFaucetAmount(e.target.value)}
+                    data-testid="admin-econ-faucet-amount"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] font-mono-tabular text-sm text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#3a2618] bg-[#140d09] p-3.5 text-xs space-y-1">
+                <div className="font-semibold text-[#e5b869]">
+                  Пример расчёта для стола со ставкой 100 🪙 (банк 200 🪙):
+                </div>
+                <div className="text-[#bfa98a] font-mono-tabular">
+                  Комиссия ({previewRakePct}%): {formatCoins(previewSample.rake)} · Выплата
+                  победителю: {formatCoins(previewSample.winAmount)}
+                </div>
+              </div>
+
+              {econError && (
+                <p className="text-xs font-semibold text-[#f87171]">{econError}</p>
+              )}
+              {econNotice && (
+                <p
+                  className="text-xs font-semibold text-[#86efac]"
+                  data-testid="admin-econ-notice"
+                >
+                  {econNotice}
+                </p>
+              )}
+
+              <div className="pt-2 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={econBusy}
+                  data-testid="admin-econ-save-btn"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs sm:text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                  <span>{econBusy ? 'Сохранение…' : 'Сохранить настройки'}</span>
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+      </div>
+
+      {/* Player Detail & Balance Management Modal */}
+      {selectedPlayer && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-player-modal-title"
+          data-testid="admin-player-modal"
+        >
+          <div className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl border border-[#6e4c2e] bg-[#1a110b] text-[#f3ead8] p-5 sm:p-6 space-y-5 shadow-2xl">
+            {/* Modal Header */}
+            <div className="flex items-start justify-between gap-3 pb-4 border-b border-[#342215]">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <AvatarDisplay
+                  avatar={selectedPlayer.avatar}
+                  name={selectedPlayer.name}
+                  size="lg"
+                  activeRing
+                />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2
+                      id="admin-player-modal-title"
+                      className="font-display text-xl sm:text-2xl font-bold text-[#faf2e4] truncate"
+                    >
+                      {selectedPlayer.name}
+                    </h2>
+                    {selectedPlayer.isBanned ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#f87171]">
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>Заблокирован</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#86efac]">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Активен</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs text-[#bfa98a] truncate mt-0.5">
+                    {selectedPlayer.email || 'Email не указан'}
+                    {selectedPlayer.country ? ` · ${selectedPlayer.country}` : ''}
+                  </div>
+                  <div className="font-mono-tabular text-[11px] text-[#8d7458] mt-0.5">
+                    UID: {selectedPlayer.uid} · Регистрация:{' '}
+                    {formatDateTime(selectedPlayer.createdAtMs)} · Вход:{' '}
+                    {formatDateTime(
+                      selectedPlayer.lastLoginAtMs ?? selectedPlayer.updatedAtMs
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedUid(null)}
+                aria-label="Закрыть карточку игрока"
+                className="p-1.5 rounded-lg border border-[#3e2919] bg-[#261910] hover:bg-[#332216] text-[#cbb699] cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Balance & Match Stats Summary */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-xl border border-[#452e1d] bg-[#140d09] p-3">
+                <div className="text-[11px] text-[#9c8467]">Доступно</div>
+                <div className="font-mono-tabular text-lg font-bold text-[#faf2e4] mt-0.5">
+                  {selectedWallet ? formatCoins(selectedWallet.balance) : 'Нет кошелька'}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[#452e1d] bg-[#140d09] p-3">
+                <div className="text-[11px] text-[#9c8467]">В ставках</div>
+                <div className="font-mono-tabular text-lg font-bold text-[#e5b869] mt-0.5">
+                  {selectedWallet ? formatCoins(selectedWallet.frozen) : '0 🪙'}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[#452e1d] bg-[#140d09] p-3">
+                <div className="text-[11px] text-[#9c8467]">Рейтинг</div>
+                <div className="font-mono-tabular text-lg font-bold text-[#faf2e4] mt-0.5">
+                  {selectedPlayer.rating}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[#452e1d] bg-[#140d09] p-3">
+                <div className="text-[11px] text-[#9c8467]">Матчи / Победы / Марс</div>
+                <div className="font-mono-tabular text-lg font-bold text-[#faf2e4] mt-0.5">
+                  {selectedPlayer.stats.matchesPlayed} / {selectedPlayer.stats.wins} /{' '}
+                  {selectedPlayer.stats.marsWins}
+                </div>
+              </div>
+            </div>
+
+            {/* Admin Actions: Balance Adjustment + Ban/Unban */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Balance Adjustment */}
+              <form
+                onSubmit={(e) => void handleBalanceAdjust(e)}
+                className="rounded-xl border border-[#4a311e] bg-[#21160f] p-4 space-y-3"
+              >
+                <div className="text-xs font-bold uppercase tracking-wider text-[#e5b869]">
+                  Корректировка баланса
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAdjustDirection('credit')}
+                    className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      adjustDirection === 'credit'
+                        ? 'bg-[#142318] border-[#4ade80] text-[#86efac]'
+                        : 'bg-[#140d09] border-[#3a2618] text-[#bca587]'
+                    }`}
+                  >
+                    <ArrowDownLeft className="w-3.5 h-3.5" />
+                    <span>Начислить (+)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdjustDirection('debit')}
+                    className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      adjustDirection === 'debit'
+                        ? 'bg-[#2a1514] border-[#f87171] text-[#fca5a5]'
+                        : 'bg-[#140d09] border-[#3a2618] text-[#bca587]'
+                    }`}
+                  >
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                    <span>Списать (-)</span>
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  <input
+                    type="number"
+                    min={1}
+                    max={1000000}
+                    value={adjustAmount}
+                    onChange={(e) => setAdjustAmount(e.target.value)}
+                    placeholder="Сумма монет"
+                    data-testid="admin-adjust-amount"
+                    className="w-full px-3 py-2 rounded-lg border border-[#4a311f] bg-[#140d09] font-mono-tabular text-xs text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                  />
+                  <input
+                    type="text"
+                    maxLength={140}
+                    value={adjustComment}
+                    onChange={(e) => setAdjustComment(e.target.value)}
+                    placeholder="Причина корректировки (обязательно)"
+                    data-testid="admin-adjust-comment"
+                    className="w-full px-3 py-2 rounded-lg border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                  />
+                </div>
+
+                {adjustError && (
+                  <p className="text-xs text-[#f87171]">{adjustError}</p>
+                )}
+                {adjustNotice && (
+                  <p className="text-xs text-[#86efac]">{adjustNotice}</p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={adjustBusy || !selectedWallet}
+                  data-testid="admin-adjust-submit"
+                  className="w-full py-2 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs font-bold text-[#1a1008] transition-colors cursor-pointer"
+                >
+                  {adjustBusy
+                    ? 'Выполнение…'
+                    : adjustDirection === 'credit'
+                    ? 'Начислить монеты'
+                    : 'Списать монеты'}
+                </button>
+              </form>
+
+              {/* Ban / Unban */}
+              <div className="rounded-xl border border-[#4a311e] bg-[#21160f] p-4 space-y-3 flex flex-col justify-between">
+                <div className="space-y-2.5">
+                  <div className="text-xs font-bold uppercase tracking-wider text-[#fca5a5]">
+                    Блокировка аккаунта
+                  </div>
+                  <p className="text-xs text-[#bfa98a] leading-relaxed">
+                    Заблокированный игрок не может создавать столы и подключаться к новым онлайн-матчам.
+                  </p>
+                  {!selectedPlayer.isBanned && (
+                    <input
+                      type="text"
+                      maxLength={200}
+                      value={banReason}
+                      onChange={(e) => setBanReason(e.target.value)}
+                      placeholder="Причина блокировки (необязательно)"
+                      data-testid="admin-ban-reason"
+                      className="w-full px-3 py-2 rounded-lg border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                    />
+                  )}
+                  {selectedPlayer.isBanned && selectedPlayer.bannedReason && (
+                    <div className="text-xs text-[#fca5a5]">
+                      Причина: {selectedPlayer.bannedReason}
+                    </div>
+                  )}
+                  {banError && <p className="text-xs text-[#f87171]">{banError}</p>}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={banBusy || selectedPlayer.uid === currentUid}
+                  onClick={() => void handleToggleBan()}
+                  data-testid="admin-ban-toggle-btn"
+                  className={`w-full inline-flex items-center justify-center gap-2 py-2 rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                    selectedPlayer.isBanned
+                      ? 'border-[#2d4932] bg-[#142017] hover:bg-[#1c2e20] text-[#86efac]'
+                      : 'border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] text-[#fca5a5]'
+                  }`}
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  <span>
+                    {selectedPlayer.uid === currentUid
+                      ? 'Текущий администратор'
+                      : banBusy
+                      ? 'Обновление…'
+                      : selectedPlayer.isBanned
+                      ? 'Разблокировать игрока'
+                      : 'Заблокировать игрока'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Player Financial History & Match History */}
+            <div className="space-y-3">
+              <div className="flex items-center gap-2 border-b border-[#342215] pb-2">
+                <button
+                  type="button"
+                  onClick={() => setPlayerModalTab('finance')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    playerModalTab === 'finance'
+                      ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                      : 'text-[#bca587] hover:text-[#faf2e4]'
+                  }`}
+                >
+                  Финансовые операции ({playerTxs.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPlayerModalTab('matches')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    playerModalTab === 'matches'
+                      ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                      : 'text-[#bca587] hover:text-[#faf2e4]'
+                  }`}
+                >
+                  Матчи игрока ({selectedPlayerRooms.length})
+                </button>
+              </div>
+
+              {playerModalTab === 'finance' ? (
+                playerTxsLoading ? (
+                  <div className="py-6 text-center text-xs text-[#9c8467]">
+                    Загрузка операций…
+                  </div>
+                ) : playerTxsError ? (
+                  <div className="py-4 text-xs text-[#fca5a5]">{playerTxsError}</div>
+                ) : playerTxs.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-[#9c8467]">
+                    Финансовых операций пока нет.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#2a1c12] max-h-60 overflow-y-auto">
+                    {playerTxs.map((tx) => {
+                      const ts = extractAnyTimestampMs(tx.createdAt, tx.createdAtMs);
+                      return (
+                        <div
+                          key={tx.txId}
+                          className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[#faf2e4] truncate">
+                              {tx.description}
+                            </div>
+                            <div className="text-[11px] text-[#8d7458] font-mono-tabular">
+                              {formatDateTime(ts)}
+                              {tx.roomCode ? ` · Стол ${tx.roomCode}` : ''}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0 font-mono-tabular">
+                            <div
+                              className={`font-bold ${
+                                tx.signedDelta > 0
+                                  ? 'text-[#4ade80]'
+                                  : tx.signedDelta < 0
+                                  ? 'text-[#f87171]'
+                                  : 'text-[#cbb699]'
+                              }`}
+                            >
+                              {tx.signedDelta > 0
+                                ? `+${formatCoins(tx.signedDelta)}`
+                                : formatCoins(tx.signedDelta)}
+                            </div>
+                            {tx.balanceAfter !== null && tx.balanceAfter !== undefined && (
+                              <div className="text-[11px] text-[#9c8467]">
+                                Баланс: {formatCoins(tx.balanceAfter)}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )
+              ) : selectedPlayerRooms.length === 0 ? (
+                <div className="py-6 text-center text-xs text-[#9c8467]">
+                  Онлайн-матчей у этого игрока пока не найдено.
+                </div>
+              ) : (
+                <div className="divide-y divide-[#2a1c12] max-h-60 overflow-y-auto">
+                  {selectedPlayerRooms.map((r) => {
+                    const statusMeta = getRoomStatusLabel(r.status);
+                    const roomStake = r.stake ?? 0;
+                    return (
+                      <div
+                        key={r.roomCode}
+                        className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div>
+                          <div className="font-semibold text-[#faf2e4]">
+                            <span className="font-mono-tabular text-[#e5b869]">
+                              {r.roomCode}
+                            </span>{' '}
+                            · {r.mode === 'short' ? 'Короткие' : 'Длинные'} ·{' '}
+                            {roomStake > 0 ? `Ставка ${formatCoins(roomStake)}` : 'Бесплатный'}
+                          </div>
+                          <div className="text-[11px] text-[#bfa98a]">
+                            Счёт: Белые {r.scores.white} : {r.scores.black} Чёрные
+                          </div>
+                        </div>
+                        <span className={`font-semibold ${statusMeta.className}`}>
+                          {statusMeta.label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {spectatingRoomCode && (
+        <SpectatorBoardView
+          roomCode={spectatingRoomCode}
+          initialRoom={rooms.find((r) => r.roomCode === spectatingRoomCode) ?? null}
+          walletMap={walletMap}
+          defaultRakePercent={economyConfig.rakePercent}
+          onBackToAdmin={() => setSpectatingRoomCode(null)}
+        />
+      )}
+    </main>
+  );
+};

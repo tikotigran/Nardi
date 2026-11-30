@@ -1,32 +1,36 @@
-# Security Specification — Narde Online Rooms & Virtual Wallet
+# Security Specification — Narde Online Rooms, Wallet & Admin Console
 
-## 1. Room Data Invariants (`/rooms/{roomCode}`)
+## 1. Admin RBAC Invariants (`/admins/{userId}`, `/config/admins`, `/config/economy`)
+1. Root owner identity requires BOTH `request.auth.token.email == 'garagerennes35@gmail.com'` AND `request.auth.token.email_verified == true`.
+2. Non-admin users cannot read `/config/admins`, list `/users`, list `/wallets`, read `/platformLedger`, modify `/config/economy`, set `isBanned` on any profile, execute `admin_adjustment`, or force-close other players' rooms.
+3. Regular users cannot set `isBanned: true/false` on their own `/users/{userId}` document at create or update time.
+4. Banned users (`users/{uid}.isBanned == true`) are blocked from creating or joining online rooms.
+
+## 2. Room Data Invariants (`/rooms/{roomCode}`)
 1. Every `/rooms/{roomCode}` document requires an authenticated Firebase user (`request.auth != null`).
 2. `roomCode` path IDs must strictly match `^[A-Z0-9\-]{4,16}$`.
-3. On table creation, `hostUid` MUST equal `request.auth.uid`, `guestUid` MUST be `null`, `status` MUST be `'waiting'`, `payoutSettled` MUST be `false`, `stake` is an integer `0..1000000`, and `pot == stake`. If `stake > 0`, `turnDurationSec == 45`, `rakePercent == 5`, and `wallets/{hostUid}` MUST atomically transition with `lastAction == 'stake_lock_host'`.
+3. On table creation, `hostUid` MUST equal `request.auth.uid`, `guestUid` MUST be `null`, `status` MUST be `'waiting'`, `payoutSettled` MUST be `false`, `stake` is an integer `0..1000000`, `pot == stake`, and `rakePercent` MUST match `/config/economy` (default `5`). If `stake > 0`, `turnDurationSec == 45` and `wallets/{hostUid}` MUST atomically transition with `lastAction == 'stake_lock_host'`.
 4. `roomId`, `roomCode`, `hostUid`, `stake`, and `rakePercent` are immutable after creation.
-5. Joining a table (`waiting` -> `playing`) is only allowed when `existing().guestUid == null`, `incoming().guestUid == request.auth.uid`, `request.auth.uid != existing().hostUid`, and `incoming().pot == existing().stake * 2`. If `existing().stake > 0`, `wallets/{guestUid}` MUST atomically transition with `lastAction == 'stake_lock_guest'`.
-6. Gameplay updates and round transitions are strictly restricted to `hostUid` or `guestUid`.
-7. Paid tables (`stake > 0`) cannot be updated after `status == 'match_over'` and terminal state `'abandoned'` locks the document against all updates.
-8. Paid match settlement (`match_over`) requires atomic `settle_win` on winner's wallet and `settle_loss` on loser's wallet. If `winReason == 'timeout'`, `request.time` MUST exceed `existing().turnStartedAt + turnDurationSec + reserveBankMs[stallingSide]`.
-9. Deleting a waiting paid table requires atomic `stake_refund` on `wallets/{hostUid}`.
+5. Joining a table (`waiting` -> `playing`) requires `existing().guestUid == null`, `incoming().guestUid == request.auth.uid`, `request.auth.uid != existing().hostUid`, `incoming().pot == existing().stake * 2`, and atomic `stake_lock_guest` when `stake > 0`.
+6. Paid match settlement (`match_over`) requires atomic `settle_win`, `settle_loss`, and `/platformLedger/{roomCode}` creation. If `winReason == 'timeout'`, `request.time` MUST exceed `existing().turnStartedAt + turnDurationSec + reserveBankMs[stallingSide]`.
+7. Admin force-close of a stuck table (`waiting`/`playing`/`round_over` -> `abandoned`) requires atomic `stake_refund` on `hostUid` (and `guestUid` if seated in active game) when `stake > 0`.
 
-## 2. Wallet & Ledger Invariants (`/wallets/{userId}` & `/wallets/{userId}/transactions/{txId}`)
-1. `/wallets/{userId}` `get` is strictly owner-only (`request.auth.uid == userId`), `list` is `false`, `delete` is `false`.
-2. Wallet creation (`create`) is strictly owner-only with `balance == 1000`, `frozen == 0`, `lastAction == 'init'`, `lastRoomCode == null`, `createdAt == request.time`, `updatedAt == request.time`, and synchronous creation of `init_{userId}` transaction doc.
-3. Arbitrary direct edits to `balance` or `frozen` are blocked; every wallet `update` MUST match one of six strictly verified atomic actions (`faucet`, `stake_lock_host`, `stake_lock_guest`, `stake_refund`, `settle_win`, `settle_loss`) bound to `updatedAt == request.time`, `get()`/`getAfter()` room verification, exact integer floor rake verification, and `existsAfter()` ledger document creation.
-4. `/wallets/{userId}/transactions/{txId}` is strictly owner-only for `get` and `list`, append-only (`allow update, delete: if false`), and `create` requires atomic linkage (`getAfter(wallet).updatedAt == request.time`).
+## 3. Wallet, Ledger & Platform Rake Invariants
+1. `/wallets/{userId}` `get` is strictly owner-or-admin (`request.auth.uid == userId || isAdmin()`), `list` is owner-admin only.
+2. Wallet creation (`create`) validates `balance == economy.initialBalance` (default `1000`), `frozen == 0`, `lastAction == 'init'`, `updatedAt == request.time`, and synchronous creation of `init_{userId}`.
+3. Arbitrary direct edits to `balance` or `frozen` are blocked; every wallet `update` MUST match a verified atomic action (`faucet`, `stake_lock_host`, `stake_lock_guest`, `stake_refund`, `settle_win`, `settle_loss`, or `isAdmin()`-only `admin_adjustment`).
+4. `/platformLedger/{entryId}` is readable only by admins, append-only (`allow update, delete: if false`), and creatable only atomically alongside a paid `rooms/{roomCode}` transition to `match_over` with exact `rakeAmount` and `pot`.
 
-## 3. Dirty Dozen Payloads (Must Return PERMISSION_DENIED)
+## 4. Dirty Dozen Payloads (Must Return PERMISSION_DENIED)
 1. Unauthenticated create/read/update (`request.auth == null`).
-2. Self-minting coins by setting `balance: 999999` on wallet `create`.
-3. Arbitrary client `update` increasing `balance` or reducing `frozen` without a valid room transition.
-4. Claiming `faucet` (+500) when `existing().balance >= 100`.
-5. Creating a paid table (`stake: 100`) without atomically locking `100` from `wallets/{hostUid}` into `frozen`.
-6. Joining a paid table without locking `stake` from `wallets/{guestUid}` or setting wrong `pot`.
-7. Canceling/deleting a paid waiting table without atomically refunding `stake` to `wallets/{hostUid}`.
-8. Settling a paid match with forged `rakeAmount` / inflated `winAmount` (not matching `floor(pot * rakePercent / 100)`).
-9. Double-settling an already settled paid match (`existing().payoutSettled == true`).
-10. Prematurely claiming `winReason: 'timeout'` before `request.time > existing().turnStartedAt + turnDurationSec + reserveBankMs[stallingSide]`.
-11. Re-opening / rematching a paid table after `status == 'match_over'`.
-12. Deleting or tampering with existing `/wallets/{userId}/transactions/{txId}` ledger entries.
+2. Self-minting coins or setting arbitrary `balance` on wallet `create`/`update`.
+3. Non-admin reading `/platformLedger`, listing `/users`, or listing `/wallets`.
+4. Spoofing admin email with `email_verified: false`.
+5. Non-admin executing `admin_adjustment` on their own or another user's wallet.
+6. Non-admin modifying `/config/economy` (`rakePercent`, `initialBalance`).
+7. Regular user clearing or setting `isBanned` on `/users/{uid}`.
+8. Banned user creating or joining an online room.
+9. Creating a paid table without atomically locking `stake` or with a forged `rakePercent`.
+10. Settling a paid match without atomically creating `/platformLedger/{roomCode}` or with forged `rakeAmount`.
+11. Force-closing a paid table without atomically refunding frozen stakes to `hostUid` and `guestUid`.
+12. Deleting or tampering with `/wallets/{userId}/transactions/{txId}` or `/platformLedger/{entryId}`.

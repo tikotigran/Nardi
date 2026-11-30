@@ -1,0 +1,632 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Coins,
+  Clock,
+  Dices,
+  Eye,
+  History,
+  ShieldCheck,
+  Wallet,
+} from 'lucide-react';
+import { Player, WalletDoc } from '../game/types';
+import {
+  FirestoreRoomDoc,
+  subscribeToOnlineRoom,
+} from '../services/onlineRoomService';
+import {
+  SpectatorFeedEvent,
+  SpectatorSideInfo,
+  buildSpectatorEventsFromSnapshot,
+  computeSpectatorMatchTelemetry,
+  getSideLabelRu,
+} from '../services/spectatorLogic';
+import { formatCoins } from '../services/walletLogic';
+import { AvatarDisplay } from './AvatarDisplay';
+import { BackgammonBoard } from './BackgammonBoard';
+
+interface SpectatorBoardViewProps {
+  roomCode: string;
+  initialRoom: FirestoreRoomDoc | null;
+  walletMap: Record<string, WalletDoc>;
+  defaultRakePercent: number;
+  onBackToAdmin: () => void;
+}
+
+const NOOP = () => {};
+const EMPTY_LEGAL_STEPS: never[] = [];
+const EMPTY_MOVE_OPTIONS: never[] = [];
+
+function formatEventTime(ms: number): string {
+  try {
+    return new Date(ms).toLocaleTimeString('ru-RU', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    return '--:--:--';
+  }
+}
+
+function getRoomStatusBadge(status: FirestoreRoomDoc['status']): {
+  label: string;
+  colorClass: string;
+} {
+  switch (status) {
+    case 'waiting':
+      return { label: 'Ожидание игрока', colorClass: 'text-[#e5b869]' };
+    case 'playing':
+      return { label: 'Матч в прямом эфире', colorClass: 'text-[#86efac]' };
+    case 'round_over':
+      return { label: 'Пауза между раундами', colorClass: 'text-[#93c5fd]' };
+    case 'match_over':
+      return { label: 'Матч завершён', colorClass: 'text-[#d8c7ae]' };
+    case 'abandoned':
+      return { label: 'Стол закрыт', colorClass: 'text-[#f87171]' };
+    case 'cancelled':
+      return { label: 'Отменён админом', colorClass: 'text-[#f87171]' };
+  }
+}
+
+function formatReadOnlyTurnStatus(room: FirestoreRoomDoc): string {
+  if (room.status === 'waiting') {
+    return 'Ожидание подключения второго игрока к столу…';
+  }
+  if (room.status === 'abandoned' || room.status === 'cancelled') {
+    return 'Стол закрыт — партия остановлена.';
+  }
+  if (room.status === 'round_over' && room.lastRoundResult) {
+    const winnerLabel = getSideLabelRu(room.lastRoundResult.winner);
+    return `Раунд ${room.lastRoundResult.roundNumber} завершён: победили ${winnerLabel} (+${room.lastRoundResult.pointsAwarded} очк.).`;
+  }
+  if (room.status === 'match_over') {
+    const winnerLabel =
+      room.scores.white >= room.scores.black ? 'Белые' : 'Чёрные';
+    return `Матч завершён со счётом ${room.scores.white}:${room.scores.black}. Победили ${winnerLabel}.`;
+  }
+
+  const b = room.boardState;
+  const activeLabel = getSideLabelRu(b.currentPlayer);
+  if (b.turnPhase === 'opening_roll') {
+    const w = b.openingRoll?.whiteDie;
+    const bl = b.openingRoll?.blackDie;
+    if (b.openingRoll?.isTie) {
+      return `Жребий первого хода: ничья (${w}–${bl}), ожидание переброса`;
+    }
+    return `Жребий первого хода · Белые: ${w ?? '—'}, Чёрные: ${bl ?? '—'}`;
+  }
+  if (b.turnPhase === 'waiting_roll') {
+    return `Ход: ${activeLabel} — ожидание броска кубиков`;
+  }
+  if (b.turnPhase === 'no_moves') {
+    return `Ход: ${activeLabel} — нет доступных ходов`;
+  }
+  if (b.dice) {
+    return `Ход: ${activeLabel} · Кубики: ${b.dice[0]}–${b.dice[1]}`;
+  }
+  return `Ход: ${activeLabel}`;
+}
+
+export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
+  roomCode,
+  initialRoom,
+  walletMap,
+  defaultRakePercent,
+  onBackToAdmin,
+}) => {
+  const [room, setRoom] = useState<FirestoreRoomDoc | null>(initialRoom);
+  const [roomDeleted, setRoomDeleted] = useState(false);
+  const [streamError, setStreamError] = useState<string | null>(null);
+  const [perspectiveSide, setPerspectiveSide] = useState<Player>('white');
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [feed, setFeed] = useState<SpectatorFeedEvent[]>(() =>
+    initialRoom ? buildSpectatorEventsFromSnapshot(null, initialRoom, Date.now(), 0) : []
+  );
+
+  const prevRoomRef = useRef<FirestoreRoomDoc | null>(initialRoom);
+  const seqRef = useRef<number>(feed.length);
+
+  // Close on Escape key
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onBackToAdmin();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [onBackToAdmin]);
+
+  // 1-second timer tick for live turn & reserve countdowns
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Read-only real-time onSnapshot subscription to rooms/{roomCode}
+  useEffect(() => {
+    setStreamError(null);
+    setRoomDeleted(false);
+
+    const unsubscribe = subscribeToOnlineRoom(
+      roomCode,
+      (nextDoc) => {
+        if (!nextDoc) {
+          setRoomDeleted(true);
+          setFeed((prev) => {
+            const event: SpectatorFeedEvent = {
+              id: `${roomCode}-deleted-${Date.now()}`,
+              timestampMs: Date.now(),
+              kind: 'status',
+              text: 'Стол был удалён или отменён до начала партии',
+            };
+            return [event, ...prev].slice(0, 40);
+          });
+          return;
+        }
+
+        const newEvents = buildSpectatorEventsFromSnapshot(
+          prevRoomRef.current,
+          nextDoc,
+          Date.now(),
+          seqRef.current
+        );
+        seqRef.current += newEvents.length;
+        prevRoomRef.current = nextDoc;
+        setRoom(nextDoc);
+        setRoomDeleted(false);
+
+        if (newEvents.length > 0) {
+          setFeed((prev) => [...[...newEvents].reverse(), ...prev].slice(0, 40));
+        }
+      },
+      (err) => {
+        setStreamError(err.message || 'Ошибка подписки на стол.');
+      }
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, [roomCode]);
+
+  const telemetry = useMemo(() => {
+    if (!room) return null;
+    return computeSpectatorMatchTelemetry(
+      room,
+      walletMap,
+      defaultRakePercent,
+      nowMs
+    );
+  }, [defaultRakePercent, nowMs, room, walletMap]);
+
+  const renderPlayerCard = (info: SpectatorSideInfo) => {
+    const isWhite = info.side === 'white';
+    const sideLabel = isWhite ? 'Белые' : 'Чёрные';
+    const turnLeft = telemetry?.timer.turnSecondsLeft;
+    const reserveLeft = telemetry?.timer.reserveSecondsLeft[info.side] ?? 0;
+    const showInReserve = info.isOnClock && telemetry?.timer.inReserve;
+
+    return (
+      <div
+        key={info.side}
+        data-testid={`spectator-player-${info.side}`}
+        className={`rounded-xl border p-3 transition-colors ${
+          info.isOnClock || info.isActiveTurn
+            ? 'border-[#d4a359] bg-[#24170e]'
+            : 'border-[#4a311e] bg-[#1a110b]'
+        }`}
+      >
+        <div className="flex items-start justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AvatarDisplay
+              avatar={info.player.avatar}
+              name={info.player.name}
+              size="sm"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                    isWhite
+                      ? 'bg-[#f4ebd9] border border-[#a88e67]'
+                      : 'bg-[#1a1310] border border-[#725b4c]'
+                  }`}
+                />
+                <span className="font-semibold text-sm text-[#faf2e4] truncate">
+                  {info.isJoined ? info.player.name : 'Ожидание игрока…'}
+                </span>
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[#bfa98a]">
+                <span>{sideLabel}</span>
+                <span className="font-mono-tabular text-[#e5b869] font-semibold">
+                  ★ {info.player.rating}
+                </span>
+                {(info.isOnClock || info.isActiveTurn) && (
+                  <span className="text-[#86efac] font-semibold">
+                    Ходит сейчас
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="text-right shrink-0">
+            <div className="text-[10px] uppercase tracking-wider text-[#9c8467]">
+              Счёт
+            </div>
+            <div
+              className="font-mono-tabular text-lg font-bold text-[#faf2e4] leading-tight"
+              data-testid={`spectator-score-${info.side}`}
+            >
+              {info.score}
+              <span className="text-xs font-normal text-[#8d7458]">
+                /{telemetry?.targetScore ?? 1}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-2.5 pt-2.5 border-t border-[#342215] grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+          <div className="flex items-center justify-between gap-1 text-[#bfa98a]">
+            <span className="inline-flex items-center gap-1 truncate">
+              <Wallet className="w-3 h-3 text-[#d4a359] shrink-0" />
+              <span>Баланс:</span>
+            </span>
+            <span
+              className="font-mono-tabular font-semibold text-[#faf2e4] whitespace-nowrap"
+              data-testid={`spectator-balance-${info.side}`}
+            >
+              {info.availableBalance !== null
+                ? formatCoins(info.availableBalance)
+                : '—'}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-1 text-[#bfa98a]">
+            <span>В ставках:</span>
+            <span className="font-mono-tabular font-semibold text-[#e5b869] whitespace-nowrap">
+              {info.frozenBalance !== null
+                ? formatCoins(info.frozenBalance)
+                : '—'}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-1 text-[#bfa98a]">
+            <span>Сброшено:</span>
+            <span className="font-mono-tabular font-semibold text-[#dfd1bc]">
+              {info.borneOff}/15
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-1 text-[#bfa98a]">
+            <span>Очки до дома:</span>
+            <span className="font-mono-tabular font-semibold text-[#dfd1bc]">
+              {info.pipCount}
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-2 pt-2 border-t border-[#2d1d12] flex items-center justify-between gap-2 text-[11px]">
+          <span className="inline-flex items-center gap-1 text-[#bfa98a]">
+            <Clock className="w-3 h-3 text-[#d4a359]" />
+            <span>
+              {info.isOnClock
+                ? showInReserve
+                  ? 'Идёт резерв'
+                  : 'Осталось на ход'
+                : 'Таймер хода'}
+            </span>
+          </span>
+          <div className="flex items-center gap-2.5 font-mono-tabular">
+            <span
+              data-testid={`spectator-turn-timer-${info.side}`}
+              className={`font-bold ${
+                info.isOnClock
+                  ? showInReserve
+                    ? 'text-[#f87171]'
+                    : (turnLeft ?? 45) <= 10
+                    ? 'text-[#fbbf24]'
+                    : 'text-[#86efac]'
+                  : 'text-[#7c644c]'
+              }`}
+            >
+              {info.isOnClock && turnLeft !== null ? `${turnLeft}с` : '—'}
+            </span>
+            {(telemetry?.stake ?? 0) > 0 && (
+              <span
+                data-testid={`spectator-reserve-timer-${info.side}`}
+                className={`text-[11px] ${
+                  showInReserve
+                    ? 'text-[#f87171] font-bold'
+                    : 'text-[#bfa98a]'
+                }`}
+              >
+                резерв {reserveLeft}с
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const statusMeta = room ? getRoomStatusBadge(room.status) : null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-[#120b07] text-[#f4ead8] flex flex-col overflow-y-auto lg:overflow-hidden"
+      data-testid="spectator-board-view"
+    >
+      {/* Top Administrator Spectator Bar */}
+      <header className="shrink-0 border-b border-[#4a311e] bg-[#1a110b] px-3 sm:px-5 py-2.5">
+        <div className="max-w-[1320px] mx-auto flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#d4a359]/60 bg-[#2a1b10] text-[#f3d193] font-semibold text-xs whitespace-nowrap">
+              <Eye className="w-4 h-4 text-[#e5b869] shrink-0" />
+              <ShieldCheck className="w-4 h-4 text-[#e5b869] shrink-0" />
+              <span>Режим наблюдателя (Администратор)</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#bfa98a] min-w-0">
+              <span className="font-mono-tabular font-bold text-[#faf2e4]">
+                Стол {roomCode}
+              </span>
+              {room && (
+                <>
+                  <span>·</span>
+                  <span>
+                    {room.mode === 'short' ? 'Короткие нарды' : 'Длинные нарды'}
+                  </span>
+                  <span>·</span>
+                  <span>
+                    {room.targetScore === 1 ? '1 игра' : `До ${room.targetScore} побед`}
+                  </span>
+                  <span>·</span>
+                  <span className="font-mono-tabular">Раунд {room.roundNumber}</span>
+                  {statusMeta && (
+                    <>
+                      <span>·</span>
+                      <span className={`font-semibold ${statusMeta.colorClass}`}>
+                        {statusMeta.label}
+                      </span>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Perspective Switch */}
+            <div
+              className="inline-flex items-center p-0.5 rounded-lg bg-[#120b07] border border-[#3d2818]"
+              role="group"
+              aria-label="Ориентация доски"
+            >
+              <button
+                type="button"
+                onClick={() => setPerspectiveSide('white')}
+                data-testid="spectator-perspective-white"
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  perspectiveSide === 'white'
+                    ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                    : 'text-[#bfa98a] hover:text-[#faf2e4] border border-transparent'
+                }`}
+              >
+                Вид от Белых
+              </button>
+              <button
+                type="button"
+                onClick={() => setPerspectiveSide('black')}
+                data-testid="spectator-perspective-black"
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  perspectiveSide === 'black'
+                    ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                    : 'text-[#bfa98a] hover:text-[#faf2e4] border border-transparent'
+                }`}
+              >
+                Вид от Чёрных
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={onBackToAdmin}
+              data-testid="spectator-back-btn"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[#5a3b22] bg-[#2a1b10] hover:bg-[#382416] text-xs font-semibold text-[#faf2e4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Вернуться в админ-панель</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 min-h-0 max-w-[1320px] w-full mx-auto p-3 sm:p-4 flex flex-col lg:flex-row gap-3.5">
+        {/* Left Telemetry & Feed Sidebar */}
+        <aside className="w-full lg:w-[360px] shrink-0 flex flex-col gap-3 lg:min-h-0">
+          {telemetry && (
+            <>
+              {/* Economy Summary */}
+              <section
+                className="rounded-xl border border-[#4a311e] bg-[#1a110b] p-3"
+                data-testid="spectator-economy-panel"
+              >
+                <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#342215]">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#d4a359]">
+                    <Coins className="w-3.5 h-3.5" />
+                    <span>Экономика стола</span>
+                  </span>
+                  <span className="text-[11px] font-mono-tabular text-[#bfa98a]">
+                    Ход {telemetry.turnDurationSec}с
+                    {telemetry.stake > 0 ? ' + резерв 90с' : ''}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#9c8467]">
+                      Ставка
+                    </div>
+                    <div className="font-mono-tabular font-bold text-[#faf2e4]">
+                      {telemetry.stake > 0
+                        ? formatCoins(telemetry.stake)
+                        : 'Бесплатный'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#9c8467]">
+                      Общий банк
+                    </div>
+                    <div className="font-mono-tabular font-bold text-[#e5b869]">
+                      {telemetry.stake > 0 ? formatCoins(telemetry.pot) : '0 🪙'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#9c8467]">
+                      Комиссия ({telemetry.rakePercent}%)
+                    </div>
+                    <div className="font-mono-tabular font-bold text-[#86efac]">
+                      {telemetry.stake > 0
+                        ? formatCoins(telemetry.rakeAmount)
+                        : '0 🪙'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#9c8467]">
+                      Выплата победителю
+                    </div>
+                    <div className="font-mono-tabular font-bold text-[#faf2e4]">
+                      {telemetry.stake > 0
+                        ? formatCoins(telemetry.winAmount)
+                        : 'Без ставки'}
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Players Cards (White & Black) */}
+              {renderPlayerCard(telemetry.white)}
+              {renderPlayerCard(telemetry.black)}
+            </>
+          )}
+
+          {/* Live Move Feed */}
+          <section
+            className="rounded-xl border border-[#4a311e] bg-[#1a110b] p-3 flex-1 min-h-[160px] flex flex-col overflow-hidden"
+            data-testid="spectator-move-feed"
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#342215] shrink-0">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#faf2e4]">
+                <History className="w-3.5 h-3.5 text-[#d4a359]" />
+                <span>Лента последних ходов</span>
+              </span>
+              <span className="font-mono-tabular text-[11px] text-[#8d7458]">
+                {feed.length}
+              </span>
+            </div>
+
+            {feed.length === 0 ? (
+              <div className="flex-1 flex items-center justify-center text-xs text-[#8d7458] py-4">
+                Ожидание событий партии…
+              </div>
+            ) : (
+              <ul className="flex-1 overflow-y-auto space-y-1.5 pr-1 text-xs">
+                {feed.map((ev) => (
+                  <li
+                    key={ev.id}
+                    className="flex items-baseline justify-between gap-2 py-1 border-b border-[#271910] last:border-b-0"
+                  >
+                    <span
+                      className={
+                        ev.kind === 'match_end' || ev.kind === 'round_end'
+                          ? 'text-[#86efac] font-semibold'
+                          : ev.kind === 'no_moves'
+                          ? 'text-[#fca5a5]'
+                          : ev.kind === 'roll'
+                          ? 'text-[#e5b869]'
+                          : 'text-[#e8dac3]'
+                      }
+                    >
+                      {ev.text}
+                    </span>
+                    <span className="font-mono-tabular text-[10px] text-[#7c644c] shrink-0">
+                      {formatEventTime(ev.timestampMs)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </aside>
+
+        {/* Right Read-Only Live Board */}
+        <section className="flex-1 min-w-0 min-h-0 flex flex-col items-center justify-between gap-2.5">
+          {streamError && (
+            <div className="w-full max-w-[820px] rounded-xl border border-[#74342d] bg-[#2a1412] px-4 py-2.5 text-xs text-[#fca5a5] flex items-center gap-2 shrink-0">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{streamError}</span>
+            </div>
+          )}
+
+          {roomDeleted && (
+            <div className="w-full max-w-[820px] rounded-xl border border-[#6b4827] bg-[#24180d] px-4 py-2.5 text-xs text-[#f3d193] flex items-center justify-between gap-3 shrink-0">
+              <span>Стол больше не существует в базе (отменён или удалён).</span>
+              <button
+                type="button"
+                onClick={onBackToAdmin}
+                className="underline font-semibold text-[#faf2e4] hover:text-[#e5b869] whitespace-nowrap cursor-pointer"
+              >
+                Закрыть просмотр
+              </button>
+            </div>
+          )}
+
+          {room ? (
+            <>
+              <BackgammonBoard
+                state={room.boardState}
+                viewerSide={perspectiveSide}
+                legalSteps={EMPTY_LEGAL_STEPS}
+                moveOptionsForSelected={EMPTY_MOVE_OPTIONS}
+                selectedSource={null}
+                isHumanTurn={false}
+                diceRolling={false}
+                canClickBoardToRoll={false}
+                onSelectSource={NOOP}
+                onExecuteOption={NOOP}
+                onBoardRoll={NOOP}
+              />
+
+              {/* Strictly Read-Only Status Footer (Zero Interactive Match Controls) */}
+              <div
+                className="w-full max-w-[820px] shrink-0 rounded-xl border border-[#49301d] bg-[#1b120c] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                data-testid="spectator-status-bar"
+              >
+                <div className="flex items-center gap-2 min-w-0 text-[#dfd1bc]">
+                  <Dices className="w-4 h-4 text-[#d4a359] shrink-0" />
+                  <span className="font-medium truncate">
+                    {formatReadOnlyTurnStatus(room)}
+                  </span>
+                </div>
+                <span className="text-[11px] text-[#9c8467] whitespace-nowrap">
+                  Только просмотр · вмешательство заблокировано
+                </span>
+              </div>
+            </>
+          ) : (
+            <div className="flex-1 w-full max-w-[820px] rounded-2xl border border-[#4a311e] bg-[#1a110b] flex items-center justify-center p-8 text-sm text-[#bfa98a]">
+              Подключение к трансляции стола {roomCode}…
+            </div>
+          )}
+        </section>
+      </main>
+    </div>
+  );
+};

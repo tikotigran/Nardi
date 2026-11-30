@@ -10,6 +10,7 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  EconomyConfigDoc,
   LobbyTransportKind,
   WalletDoc,
   WalletTransactionDoc,
@@ -24,6 +25,81 @@ import {
   calculateMatchSettlement,
   formatCoins,
 } from './walletLogic';
+
+const LOCAL_ECONOMY_KEY = 'narde_economy_config_v1';
+
+export function readLocalEconomyConfig(): EconomyConfigDoc {
+  const fallback: EconomyConfigDoc = {
+    rakePercent: DEFAULT_RAKE_PERCENT,
+    initialBalance: INITIAL_WALLET_BALANCE,
+    faucetThreshold: FAUCET_THRESHOLD,
+    faucetAmount: FAUCET_AMOUNT,
+  };
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_ECONOMY_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<EconomyConfigDoc>;
+    return {
+      rakePercent:
+        typeof parsed.rakePercent === 'number' && Number.isFinite(parsed.rakePercent)
+          ? Math.max(0, Math.min(30, Math.round(parsed.rakePercent)))
+          : fallback.rakePercent,
+      initialBalance:
+        typeof parsed.initialBalance === 'number' && Number.isFinite(parsed.initialBalance)
+          ? Math.max(0, Math.min(100_000, Math.round(parsed.initialBalance)))
+          : fallback.initialBalance,
+      faucetThreshold:
+        typeof parsed.faucetThreshold === 'number' && Number.isFinite(parsed.faucetThreshold)
+          ? Math.max(0, Math.min(10_000, Math.round(parsed.faucetThreshold)))
+          : fallback.faucetThreshold,
+      faucetAmount:
+        typeof parsed.faucetAmount === 'number' && Number.isFinite(parsed.faucetAmount)
+          ? Math.max(0, Math.min(50_000, Math.round(parsed.faucetAmount)))
+          : fallback.faucetAmount,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+async function resolveEconomyConfigForWallet(
+  transport: LobbyTransportKind,
+  override?: EconomyConfigDoc
+): Promise<EconomyConfigDoc> {
+  if (override) return override;
+  if (transport !== 'firebase') {
+    return readLocalEconomyConfig();
+  }
+  try {
+    const snap = await getDoc(doc(db, 'config', 'economy'));
+    if (snap.exists()) {
+      const data = snap.data() as Partial<EconomyConfigDoc>;
+      return {
+        rakePercent:
+          typeof data.rakePercent === 'number' ? data.rakePercent : DEFAULT_RAKE_PERCENT,
+        initialBalance:
+          typeof data.initialBalance === 'number'
+            ? data.initialBalance
+            : INITIAL_WALLET_BALANCE,
+        faucetThreshold:
+          typeof data.faucetThreshold === 'number'
+            ? data.faucetThreshold
+            : FAUCET_THRESHOLD,
+        faucetAmount:
+          typeof data.faucetAmount === 'number' ? data.faucetAmount : FAUCET_AMOUNT,
+      };
+    }
+  } catch {
+    // Fallback to defaults if config doc missing
+  }
+  return {
+    rakePercent: DEFAULT_RAKE_PERCENT,
+    initialBalance: INITIAL_WALLET_BALANCE,
+    faucetThreshold: FAUCET_THRESHOLD,
+    faucetAmount: FAUCET_AMOUNT,
+  };
+}
 
 const LOCAL_WALLETS_KEY = 'narde_wallets_v1';
 const LOCAL_WALLET_TXS_KEY = 'narde_wallet_txs_v1';
@@ -94,10 +170,14 @@ export function writeLocalTxMap(map: Record<string, WalletTransactionDoc[]>): vo
   }
 }
 
-export function createInitialWalletDoc(uid: string, nowMs: number = Date.now()): WalletDoc {
+export function createInitialWalletDoc(
+  uid: string,
+  nowMs: number = Date.now(),
+  initialBalance: number = INITIAL_WALLET_BALANCE
+): WalletDoc {
   return {
     uid,
-    balance: INITIAL_WALLET_BALANCE,
+    balance: initialBalance,
     frozen: 0,
     lastRoomCode: null,
     lastTxId: `init_${uid}`,
@@ -108,19 +188,20 @@ export function createInitialWalletDoc(uid: string, nowMs: number = Date.now()):
 
 export function createInitialBonusTx(
   uid: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  initialBalance: number = INITIAL_WALLET_BALANCE
 ): WalletTransactionDoc {
   return {
     txId: `init_${uid}`,
     uid,
     type: 'initial_bonus',
-    amount: INITIAL_WALLET_BALANCE,
-    signedDelta: INITIAL_WALLET_BALANCE,
+    amount: initialBalance,
+    signedDelta: initialBalance,
     roomCode: null,
     stake: 0,
     pot: 0,
     rakeAmount: 0,
-    balanceAfter: INITIAL_WALLET_BALANCE,
+    balanceAfter: initialBalance,
     description: 'Стартовый баланс игрока',
     createdAtMs: nowMs,
   };
@@ -143,15 +224,21 @@ function appendLocalTx(
 
 export function ensureLocalWalletInStorage(
   uid: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  initialBalance?: number
 ): WalletDoc {
   const wallets = readLocalWalletMap();
   if (wallets[uid]) {
     return wallets[uid];
   }
-  const initial = createInitialWalletDoc(uid, nowMs);
+  const startBal = initialBalance ?? readLocalEconomyConfig().initialBalance;
+  const initial = createInitialWalletDoc(uid, nowMs, startBal);
   const txs = readLocalTxMap();
-  const nextTxs = appendLocalTx(txs, uid, createInitialBonusTx(uid, nowMs));
+  const nextTxs = appendLocalTx(
+    txs,
+    uid,
+    createInitialBonusTx(uid, nowMs, startBal)
+  );
   writeLocalWalletMap({ ...wallets, [uid]: initial });
   writeLocalTxMap(nextTxs);
   return initial;
@@ -397,12 +484,15 @@ function buildFirebaseTxPayload(params: {
 
 export async function ensureWalletInitialized(
   transport: LobbyTransportKind,
-  uid: string
+  uid: string,
+  economyConfig?: EconomyConfigDoc
 ): Promise<WalletDoc> {
+  const resolvedConfig = await resolveEconomyConfigForWallet(transport, economyConfig);
   if (transport !== 'firebase') {
-    return ensureLocalWalletInStorage(uid);
+    return ensureLocalWalletInStorage(uid, Date.now(), resolvedConfig.initialBalance);
   }
 
+  const startBalance = resolvedConfig.initialBalance;
   const walletPath = `wallets/${uid}`;
   const walletRef = doc(db, 'wallets', uid);
   const initTxId = `init_${uid}`;
@@ -417,7 +507,7 @@ export async function ensureWalletInitialized(
 
       const walletPayload = {
         uid,
-        balance: INITIAL_WALLET_BALANCE,
+        balance: startBalance,
         frozen: 0,
         lastRoomCode: null,
         lastTxId: initTxId,
@@ -430,13 +520,13 @@ export async function ensureWalletInitialized(
         txId: initTxId,
         uid,
         type: 'initial_bonus',
-        amount: INITIAL_WALLET_BALANCE,
-        signedDelta: INITIAL_WALLET_BALANCE,
+        amount: startBalance,
+        signedDelta: startBalance,
         roomCode: null,
         stake: 0,
         pot: 0,
         rakeAmount: 0,
-        balanceAfter: INITIAL_WALLET_BALANCE,
+        balanceAfter: startBalance,
         description: 'Стартовый баланс игрока',
       });
 
@@ -445,7 +535,7 @@ export async function ensureWalletInitialized(
 
       return {
         uid,
-        balance: INITIAL_WALLET_BALANCE,
+        balance: startBalance,
         frozen: 0,
         lastRoomCode: null,
         lastTxId: initTxId,
@@ -613,20 +703,25 @@ export function subscribeToWalletTransactions(
 
 export async function claimTestFaucet(
   transport: LobbyTransportKind,
-  uid: string
+  uid: string,
+  economyConfig?: EconomyConfigDoc
 ): Promise<WalletDoc> {
+  const cfg = await resolveEconomyConfigForWallet(transport, economyConfig);
+  const threshold = cfg.faucetThreshold;
+  const amount = cfg.faucetAmount;
+
   if (transport !== 'firebase') {
     const nowMs = Date.now();
-    const current = ensureLocalWalletInStorage(uid, nowMs);
-    if (current.balance >= FAUCET_THRESHOLD) {
+    const current = ensureLocalWalletInStorage(uid, nowMs, cfg.initialBalance);
+    if (current.balance >= threshold) {
       throw new Error(
-        `Тестовое пополнение доступно только при балансе ниже ${FAUCET_THRESHOLD} монет.`
+        `Тестовое пополнение доступно только при балансе ниже ${threshold} монет.`
       );
     }
     const txId = `faucet_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
     const nextWallet: WalletDoc = {
       ...current,
-      balance: current.balance + FAUCET_AMOUNT,
+      balance: current.balance + amount,
       lastRoomCode: null,
       lastTxId: txId,
       lastAction: 'faucet',
@@ -640,14 +735,14 @@ export async function claimTestFaucet(
         txId,
         uid,
         type: 'faucet',
-        amount: FAUCET_AMOUNT,
-        signedDelta: FAUCET_AMOUNT,
+        amount,
+        signedDelta: amount,
         roomCode: null,
         stake: 0,
         pot: 0,
         rakeAmount: 0,
         balanceAfter: nextWallet.balance,
-        description: 'Тестовое пополнение баланса (+500)',
+        description: `Тестовое пополнение баланса (+${amount})`,
         createdAtMs: nowMs,
       })
     );
@@ -664,12 +759,12 @@ export async function claimTestFaucet(
         throw new Error('Кошелёк ещё не создан.');
       }
       const current = snap.data() as WalletDoc;
-      if (current.balance >= FAUCET_THRESHOLD) {
+      if (current.balance >= threshold) {
         throw new Error(
-          `Тестовое пополнение доступно только при балансе ниже ${FAUCET_THRESHOLD} монет.`
+          `Тестовое пополнение доступно только при балансе ниже ${threshold} монет.`
         );
       }
-      const nextBalance = current.balance + FAUCET_AMOUNT;
+      const nextBalance = current.balance + amount;
       const txId = `faucet_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const txRef = doc(db, 'wallets', uid, 'transactions', txId);
 
@@ -687,14 +782,14 @@ export async function claimTestFaucet(
           txId,
           uid,
           type: 'faucet',
-          amount: FAUCET_AMOUNT,
-          signedDelta: FAUCET_AMOUNT,
+          amount,
+          signedDelta: amount,
           roomCode: null,
           stake: 0,
           pot: 0,
           rakeAmount: 0,
           balanceAfter: nextBalance,
-          description: 'Тестовое пополнение баланса (+500)',
+          description: `Тестовое пополнение баланса (+${amount})`,
         })
       );
 

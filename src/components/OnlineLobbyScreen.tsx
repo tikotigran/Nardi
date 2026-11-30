@@ -10,6 +10,7 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  ShieldCheck,
   UserCog,
   Users,
   Wallet,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   AIDifficulty,
+  EconomyConfigDoc,
   GameConfig,
   GameMode,
   LobbyModeFilter,
@@ -42,6 +44,8 @@ interface OnlineLobbyScreenProps {
   wallet: WalletDoc;
   authUser: User | null;
   authError: string | null;
+  isAdmin?: boolean;
+  economyConfig?: EconomyConfigDoc;
   transport: LobbyTransportKind;
   currentActorId: string;
   tables: OnlineTableDoc[];
@@ -52,6 +56,7 @@ interface OnlineLobbyScreenProps {
   defaultConfig: GameConfig;
   onOpenAccount: () => void;
   onOpenWallet: () => void;
+  onOpenAdmin?: () => void;
   onOpenAuth: () => void;
   onSignOutGoogle: () => Promise<void>;
   onOpenRules: () => void;
@@ -101,6 +106,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   wallet,
   authUser,
   authError,
+  isAdmin = false,
+  economyConfig,
   transport,
   currentActorId,
   tables,
@@ -111,6 +118,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   defaultConfig,
   onOpenAccount,
   onOpenWallet,
+  onOpenAdmin,
   onOpenAuth,
   onSignOutGoogle,
   onOpenRules,
@@ -142,12 +150,15 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     [tables, filter, nowMs]
   );
 
+  const activeRakePercent = economyConfig?.rakePercent ?? DEFAULT_RAKE_PERCENT;
+  const isBanned = profile.isBanned === true;
+
   const normalizedStake = normalizeStake(newStake);
   const insufficientCreateBalance =
     setupTargetKind === 'online' && normalizedStake > wallet.balance;
   const stakeSettlementPreview = useMemo(
-    () => calculateMatchSettlement(normalizedStake * 2, DEFAULT_RAKE_PERCENT),
-    [normalizedStake]
+    () => calculateMatchSettlement(normalizedStake * 2, activeRakePercent),
+    [activeRakePercent, normalizedStake]
   );
 
   const openSetupModal = (kind: 'online' | 'ai') => {
@@ -280,6 +291,18 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               <span className="hidden md:inline text-[#e5b869]">Кабинет</span>
             </button>
 
+            {isAdmin && onOpenAdmin && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                data-testid="admin-panel-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#72512f] bg-[#2c1d11] hover:bg-[#3a2617] text-xs font-bold text-[#e5b869] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Админ-панель</span>
+              </button>
+            )}
+
             {authUser ? (
               <button
                 type="button"
@@ -317,10 +340,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
 
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || isBanned}
               onClick={() => openSetupModal('online')}
               data-testid="open-create-table-btn"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs sm:text-sm font-bold text-[#1a1008] shadow-[0_8px_22px_rgba(212,163,89,0.24)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs sm:text-sm font-bold text-[#1a1008] shadow-[0_8px_22px_rgba(212,163,89,0.24)] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
             >
               <Plus className="w-4 h-4" />
               <span>Создать стол</span>
@@ -395,6 +418,16 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             </div>
           </div>
 
+          {isBanned && (
+            <div
+              className="rounded-xl border border-[#6b342e] bg-[#2a1513] px-4 py-3 text-xs text-[#fca5a5]"
+              data-testid="lobby-banned-banner"
+            >
+              Ваш аккаунт заблокирован для участия в онлайн-матчах.
+              {profile.bannedReason ? ` Причина: ${profile.bannedReason}` : ''}
+            </div>
+          )}
+
           {(error || authError) && (
             <div
               className="rounded-xl border border-[#6b342e] bg-[#2a1513] px-4 py-2.5 text-xs text-[#fca5a5]"
@@ -424,10 +457,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || isBanned}
                   onClick={() => openSetupModal('online')}
                   data-testid="empty-create-table-btn"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Создать стол</span>
@@ -562,7 +595,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
 
                       <button
                         type="button"
-                        disabled={busy || isOwnTable || insufficientJoinBalance}
+                        disabled={
+                          busy || isBanned || isOwnTable || insufficientJoinBalance
+                        }
                         onClick={() => void onJoinTable(table.roomCode)}
                         data-testid="join-table-btn"
                         className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:bg-[#332216] disabled:text-[#9c8467] text-xs sm:text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
@@ -855,7 +890,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-[#bfa98a]">
-                        <span>Комиссия платформы ({DEFAULT_RAKE_PERCENT}%):</span>
+                        <span>Комиссия платформы ({activeRakePercent}%):</span>
                         <span className="font-mono-tabular">
                           {formatCoins(stakeSettlementPreview.rake)}
                         </span>

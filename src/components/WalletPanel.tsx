@@ -8,6 +8,7 @@ import {
   Lock,
   Percent,
   RotateCcw,
+  SlidersHorizontal,
   Trophy,
 } from 'lucide-react';
 import { WalletDoc, WalletTransactionDoc, WalletTransactionType } from '../game/types';
@@ -17,6 +18,8 @@ import { FAUCET_AMOUNT, FAUCET_THRESHOLD, formatCoins } from '../services/wallet
 interface WalletPanelProps {
   wallet: WalletDoc;
   transactions: WalletTransactionDoc[];
+  faucetThreshold?: number;
+  faucetAmount?: number;
   faucetBusy?: boolean;
   faucetError?: string | null;
   faucetNotice?: string | null;
@@ -67,9 +70,15 @@ function getTxMeta(type: WalletTransactionType): {
       };
     case 'rake':
       return {
-        label: 'Комиссия (5%)',
+        label: 'Комиссия платформы',
         accentClass: 'text-[#cbb699] bg-[#22170f] border-[#453020]',
         Icon: Percent,
+      };
+    case 'admin_adjustment':
+      return {
+        label: 'Корректировка админа',
+        accentClass: 'text-[#e5b869] bg-[#2b1d10] border-[#6a4826]',
+        Icon: SlidersHorizontal,
       };
   }
 }
@@ -92,12 +101,14 @@ function formatTxTime(tx: WalletTransactionDoc): string {
 export const WalletPanel: React.FC<WalletPanelProps> = ({
   wallet,
   transactions,
+  faucetThreshold = FAUCET_THRESHOLD,
+  faucetAmount = FAUCET_AMOUNT,
   faucetBusy = false,
   faucetError = null,
   faucetNotice = null,
   onClaimFaucet,
 }) => {
-  const canClaimFaucet = wallet.balance < FAUCET_THRESHOLD && !faucetBusy;
+  const canClaimFaucet = wallet.balance < faucetThreshold && !faucetBusy;
 
   return (
     <div className="space-y-5" data-testid="wallet-panel">
@@ -143,9 +154,9 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
             Тестовое пополнение кошелька
           </h3>
           <p className="text-xs text-[#bfa98a]">
-            {wallet.balance < FAUCET_THRESHOLD
-              ? `Ваш баланс ниже ${FAUCET_THRESHOLD} монет — доступно пополнение на +${FAUCET_AMOUNT} монет.`
-              : `Пополнение открывается автоматически, когда доступный баланс ниже ${FAUCET_THRESHOLD} 🪙.`}
+            {wallet.balance < faucetThreshold
+              ? `Ваш баланс ниже ${faucetThreshold} монет — доступно пополнение на +${faucetAmount} монет.`
+              : `Пополнение открывается автоматически, когда доступный баланс ниже ${faucetThreshold} 🪙.`}
           </p>
           {faucetError && (
             <p className="text-xs text-[#f87171]" data-testid="wallet-faucet-error">
@@ -167,7 +178,7 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
           className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:bg-[#2a1d13] disabled:text-[#7f6951] disabled:border disabled:border-[#3e291a] text-xs sm:text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
         >
           <Gift className="w-4 h-4" />
-          <span>Получить +{FAUCET_AMOUNT} монет</span>
+          <span>Получить +{faucetAmount} монет</span>
         </button>
       </section>
 

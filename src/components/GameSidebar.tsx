@@ -79,7 +79,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     if (room.status === 'lobby' && isOnline && side !== localSide) {
       return 'Ждём соперника...';
     }
-    if (room.status === 'abandoned') {
+    if (room.status === 'abandoned' || room.status === 'cancelled') {
       return isOnline && side !== localSide ? 'Вышел из игры' : 'Матч завершён';
     }
     if (isOpeningRoll && room.status === 'playing') {

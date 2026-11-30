@@ -11,7 +11,9 @@ import {
 } from './lobbyService';
 import {
   HOST_ONLINE_TIMEOUT_MS,
+  STALE_ROOM_INACTIVITY_MS,
   isRoomHostOnline,
+  isRoomStale,
 } from './onlineRoomService';
 
 function makeProfile(id: string, name: string): PlayerProfile {
@@ -267,5 +269,47 @@ test('pruneStaleLocalTables invokes onPrunedWaitingTable for expired waiting pai
   );
   assert.deepEqual(prunedWaiting, [table.roomCode]);
   assert.equal(next[table.roomCode], undefined);
+});
+
+test('isRoomStale detects >30m inactivity across waiting/playing rooms and excludes them from open lobby tables', () => {
+  const nowMs = 1_700_050_000_000;
+  const freshWaiting = {
+    roomCode: 'TBL-1',
+    status: 'waiting' as const,
+    mode: 'short' as const,
+    guestUid: null,
+    hostLastSeenMs: nowMs - 10_000,
+    updatedAt: nowMs - 10_000,
+    createdAtMs: nowMs - 10_000,
+  };
+  const deadWaiting = {
+    roomCode: 'TBL-DEAD',
+    status: 'waiting' as const,
+    mode: 'short' as const,
+    guestUid: null,
+    updatedAt: nowMs - STALE_ROOM_INACTIVITY_MS - 5000,
+    createdAtMs: nowMs - STALE_ROOM_INACTIVITY_MS - 5000,
+  };
+  const deadPlaying = {
+    roomCode: 'NRD-J4HC',
+    status: 'playing' as const,
+    mode: 'short' as const,
+    guestUid: 'g1',
+    lastMoveAt: nowMs - STALE_ROOM_INACTIVITY_MS - 1000,
+  };
+
+  assert.equal(isRoomStale(freshWaiting as never, nowMs), false);
+  assert.equal(isRoomStale(deadWaiting as never, nowMs), true);
+  assert.equal(isRoomStale(deadPlaying as never, nowMs), true);
+
+  const visible = filterOpenTablesByMode(
+    [freshWaiting as never, deadWaiting as never],
+    'all',
+    nowMs
+  );
+  assert.deepEqual(
+    visible.map((t) => t.roomCode),
+    ['TBL-1']
+  );
 });
 

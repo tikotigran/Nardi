@@ -1,6 +1,7 @@
 import { User } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
+  PlatformLedgerEntry,
   GameMode,
   GameState,
   LobbyModeFilter,
@@ -29,6 +30,7 @@ import {
   firestoreDocToRoomState,
   getOppositeSide,
   isRoomHostOnline,
+  isRoomStale,
   joinOnlineRoomByCode,
   listOpenOnlineRooms,
   pushOnlineMove,
@@ -47,6 +49,7 @@ import {
 } from './walletLogic';
 import {
   lockLocalWalletStake,
+  readLocalEconomyConfig,
   refundLocalWalletStake,
   settleLocalMatchWallets,
 } from './walletService';
@@ -54,10 +57,26 @@ import {
 export type OnlineTableDoc = FirestoreRoomDoc;
 
 const LOCAL_TABLES_KEY = 'narde_lobby_tables_v1';
+const LOCAL_PLATFORM_LEDGER_KEY = 'narde_platform_ledger_v1';
 const TAB_ACTOR_KEY = 'narde_tab_actor_v1';
 const BROADCAST_CHANNEL_NAME = 'narde_lobby_channel_v1';
 const WAITING_TTL_MS = HOST_ONLINE_TIMEOUT_MS;
 const ABANDONED_TTL_MS = 2 * 60 * 1000;
+
+function appendLocalPlatformLedger(entry: PlatformLedgerEntry): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_PLATFORM_LEDGER_KEY);
+    const list: PlatformLedgerEntry[] = raw ? JSON.parse(raw) : [];
+    if (list.some((item) => item.entryId === entry.entryId)) return;
+    window.localStorage.setItem(
+      LOCAL_PLATFORM_LEDGER_KEY,
+      JSON.stringify([entry, ...list].slice(0, 200))
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function isFirebaseConfigured(): boolean {
   return Boolean(
@@ -104,6 +123,7 @@ export function filterOpenTablesByMode(
     (t) =>
       t.status === 'waiting' &&
       t.guestUid === null &&
+      !isRoomStale(t, nowMs) &&
       isRoomHostOnline(t, nowMs)
   );
   const sorted = [...open].sort(
@@ -133,7 +153,10 @@ export function pruneStaleLocalTables(
       }
       continue;
     }
-    if (table.status === 'abandoned' && nowMs - updated > ABANDONED_TTL_MS) {
+    if (
+      (table.status === 'abandoned' || table.status === 'cancelled') &&
+      nowMs - updated > ABANDONED_TTL_MS
+    ) {
       continue;
     }
     next[id] = table;
@@ -149,6 +172,7 @@ export function createLocalTableInMap(
     scoringMode: ScoringMode;
     colorChoice: TableColorChoice;
     stake?: number;
+    rakePercent?: number;
     profile: PlayerProfile;
     hostUid: string;
   },
@@ -162,6 +186,7 @@ export function createLocalTableInMap(
       scoringMode: params.scoringMode,
       colorChoice: params.colorChoice,
       stake: params.stake,
+      rakePercent: params.rakePercent,
       profile: params.profile,
       hostUid: params.hostUid,
       isPublic: true,
@@ -196,7 +221,7 @@ export function joinLocalTableInMap(
   if (!existing) {
     throw new Error('Этот стол уже закрыт или удалён.');
   }
-  if (existing.status === 'abandoned') {
+  if (existing.status === 'abandoned' || existing.status === 'cancelled') {
     throw new Error('Этот стол уже закрыт.');
   }
   if (
@@ -421,6 +446,7 @@ export async function createLobbyTable(params: {
   scoringMode: ScoringMode;
   colorChoice: TableColorChoice;
   stake?: number;
+  rakePercent?: number;
   profile: PlayerProfile;
   hostUid: string;
 }): Promise<OnlineTableDoc> {
@@ -432,6 +458,7 @@ export async function createLobbyTable(params: {
       scoringMode: params.scoringMode,
       colorChoice: params.colorChoice,
       stake,
+      rakePercent: params.rakePercent,
       profile: params.profile,
       hostUid: params.hostUid,
       isPublic: true,
@@ -439,12 +466,14 @@ export async function createLobbyTable(params: {
   }
 
   const current = readLocalTableMap();
+  const resolvedRake = params.rakePercent ?? readLocalEconomyConfig().rakePercent;
   const { nextMap, table } = createLocalTableInMap(current, {
     mode: params.mode,
     targetScore: params.targetScore,
     scoringMode: params.scoringMode,
     colorChoice: params.colorChoice,
     stake,
+    rakePercent: resolvedRake,
     profile: params.profile,
     hostUid: params.hostUid,
   });
@@ -551,7 +580,7 @@ export async function pushTableMove(
   }
   const current = readLocalTableMap();
   const existing = current[tableId];
-  if (!existing || existing.status === 'abandoned') return;
+  if (!existing || existing.status === 'abandoned' || existing.status === 'cancelled') return;
   writeLocalTableMap({
     ...current,
     [tableId]: {
@@ -697,6 +726,31 @@ export async function pushTableRoundResolution(
     winAmount = settled.winAmount;
     payoutSettled = true;
     payoutWinnerUid = winnerUid;
+    const hostSide: Player = existing.hostSide === 'black' ? 'black' : 'white';
+    const guestSide = getOppositeSide(hostSide);
+    const hostName = existing.players?.[hostSide]?.name || 'Игрок 1';
+    const guestName = existing.players?.[guestSide]?.name || 'Игрок 2';
+    appendLocalPlatformLedger({
+      entryId: existing.roomCode,
+      roomCode: existing.roomCode,
+      mode: existing.mode,
+      stake,
+      pot,
+      rakePercent,
+      rakeAmount: settled.rake,
+      winAmount: settled.winAmount,
+      hostUid: existing.hostUid,
+      guestUid: existing.guestUid,
+      hostName,
+      guestName,
+      winnerUid,
+      winnerName: winnerUid === existing.hostUid ? hostName : guestName,
+      winReason:
+        room.winReason === 'timeout' || room.winReason === 'surrender'
+          ? room.winReason
+          : 'board_win',
+      createdAtMs: Date.now(),
+    });
   }
 
   writeLocalTableMap({
@@ -770,6 +824,28 @@ export async function claimTimeoutVictory(
     winAmount = settled.winAmount;
     payoutSettled = true;
     payoutWinnerUid = winnerUid;
+    const hostSide: Player = existing.hostSide === 'black' ? 'black' : 'white';
+    const guestSide = getOppositeSide(hostSide);
+    const hostName = existing.players?.[hostSide]?.name || 'Игрок 1';
+    const guestName = existing.players?.[guestSide]?.name || 'Игрок 2';
+    appendLocalPlatformLedger({
+      entryId: existing.roomCode,
+      roomCode: existing.roomCode,
+      mode: existing.mode,
+      stake,
+      pot,
+      rakePercent,
+      rakeAmount: settled.rake,
+      winAmount: settled.winAmount,
+      hostUid: existing.hostUid,
+      guestUid: existing.guestUid,
+      hostName,
+      guestName,
+      winnerUid,
+      winnerName: winnerUid === existing.hostUid ? hostName : guestName,
+      winReason: 'timeout',
+      createdAtMs: Date.now(),
+    });
   } else {
     const settlement = calculateMatchSettlement(pot, 0);
     rakeAmount = settlement.rake;
@@ -812,7 +888,7 @@ export async function pushTableNextRoundOrRematch(
   }
   const current = readLocalTableMap();
   const existing = current[tableId];
-  if (!existing || existing.status === 'abandoned') return;
+  if (!existing || existing.status === 'abandoned' || existing.status === 'cancelled') return;
   if ((existing.stake ?? 0) > 0 && existing.status === 'match_over') {
     return;
   }

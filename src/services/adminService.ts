@@ -1,0 +1,590 @@
+import { User } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import {
+  AdminUserRecord,
+  EconomyConfigDoc,
+  PlatformLedgerEntry,
+  WalletDoc,
+  WalletTransactionDoc,
+} from '../game/types';
+import { OperationType, db, handleFirestoreError } from '../firebase';
+import {
+  DEFAULT_ECONOMY_CONFIG,
+  extractAnyTimestampMs,
+  isOwnerAdminEmail,
+  sanitizeEconomyConfig,
+} from './adminLogic';
+import { FirestoreRoomDoc, normalizeRoomCode } from './onlineRoomService';
+
+const LOCAL_ECONOMY_KEY = 'narde_economy_config_v1';
+
+export async function checkUserIsAdmin(user: User | null): Promise<boolean> {
+  if (!user) return false;
+  if (isOwnerAdminEmail(user.email, user.emailVerified)) {
+    // Bootstrap owner admin records if not yet created
+    void ensureOwnerAdminDocs(user).catch(() => {});
+    return true;
+  }
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+async function ensureOwnerAdminDocs(user: User): Promise<void> {
+  const adminRef = doc(db, 'admins', user.uid);
+  const configAdminsRef = doc(db, 'config', 'admins');
+  const email = (user.email ?? '').trim().toLowerCase();
+
+  const [adminSnap, configSnap] = await Promise.all([
+    getDoc(adminRef),
+    getDoc(configAdminsRef),
+  ]);
+
+  if (!adminSnap.exists()) {
+    await setDoc(adminRef, {
+      uid: user.uid,
+      email,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  if (!configSnap.exists()) {
+    await setDoc(configAdminsRef, {
+      uid: user.uid,
+      email,
+      updatedAt: serverTimestamp(),
+    });
+  }
+}
+
+export async function fetchEconomyConfig(
+  isFirebase: boolean
+): Promise<EconomyConfigDoc> {
+  if (!isFirebase) {
+    if (typeof window === 'undefined') return DEFAULT_ECONOMY_CONFIG;
+    try {
+      const raw = window.localStorage.getItem(LOCAL_ECONOMY_KEY);
+      return raw ? sanitizeEconomyConfig(JSON.parse(raw)) : DEFAULT_ECONOMY_CONFIG;
+    } catch {
+      return DEFAULT_ECONOMY_CONFIG;
+    }
+  }
+
+  try {
+    const snap = await getDoc(doc(db, 'config', 'economy'));
+    if (!snap.exists()) return DEFAULT_ECONOMY_CONFIG;
+    return sanitizeEconomyConfig(snap.data() as Partial<EconomyConfigDoc>);
+  } catch {
+    return DEFAULT_ECONOMY_CONFIG;
+  }
+}
+
+export function subscribeToEconomyConfig(
+  isFirebase: boolean,
+  onUpdate: (config: EconomyConfigDoc) => void
+): () => void {
+  if (!isFirebase) {
+    void fetchEconomyConfig(false).then(onUpdate);
+    return () => {};
+  }
+
+  const ref = doc(db, 'config', 'economy');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(DEFAULT_ECONOMY_CONFIG);
+        return;
+      }
+      onUpdate(sanitizeEconomyConfig(snap.data() as Partial<EconomyConfigDoc>));
+    },
+    () => {
+      onUpdate(DEFAULT_ECONOMY_CONFIG);
+    }
+  );
+}
+
+export async function saveEconomyConfig(params: {
+  config: Partial<EconomyConfigDoc>;
+  adminUid: string;
+}): Promise<EconomyConfigDoc> {
+  const sanitized = sanitizeEconomyConfig(params.config);
+  const ref = doc(db, 'config', 'economy');
+  const path = 'config/economy';
+
+  try {
+    await setDoc(ref, {
+      rakePercent: sanitized.rakePercent,
+      initialBalance: sanitized.initialBalance,
+      faucetThreshold: sanitized.faucetThreshold,
+      faucetAmount: sanitized.faucetAmount,
+      updatedByUid: params.adminUid,
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ...sanitized,
+      updatedByUid: params.adminUid,
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeToPlatformLedger(
+  onUpdate: (entries: PlatformLedgerEntry[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'platformLedger';
+  const q = query(collection(db, path), limit(250));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs
+        .map((d) => d.data() as PlatformLedgerEntry)
+        .sort(
+          (a, b) =>
+            extractAnyTimestampMs(b.createdAt, b.createdAtMs) -
+            extractAnyTimestampMs(a.createdAt, a.createdAtMs)
+        );
+      onUpdate(rows);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeToAllUsersAdmin(
+  onUpdate: (users: AdminUserRecord[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'users';
+  const q = query(collection(db, path), limit(300));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows: AdminUserRecord[] = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const stats = (data.stats ?? {}) as Partial<AdminUserRecord['stats']>;
+        return {
+          uid: (data.uid as string) || d.id,
+          name: (data.name as string) || 'Игрок',
+          email: (data.email as string) || '',
+          country: (data.country as string) || '',
+          avatar: (data.avatar as AdminUserRecord['avatar']) ?? {
+            type: 'preset',
+            id: 'crown',
+          },
+          rating: typeof data.rating === 'number' ? data.rating : 1200,
+          stats: {
+            matchesPlayed: stats.matchesPlayed ?? 0,
+            wins: stats.wins ?? 0,
+            losses: stats.losses ?? 0,
+            marsWins: stats.marsWins ?? 0,
+            currentStreak: stats.currentStreak ?? 0,
+            bestStreak: stats.bestStreak ?? 0,
+          },
+          isBanned: data.isBanned === true,
+          bannedReason:
+            typeof data.bannedReason === 'string' ? data.bannedReason : null,
+          createdAtMs: extractAnyTimestampMs(data.createdAt) || null,
+          lastLoginAtMs: extractAnyTimestampMs(data.lastLoginAt) || null,
+          updatedAtMs: extractAnyTimestampMs(data.updatedAt) || null,
+        };
+      });
+      onUpdate(rows);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeToAllWalletsAdmin(
+  onUpdate: (wallets: WalletDoc[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'wallets';
+  const q = query(collection(db, path), limit(300));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs.map((d) => d.data() as WalletDoc);
+      onUpdate(rows);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeToAllRoomsAdmin(
+  onUpdate: (rooms: FirestoreRoomDoc[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'rooms';
+  const q = query(collection(db, path), limit(250));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs
+        .map((d) => d.data() as FirestoreRoomDoc)
+        .sort(
+          (a, b) =>
+            extractAnyTimestampMs(b.updatedAt, b.hostLastSeenMs) -
+            extractAnyTimestampMs(a.updatedAt, a.hostLastSeenMs)
+        );
+      onUpdate(rows);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function fetchPlayerTransactionsAdmin(
+  uid: string
+): Promise<WalletTransactionDoc[]> {
+  const path = `wallets/${uid}/transactions`;
+  try {
+    const snap = await getDocs(query(collection(db, 'wallets', uid, 'transactions'), limit(100)));
+    return snap.docs
+      .map((d) => d.data() as WalletTransactionDoc)
+      .sort(
+        (a, b) =>
+          extractAnyTimestampMs(b.createdAt, b.createdAtMs) -
+          extractAnyTimestampMs(a.createdAt, a.createdAtMs)
+      );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminAdjustPlayerBalance(params: {
+  targetUid: string;
+  delta: number;
+  comment: string;
+}): Promise<WalletDoc> {
+  const delta = Math.round(params.delta);
+  if (!Number.isFinite(delta) || delta === 0) {
+    throw new Error('Укажите ненулевую сумму корректировки.');
+  }
+  const cleanComment = params.comment.trim().slice(0, 140);
+  if (cleanComment.length < 3) {
+    throw new Error('Укажите комментарий к корректировке (минимум 3 символа).');
+  }
+
+  const walletPath = `wallets/${params.targetUid}`;
+  const walletRef = doc(db, 'wallets', params.targetUid);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(walletRef);
+      if (!snap.exists()) {
+        throw new Error('Кошелёк игрока ещё не создан.');
+      }
+      const wallet = snap.data() as WalletDoc;
+      const nextBalance = wallet.balance + delta;
+      if (nextBalance < 0) {
+        throw new Error(
+          `Недостаточно доступных монет для списания (доступно ${wallet.balance} 🪙).`
+        );
+      }
+      const txId = `adm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const txRef = doc(db, 'wallets', params.targetUid, 'transactions', txId);
+
+      tx.update(walletRef, {
+        balance: nextBalance,
+        lastRoomCode: null,
+        lastTxId: txId,
+        lastAction: 'admin_adjustment',
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(txRef, {
+        txId,
+        uid: params.targetUid,
+        type: 'admin_adjustment',
+        amount: Math.abs(delta),
+        signedDelta: delta,
+        roomCode: null,
+        stake: 0,
+        pot: 0,
+        rakeAmount: 0,
+        balanceAfter: nextBalance,
+        description: cleanComment,
+        createdAt: serverTimestamp(),
+      });
+
+      return {
+        ...wallet,
+        balance: nextBalance,
+        lastRoomCode: null,
+        lastTxId: txId,
+        lastAction: 'admin_adjustment',
+        updatedAtMs: Date.now(),
+      };
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Недостаточно') ||
+        error.message.includes('комментарий') ||
+        error.message.includes('Кошелёк'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, walletPath);
+  }
+}
+
+export async function adminSetPlayerBan(params: {
+  targetUid: string;
+  isBanned: boolean;
+  reason?: string;
+}): Promise<void> {
+  const path = `users/${params.targetUid}`;
+  const ref = doc(db, 'users', params.targetUid);
+  const cleanReason = params.isBanned
+    ? (params.reason ?? '').trim().slice(0, 200) || 'Нарушение правил платформы'
+    : null;
+
+  try {
+    await updateDoc(ref, {
+      isBanned: params.isBanned,
+      bannedReason: cleanReason,
+      bannedAt: params.isBanned ? serverTimestamp() : null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminForceCloseRoom(roomCode: string): Promise<{
+  refundedStake: boolean;
+}> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  try {
+    const initialSnap = await getDoc(roomRef);
+    if (!initialSnap.exists()) {
+      throw new Error('Комната не найдена или уже удалена.');
+    }
+
+    const initialData = initialSnap.data() as FirestoreRoomDoc;
+    if (
+      initialData.status === 'abandoned' ||
+      initialData.status === 'cancelled' ||
+      initialData.status === 'match_over'
+    ) {
+      return { refundedStake: false };
+    }
+
+    const initialStake =
+      typeof initialData.stake === 'number' && Number.isFinite(initialData.stake)
+        ? Math.max(0, Math.floor(initialData.stake))
+        : 0;
+
+    // Free tables: skip wallet transactions completely and close room directly
+    if (initialStake <= 0) {
+      await updateDoc(roomRef, {
+        status: 'cancelled',
+        closedByAdmin: true,
+        payoutSettled: false,
+        turnDeadline: null,
+        turnStartedAt: null,
+        turnStartedAtMs: null,
+        endedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return { refundedStake: false };
+    }
+
+    // Paid tables: atomically refund frozen stakes (where locked) and close room
+    let refundedAny = false;
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) {
+        throw new Error('Комната не найдена или уже удалена.');
+      }
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (
+        existing.status !== 'waiting' &&
+        existing.status !== 'playing' &&
+        existing.status !== 'round_over'
+      ) {
+        return;
+      }
+
+      const stake =
+        typeof existing.stake === 'number' && Number.isFinite(existing.stake)
+          ? Math.max(0, Math.floor(existing.stake))
+          : 0;
+
+      const hostUid = existing.hostUid;
+      const guestUid = existing.guestUid;
+      const hostWalletRef = hostUid ? doc(db, 'wallets', hostUid) : null;
+      const guestWalletRef =
+        guestUid && existing.status !== 'waiting'
+          ? doc(db, 'wallets', guestUid)
+          : null;
+
+      let hostWallet: WalletDoc | null = null;
+      let guestWallet: WalletDoc | null = null;
+
+      if (stake > 0) {
+        if (hostWalletRef) {
+          const hostSnap = await tx.get(hostWalletRef);
+          hostWallet = hostSnap.exists() ? (hostSnap.data() as WalletDoc) : null;
+        }
+        if (guestWalletRef) {
+          const guestSnap = await tx.get(guestWalletRef);
+          guestWallet = guestSnap.exists() ? (guestSnap.data() as WalletDoc) : null;
+        }
+      }
+
+      tx.update(roomRef, {
+        status: 'cancelled',
+        closedByAdmin: true,
+        payoutSettled: false,
+        turnDeadline: null,
+        turnStartedAt: null,
+        turnStartedAtMs: null,
+        endedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (
+        stake > 0 &&
+        hostUid &&
+        hostWalletRef &&
+        hostWallet &&
+        hostWallet.frozen >= stake
+      ) {
+        refundedAny = true;
+        const hostRefundTxId = `${cleanCode}_refund_host`;
+        const nextHostBalance = hostWallet.balance + stake;
+        tx.update(hostWalletRef, {
+          balance: nextHostBalance,
+          frozen: hostWallet.frozen - stake,
+          lastRoomCode: cleanCode,
+          lastTxId: hostRefundTxId,
+          lastAction: 'stake_refund',
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(doc(db, 'wallets', hostUid, 'transactions', hostRefundTxId), {
+          txId: hostRefundTxId,
+          uid: hostUid,
+          type: 'stake_refund',
+          amount: stake,
+          signedDelta: stake,
+          roomCode: cleanCode,
+          stake,
+          pot: existing.pot ?? stake,
+          rakeAmount: 0,
+          balanceAfter: nextHostBalance,
+          description: `Возврат ставки администратором (стол ${cleanCode})`,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      if (
+        stake > 0 &&
+        guestUid &&
+        guestWalletRef &&
+        guestWallet &&
+        guestWallet.frozen >= stake
+      ) {
+        refundedAny = true;
+        const guestRefundTxId = `${cleanCode}_refund_guest`;
+        const nextGuestBalance = guestWallet.balance + stake;
+        tx.update(guestWalletRef, {
+          balance: nextGuestBalance,
+          frozen: guestWallet.frozen - stake,
+          lastRoomCode: cleanCode,
+          lastTxId: guestRefundTxId,
+          lastAction: 'stake_refund',
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(doc(db, 'wallets', guestUid, 'transactions', guestRefundTxId), {
+          txId: guestRefundTxId,
+          uid: guestUid,
+          type: 'stake_refund',
+          amount: stake,
+          signedDelta: stake,
+          roomCode: cleanCode,
+          stake,
+          pot: existing.pot ?? stake * 2,
+          rakeAmount: 0,
+          balanceAfter: nextGuestBalance,
+          description: `Возврат ставки администратором (стол ${cleanCode})`,
+          createdAt: serverTimestamp(),
+        });
+      }
+    });
+
+    return { refundedStake: refundedAny };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('уже удалена')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, roomPath);
+  }
+}
+
+export async function adminCleanupStaleRooms(roomCodes: string[]): Promise<{
+  closed: number;
+  refundedCount: number;
+  errors: string[];
+}> {
+  let closed = 0;
+  let refundedCount = 0;
+  const errors: string[] = [];
+
+  for (const code of roomCodes) {
+    try {
+      const res = await adminForceCloseRoom(code);
+      closed += 1;
+      if (res.refundedStake) refundedCount += 1;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      errors.push(`${code}: ${msg}`);
+    }
+  }
+
+  return { closed, refundedCount, errors };
+}

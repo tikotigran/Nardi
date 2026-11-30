@@ -57,6 +57,7 @@ import {
 import { ensureWalletInitialized } from './walletService';
 
 export const HOST_ONLINE_TIMEOUT_MS = 90_000;
+export const STALE_ROOM_INACTIVITY_MS = 30 * 60 * 1000;
 
 export interface LocalRoomStateSnapshot {
   hostUid?: string;
@@ -90,7 +91,13 @@ export interface FirestoreRoomDoc {
   hostSide: Player;
   colorChoice: TableColorChoice;
   isPublic: boolean;
-  status: 'waiting' | 'playing' | 'round_over' | 'match_over' | 'abandoned';
+  status:
+    | 'waiting'
+    | 'playing'
+    | 'round_over'
+    | 'match_over'
+    | 'abandoned'
+    | 'cancelled';
   mode: GameMode;
   targetScore: TargetScore;
   scoringMode: ScoringMode;
@@ -114,8 +121,12 @@ export interface FirestoreRoomDoc {
   payoutWinnerUid?: string | null;
   winReason?: MatchWinReason;
   hostLastSeenMs?: number;
+  lastMoveAt?: unknown;
+  closedByAdmin?: boolean;
+  endedAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
+  updatedAtMs?: number;
   createdAtMs?: number;
 }
 
@@ -134,6 +145,63 @@ export function extractTimestampMs(value: unknown): number | null {
     }
   }
   return null;
+}
+
+export function getRoomLastActivityMs(
+  docData: Pick<
+    FirestoreRoomDoc,
+    | 'hostLastSeenMs'
+    | 'lastMoveAt'
+    | 'turnStartedAt'
+    | 'turnStartedAtMs'
+    | 'updatedAt'
+    | 'updatedAtMs'
+    | 'createdAt'
+    | 'createdAtMs'
+  >
+): number {
+  const candidates = [
+    extractTimestampMs(docData.updatedAt),
+    extractTimestampMs(docData.lastMoveAt),
+    extractTimestampMs(docData.turnStartedAt),
+    extractTimestampMs(docData.turnStartedAtMs),
+    extractTimestampMs(docData.hostLastSeenMs),
+    extractTimestampMs(docData.updatedAtMs),
+    extractTimestampMs(docData.createdAt),
+    extractTimestampMs(docData.createdAtMs),
+  ].filter((v): v is number => v !== null && v > 0);
+  if (candidates.length === 0) return 0;
+  return Math.max(...candidates);
+}
+
+export function isRoomStale(
+  docData: Pick<
+    FirestoreRoomDoc,
+    | 'status'
+    | 'hostLastSeenMs'
+    | 'lastMoveAt'
+    | 'turnStartedAt'
+    | 'turnStartedAtMs'
+    | 'updatedAt'
+    | 'updatedAtMs'
+    | 'createdAt'
+    | 'createdAtMs'
+  >,
+  nowMs: number = Date.now(),
+  thresholdMs: number = STALE_ROOM_INACTIVITY_MS
+): boolean {
+  if (
+    docData.status !== 'waiting' &&
+    docData.status !== 'playing' &&
+    docData.status !== 'round_over'
+  ) {
+    return false;
+  }
+  const lastActivityMs = getRoomLastActivityMs(docData);
+  if (lastActivityMs <= 0) {
+    return false;
+  }
+  return nowMs - lastActivityMs > thresholdMs;
 }
 
 export function getRoomHostLastSeenMs(
@@ -156,15 +224,27 @@ export function getRoomHostLastSeenMs(
 export function isRoomHostOnline(
   docData: Pick<
     FirestoreRoomDoc,
-    'status' | 'hostLastSeenMs' | 'updatedAt' | 'createdAt' | 'createdAtMs'
-  > & {
-    updatedAtMs?: number;
-  },
+    | 'status'
+    | 'hostLastSeenMs'
+    | 'lastMoveAt'
+    | 'turnStartedAt'
+    | 'turnStartedAtMs'
+    | 'updatedAt'
+    | 'updatedAtMs'
+    | 'createdAt'
+    | 'createdAtMs'
+  >,
   nowMs: number = Date.now(),
   timeoutMs: number = HOST_ONLINE_TIMEOUT_MS
 ): boolean {
+  if (docData.status === 'abandoned' || docData.status === 'cancelled') {
+    return false;
+  }
   if (docData.status !== 'waiting') {
-    return docData.status !== 'abandoned';
+    return !isRoomStale(docData, nowMs);
+  }
+  if (isRoomStale(docData, nowMs)) {
+    return false;
   }
   const lastSeen = getRoomHostLastSeenMs(docData);
   if (lastSeen === null) {
@@ -325,7 +405,7 @@ export function firestoreDocToRoomState(
     onlineStatus:
       docData.status === 'waiting'
         ? 'waiting_code'
-        : docData.status === 'abandoned'
+        : docData.status === 'abandoned' || docData.status === 'cancelled'
         ? 'disconnected'
         : 'connected',
     mode: docData.mode,
@@ -366,6 +446,7 @@ export function buildNewOnlineRoomPayload(params: {
   scoringMode: ScoringMode;
   colorChoice?: TableColorChoice;
   stake?: number;
+  rakePercent?: number;
   profile: PlayerProfile;
   hostUid: string;
   isPublic?: boolean;
@@ -379,7 +460,11 @@ export function buildNewOnlineRoomPayload(params: {
   const oppSide = getOppositeSide(hostSide);
   const stake = normalizeStake(params.stake ?? 0);
   const turnDurationSec = getTurnDurationSecForStake(stake);
-  const rakePercent = stake > 0 ? DEFAULT_RAKE_PERCENT : 0;
+  const configuredRake =
+    typeof params.rakePercent === 'number' && Number.isFinite(params.rakePercent)
+      ? Math.max(0, Math.min(30, Math.round(params.rakePercent)))
+      : DEFAULT_RAKE_PERCENT;
+  const rakePercent = stake > 0 ? configuredRake : 0;
 
   const gameConfig: GameConfig = {
     mode: params.mode,
@@ -439,12 +524,31 @@ export async function createOnlineRoom(params: {
   scoringMode: ScoringMode;
   colorChoice?: TableColorChoice;
   stake?: number;
+  rakePercent?: number;
   profile: PlayerProfile;
   hostUid: string;
   isPublic: boolean;
   customCode?: string;
 }): Promise<FirestoreRoomDoc> {
-  const docPayload = buildNewOnlineRoomPayload(params);
+  const requestedStake = normalizeStake(params.stake ?? 0);
+  let resolvedRakePercent = params.rakePercent;
+  if (requestedStake > 0 && resolvedRakePercent === undefined) {
+    try {
+      const econSnap = await getDoc(doc(db, 'config', 'economy'));
+      if (econSnap.exists()) {
+        const econData = econSnap.data() as { rakePercent?: number };
+        if (typeof econData.rakePercent === 'number') {
+          resolvedRakePercent = econData.rakePercent;
+        }
+      }
+    } catch {
+      // Fall back to default rake percent
+    }
+  }
+  const docPayload = buildNewOnlineRoomPayload({
+    ...params,
+    rakePercent: resolvedRakePercent,
+  });
   const stake = docPayload.stake ?? 0;
   const roomPath = `rooms/${docPayload.roomCode}`;
   const roomRef = doc(db, 'rooms', docPayload.roomCode);
@@ -535,7 +639,10 @@ export async function listOpenOnlineRooms(): Promise<FirestoreRoomDoc[]> {
 
   try {
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as FirestoreRoomDoc);
+    const nowMs = Date.now();
+    return snap.docs
+      .map((d) => d.data() as FirestoreRoomDoc)
+      .filter((r) => !isRoomStale(r, nowMs));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, roomsPath);
   }
@@ -556,7 +663,10 @@ export function subscribeToOpenOnlineRooms(
   return onSnapshot(
     q,
     (snap) => {
-      const rows = snap.docs.map((d) => d.data() as FirestoreRoomDoc);
+      const nowMs = Date.now();
+      const rows = snap.docs
+        .map((d) => d.data() as FirestoreRoomDoc)
+        .filter((r) => !isRoomStale(r, nowMs));
       onRoomsUpdate(rows);
     },
     (error) => {
@@ -596,7 +706,7 @@ export async function joinOnlineRoomByCode(params: {
   }
 
   const initialData = snap.data() as FirestoreRoomDoc;
-  if (initialData.status === 'abandoned') {
+  if (initialData.status === 'abandoned' || initialData.status === 'cancelled') {
     throw new Error('Этот стол уже закрыт.');
   }
   if (initialData.hostUid === params.guestUid) {
@@ -626,7 +736,7 @@ export async function joinOnlineRoomByCode(params: {
       }
       const existing = roomSnap.data() as FirestoreRoomDoc;
 
-      if (existing.status === 'abandoned') {
+      if (existing.status === 'abandoned' || existing.status === 'cancelled') {
         throw new Error('Этот стол уже закрыт.');
       }
       if (existing.hostUid === params.guestUid) {
@@ -804,6 +914,7 @@ export async function pushOnlineMove(
   const payload: Record<string, unknown> = {
     boardState: sanitizeBoardStateForFirestore(boardState),
     turnDeadline: turnDeadline === null ? null : Math.round(turnDeadline),
+    lastMoveAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 
@@ -1055,6 +1166,37 @@ function applySettlementWritesInTx(params: {
     description: `Поражение за столом ${cleanCode}`,
     createdAt: serverTimestamp(),
   });
+
+  const existingDoc = params.existing;
+  const hostSide: Player = existingDoc.hostSide === 'black' ? 'black' : 'white';
+  const guestSide = getOppositeSide(hostSide);
+  const hostName = (existingDoc.players?.[hostSide]?.name || 'Игрок 1').slice(0, 32);
+  const guestName = (existingDoc.players?.[guestSide]?.name || 'Игрок 2').slice(0, 32);
+  const winnerName = winnerUid === existingDoc.hostUid ? hostName : guestName;
+  const rawReason = roomPayload.winReason;
+  const winReason =
+    rawReason === 'timeout' || rawReason === 'surrender'
+      ? rawReason
+      : 'board_win';
+
+  tx.set(doc(db, 'platformLedger', cleanCode), {
+    entryId: cleanCode,
+    roomCode: cleanCode,
+    mode: existingDoc.mode,
+    stake,
+    pot,
+    rakePercent,
+    rakeAmount: rake,
+    winAmount,
+    hostUid: existingDoc.hostUid,
+    guestUid: existingDoc.guestUid ?? loserUid,
+    hostName,
+    guestName,
+    winnerUid,
+    winnerName,
+    winReason,
+    createdAt: serverTimestamp(),
+  });
 }
 
 export async function pushOnlineRoundResolution(
@@ -1290,7 +1432,7 @@ export async function pushOnlineNextRoundOrRematch(
       const snap = await tx.get(roomRef);
       if (!snap.exists()) return;
       const existing = snap.data() as FirestoreRoomDoc;
-      if (existing.status === 'abandoned') return;
+      if (existing.status === 'abandoned' || existing.status === 'cancelled') return;
       if ((existing.stake ?? 0) > 0 && existing.status === 'match_over') {
         return;
       }

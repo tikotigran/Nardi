@@ -16,6 +16,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  EconomyConfigDoc,
   PlayerAvatar,
   PlayerProfile,
   WalletDoc,
@@ -25,7 +26,7 @@ import {
   PRESET_AVATARS,
   compressAvatarImage,
 } from '../services/profileService';
-import { formatCoins } from '../services/walletLogic';
+import { FAUCET_AMOUNT, formatCoins } from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
 import { WalletPanel } from './WalletPanel';
 
@@ -36,8 +37,11 @@ interface AccountPageProps {
   initialTab?: 'profile' | 'wallet';
   authUser: User | null;
   authError: string | null;
+  isAdmin?: boolean;
+  economyConfig?: EconomyConfigDoc;
   busy: boolean;
   onBack: () => void;
+  onOpenAdmin?: () => void;
   onSaveProfile: (updated: PlayerProfile) => void;
   onClaimFaucet: () => Promise<void>;
   onRegisterGoogle: () => Promise<void>;
@@ -52,8 +56,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   initialTab = 'profile',
   authUser,
   authError,
+  isAdmin = false,
+  economyConfig,
   busy,
   onBack,
+  onOpenAdmin,
   onSaveProfile,
   onClaimFaucet,
   onRegisterGoogle,
@@ -83,13 +90,15 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     setAvatar(profile.avatar);
   }, [profile]);
 
+  const faucetAmount = economyConfig?.faucetAmount ?? FAUCET_AMOUNT;
+
   const handleClaimFaucet = async () => {
     setFaucetBusy(true);
     setFaucetError(null);
     setFaucetNotice(null);
     try {
       await onClaimFaucet();
-      setFaucetNotice('Баланс успешно пополнен на +500 🪙.');
+      setFaucetNotice(`Баланс успешно пополнен на +${faucetAmount} 🪙.`);
       window.setTimeout(() => setFaucetNotice(null), 2600);
     } catch (err) {
       setFaucetError(
@@ -172,6 +181,18 @@ export const AccountPage: React.FC<AccountPageProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
+            {isAdmin && onOpenAdmin && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                data-testid="account-admin-panel-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#72512f] bg-[#2c1d11] hover:bg-[#3a2617] text-xs font-bold text-[#e5b869] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Админ-панель</span>
+              </button>
+            )}
+
             <div
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#5b3f25] bg-[#241810] font-mono-tabular text-xs sm:text-sm font-bold text-[#e5b869]"
               data-testid="account-wallet-balance"
@@ -248,6 +269,8 @@ export const AccountPage: React.FC<AccountPageProps> = ({
           <WalletPanel
             wallet={wallet}
             transactions={transactions}
+            faucetThreshold={economyConfig?.faucetThreshold}
+            faucetAmount={economyConfig?.faucetAmount}
             faucetBusy={faucetBusy}
             faucetError={faucetError}
             faucetNotice={faucetNotice}
@@ -281,6 +304,16 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   </div>
                 </div>
               </div>
+
+              {profile.isBanned && (
+                <div
+                  className="rounded-xl border border-[#6b342e] bg-[#2a1513] p-3 text-xs text-[#fca5a5]"
+                  data-testid="account-banned-banner"
+                >
+                  Аккаунт заблокирован для онлайн-игр.
+                  {profile.bannedReason ? ` Причина: ${profile.bannedReason}` : ''}
+                </div>
+              )}
 
               {authUser ? (
                 <div className="rounded-xl border border-[#2d4932] bg-[#142017] p-3.5 space-y-2">
