@@ -52,11 +52,14 @@ import {
   ScoringMode,
   TableColorChoice,
   TargetScore,
+  WalletDoc,
+  WalletTransactionDoc,
 } from './game/types';
 import {
   OnlineTableDoc,
   abandonTable,
   cancelWaitingTable,
+  claimTimeoutVictory,
   closeStaleWaitingTable,
   createLobbyTable,
   getLobbyTransportKind,
@@ -74,6 +77,7 @@ import {
 } from './services/lobbyService';
 import {
   createMatchRoom,
+  forfeitMatchByLeave,
   startNextRoundInRoom,
   startRematchInRoom,
   surrenderCurrentRound,
@@ -95,6 +99,14 @@ import {
   fetchCloudUserProfile,
   saveCloudUserProfile,
 } from './services/userProfileService';
+import { computePaidTimerDisplay } from './services/walletLogic';
+import {
+  claimTestFaucet,
+  createInitialWalletDoc,
+  ensureWalletInitialized,
+  subscribeToWallet,
+  subscribeToWalletTransactions,
+} from './services/walletService';
 
 function getInitialAutostart(): boolean {
   if (typeof window === 'undefined') return false;
@@ -151,6 +163,9 @@ export default function App() {
   const [lobbyLoading, setLobbyLoading] = useState(false);
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [accountInitialTab, setAccountInitialTab] = useState<
+    'profile' | 'wallet'
+  >('profile');
 
   const [selectedSource, setSelectedSource] = useState<number | 'bar' | null>(
     null
@@ -171,9 +186,15 @@ export default function App() {
     [authUser]
   );
 
+  const [wallet, setWallet] = useState<WalletDoc>(() =>
+    createInitialWalletDoc(currentActorId)
+  );
+  const [walletTxs, setWalletTxs] = useState<WalletTransactionDoc[]>([]);
+
   const timersRef = useRef<number[]>([]);
   const aiRunningTurnRef = useRef<number | null>(null);
   const recordedMatchIdRef = useRef<string | null>(null);
+  const timeoutClaimedKeyRef = useRef<string | null>(null);
   const roomRef = useRef<RoomState>(room);
   const profileRef = useRef<PlayerProfile>(profile);
   const screenRef = useRef(screen);
@@ -277,6 +298,47 @@ export default function App() {
       unsub();
     };
   }, []);
+
+  // Initialize & subscribe to player's coin wallet and ledger
+  useEffect(() => {
+    if (authLoading) return;
+    let active = true;
+    void ensureWalletInitialized(lobbyTransport, currentActorId)
+      .then((docData) => {
+        if (active) setWallet(docData);
+      })
+      .catch((err) => {
+        console.error('Failed to initialize wallet:', err);
+      });
+
+    const unsubWallet = subscribeToWallet(
+      lobbyTransport,
+      currentActorId,
+      (nextWallet) => {
+        if (active) setWallet(nextWallet);
+      },
+      (err) => {
+        console.error('Wallet subscription error:', err);
+      }
+    );
+
+    const unsubTxs = subscribeToWalletTransactions(
+      lobbyTransport,
+      currentActorId,
+      (txs) => {
+        if (active) setWalletTxs(txs);
+      },
+      (err) => {
+        console.error('Wallet transactions error:', err);
+      }
+    );
+
+    return () => {
+      active = false;
+      unsubWallet();
+      unsubTxs();
+    };
+  }, [authLoading, currentActorId, lobbyTransport]);
 
   // Subscribe to open lobby tables when viewing the lobby screen
   useEffect(() => {
@@ -525,7 +587,7 @@ export default function App() {
     if (
       screen !== 'playing' ||
       room.status !== 'playing' ||
-      room.turnDeadline === null
+      (room.turnDeadline === null && !room.turnStartedAtMs)
     ) {
       return;
     }
@@ -534,12 +596,106 @@ export default function App() {
       setNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(id);
-  }, [screen, room.status, room.turnDeadline]);
+  }, [screen, room.status, room.turnDeadline, room.turnStartedAtMs]);
+
+  const paidTimerDisplay = useMemo(
+    () =>
+      computePaidTimerDisplay({
+        status: room.status,
+        stake: room.stake ?? 0,
+        turnDurationSec: room.turnDurationSec,
+        turnStartedAtMs: room.turnStartedAtMs,
+        turnDeadline: room.turnDeadline,
+        reserveBankMs: room.reserveBankMs,
+        boardState: gameState,
+        nowMs,
+      }),
+    [
+      gameState,
+      nowMs,
+      room.reserveBankMs,
+      room.stake,
+      room.status,
+      room.turnDeadline,
+      room.turnDurationSec,
+      room.turnStartedAtMs,
+    ]
+  );
 
   const secondsLeft = useMemo(() => {
-    if (room.status !== 'playing' || room.turnDeadline === null) return null;
+    if (room.status !== 'playing') return null;
+    if ((room.stake ?? 0) > 0 && room.opponent === 'online') {
+      return paidTimerDisplay.turnSecondsLeft;
+    }
+    if (room.turnDeadline === null) return null;
     return Math.max(0, Math.ceil((room.turnDeadline - nowMs) / 1000));
-  }, [nowMs, room.status, room.turnDeadline]);
+  }, [
+    nowMs,
+    paidTimerDisplay.turnSecondsLeft,
+    room.opponent,
+    room.stake,
+    room.status,
+    room.turnDeadline,
+  ]);
+
+  // Claim technical timeout victory when stalling opponent exhausts turn + reserve bank
+  useEffect(() => {
+    if (
+      screen !== 'playing' ||
+      room.opponent !== 'online' ||
+      room.status !== 'playing' ||
+      (room.stake ?? 0) <= 0 ||
+      !room.roomCode ||
+      !paidTimerDisplay.isTimedOut ||
+      !paidTimerDisplay.activeSide
+    ) {
+      return;
+    }
+    const localSide = room.localSide ?? 'white';
+    const stallingSide = paidTimerDisplay.activeSide;
+    if (stallingSide === localSide) {
+      return;
+    }
+
+    const claimKey = `${room.roomCode}:${room.roundNumber}:${gameState.turnNumber}:${stallingSide}`;
+    if (timeoutClaimedKeyRef.current === claimKey) {
+      return;
+    }
+    timeoutClaimedKeyRef.current = claimKey;
+
+    const code = room.roomCode;
+    void claimTimeoutVictory(lobbyTransport, code, stallingSide)
+      .then((updatedDoc) => {
+        if (updatedDoc && updatedDoc.status === 'match_over') {
+          const settledRoom = firestoreDocToRoomState(
+            updatedDoc,
+            currentActorId
+          );
+          roomRef.current = settledRoom;
+          setRoom(settledRoom);
+        }
+      })
+      .catch(() => {
+        window.setTimeout(() => {
+          if (timeoutClaimedKeyRef.current === claimKey) {
+            timeoutClaimedKeyRef.current = null;
+          }
+        }, 1500);
+      });
+  }, [
+    currentActorId,
+    gameState.turnNumber,
+    lobbyTransport,
+    paidTimerDisplay.activeSide,
+    paidTimerDisplay.isTimedOut,
+    room.localSide,
+    room.opponent,
+    room.roomCode,
+    room.roundNumber,
+    room.stake,
+    room.status,
+    screen,
+  ]);
 
   // Sync document.body.dataset.state
   useEffect(() => {
@@ -635,6 +791,12 @@ export default function App() {
               hostUid: currentRoom.hostUid,
               guestUid: currentRoom.guestUid,
               status: currentRoom.status,
+            },
+            {
+              resetTurnClock:
+                nextRoom.turnStartedAtMs !== currentRoom.turnStartedAtMs,
+              turnStartedAtMs: nextRoom.turnStartedAtMs,
+              reserveBankMs: nextRoom.reserveBankMs,
             }
           ).catch((err) => {
             console.error('Failed to push online move:', err);
@@ -789,7 +951,23 @@ export default function App() {
           currentRoom.roomCode,
           roomSnapshot
         ).catch(() => {});
-      } else if (currentRoom.status !== 'abandoned') {
+      } else if (
+        (currentRoom.stake ?? 0) > 0 &&
+        (currentRoom.status === 'playing' || currentRoom.status === 'round_over')
+      ) {
+        const forfeited = forfeitMatchByLeave(
+          currentRoom,
+          currentRoom.localSide ?? 'white'
+        );
+        await pushTableRoundResolution(
+          transportRef.current,
+          currentRoom.roomCode,
+          forfeited
+        ).catch(() => {});
+      } else if (
+        currentRoom.status !== 'abandoned' &&
+        currentRoom.status !== 'match_over'
+      ) {
         await abandonTable(
           transportRef.current,
           currentRoom.roomCode,
@@ -821,18 +999,25 @@ export default function App() {
     }
   }, [lobbyTransport]);
 
+  const handleClaimFaucet = useCallback(async () => {
+    const updated = await claimTestFaucet(lobbyTransport, currentActorId);
+    setWallet(updated);
+  }, [currentActorId, lobbyTransport]);
+
   const handleCreateLobbyTable = useCallback(
     async (params: {
       mode: GameMode;
       targetScore: TargetScore;
       scoringMode: ScoringMode;
       colorChoice: TableColorChoice;
+      stake: number;
     }) => {
       setOnlineBusy(true);
       setOnlineError(null);
       clearScheduledTimers();
       aiRunningTurnRef.current = null;
       recordedMatchIdRef.current = null;
+      timeoutClaimedKeyRef.current = null;
       setDiceRolling(false);
       setSelectedSource(null);
 
@@ -843,6 +1028,7 @@ export default function App() {
           targetScore: params.targetScore,
           scoringMode: params.scoringMode,
           colorChoice: params.colorChoice,
+          stake: params.stake,
           profile,
           hostUid: currentActorId,
         });
@@ -876,6 +1062,7 @@ export default function App() {
       clearScheduledTimers();
       aiRunningTurnRef.current = null;
       recordedMatchIdRef.current = null;
+      timeoutClaimedKeyRef.current = null;
       setDiceRolling(false);
       setSelectedSource(null);
 
@@ -1022,7 +1209,23 @@ export default function App() {
           currentRoom.roomCode,
           roomSnapshot
         ).catch(() => {});
-      } else if (currentRoom.status !== 'abandoned') {
+      } else if (
+        (currentRoom.stake ?? 0) > 0 &&
+        (currentRoom.status === 'playing' || currentRoom.status === 'round_over')
+      ) {
+        const forfeited = forfeitMatchByLeave(
+          currentRoom,
+          currentRoom.localSide ?? 'white'
+        );
+        void pushTableRoundResolution(
+          transportRef.current,
+          currentRoom.roomCode,
+          forfeited
+        ).catch(() => {});
+      } else if (
+        currentRoom.status !== 'abandoned' &&
+        currentRoom.status !== 'match_over'
+      ) {
         void abandonTable(
           transportRef.current,
           currentRoom.roomCode,
@@ -1066,12 +1269,16 @@ export default function App() {
   }, [clearScheduledTimers]);
 
   const handleRematch = useCallback(() => {
+    const currentRoom = roomRef.current;
+    if (currentRoom.opponent === 'online' && (currentRoom.stake ?? 0) > 0) {
+      return;
+    }
     clearScheduledTimers();
     aiRunningTurnRef.current = null;
     recordedMatchIdRef.current = null;
+    timeoutClaimedKeyRef.current = null;
     setDiceRolling(false);
     setSelectedSource(null);
-    const currentRoom = roomRef.current;
     const nextRoom = startRematchInRoom(currentRoom, Date.now());
     roomRef.current = nextRoom;
     setRoom(nextRoom);
@@ -1622,11 +1829,15 @@ export default function App() {
       ) : screen === 'account' ? (
         <AccountPage
           profile={profile}
+          wallet={wallet}
+          transactions={walletTxs}
+          initialTab={accountInitialTab}
           authUser={authUser}
           authError={authError}
           busy={regBusy}
           onBack={() => setScreen('lobby')}
           onSaveProfile={handleSaveProfile}
+          onClaimFaucet={handleClaimFaucet}
           onRegisterGoogle={handleRegisterGoogle}
           onSignInGoogle={handleSignInGoogle}
           onSignOutGoogle={handleSignOutGoogle}
@@ -1634,6 +1845,7 @@ export default function App() {
       ) : screen === 'lobby' ? (
         <OnlineLobbyScreen
           profile={profile}
+          wallet={wallet}
           authUser={authUser}
           authError={authError}
           transport={lobbyTransport}
@@ -1644,7 +1856,14 @@ export default function App() {
           error={onlineError}
           nowMs={nowMs}
           defaultConfig={lobbyConfig}
-          onOpenAccount={() => setScreen('account')}
+          onOpenAccount={() => {
+            setAccountInitialTab('profile');
+            setScreen('account');
+          }}
+          onOpenWallet={() => {
+            setAccountInitialTab('wallet');
+            setScreen('account');
+          }}
           onOpenAuth={() => {
             setAuthError(null);
             setGuestEntered(false);
@@ -1661,6 +1880,8 @@ export default function App() {
           {/* Left Desktop Sidebar + Mobile Top/Bottom Panels */}
           <GameSidebar
             room={room}
+            wallet={wallet}
+            paidTimerDisplay={paidTimerDisplay}
             whitePip={whitePip}
             blackPip={blackPip}
             secondsLeft={secondsLeft}

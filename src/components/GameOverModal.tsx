@@ -1,7 +1,12 @@
 import React from 'react';
-import { ArrowRight, Home, RotateCcw, Trophy } from 'lucide-react';
+import { ArrowRight, Coins, Home, RotateCcw, Trophy } from 'lucide-react';
 import { getVictoryRankLabel } from '../game/rules';
 import { RoomState } from '../game/types';
+import {
+  DEFAULT_RAKE_PERCENT,
+  calculateMatchSettlement,
+  formatCoins,
+} from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
 
 interface GameOverModalProps {
@@ -29,14 +34,28 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   }
 
   const isMatchOver = status === 'match_over';
+  const stake = room.stake ?? 0;
+  const isPaidMatch = room.opponent === 'online' && stake > 0;
+  const pot = room.pot ?? stake * 2;
+  const rakePercent = room.rakePercent ?? DEFAULT_RAKE_PERCENT;
+  const settlement = calculateMatchSettlement(pot, rakePercent);
+  const rakeAmount =
+    (room.rakeAmount ?? 0) > 0 ? room.rakeAmount! : settlement.rake;
+  const winAmount =
+    (room.winAmount ?? 0) > 0 ? room.winAmount! : settlement.winAmount;
+
   const roundWinnerPlayer = lastRoundResult
     ? players[lastRoundResult.winner]
     : players.white;
   const matchWinnerSide = scores.white >= scores.black ? 'white' : 'black';
   const matchWinnerPlayer = players[matchWinnerSide];
+  const viewerWonMatch =
+    room.opponent !== 'online' || (room.localSide ?? 'white') === matchWinnerSide;
 
   const rankDescription = lastRoundResult
-    ? lastRoundResult.bySurrender
+    ? lastRoundResult.byTimeout || room.winReason === 'timeout'
+      ? 'Время соперника вышло · Техническая победа'
+      : lastRoundResult.bySurrender
       ? lastRoundResult.rank === 'mars'
         ? 'Соперник сдался · Марс'
         : 'Соперник сдался'
@@ -172,6 +191,47 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           </div>
         )}
 
+        {!isAbandoned && isMatchOver && isPaidMatch && (
+          <div
+            className="mt-4 rounded-xl border border-[#5f4124] bg-[#160f0a] p-3.5 space-y-1.5 text-xs"
+            data-testid="gameover-payout-breakdown"
+          >
+            <div className="flex items-center gap-1.5 font-semibold text-[#e5b869] pb-1 border-b border-[#2e1e13]">
+              <Coins className="w-3.5 h-3.5" />
+              <span>Финансовый итог стола</span>
+            </div>
+            <div className="flex items-center justify-between text-[#dfd1bc]">
+              <span>Ставка игрока:</span>
+              <span className="font-mono-tabular font-semibold">
+                {formatCoins(stake)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[#dfd1bc]">
+              <span>Общий банк:</span>
+              <span className="font-mono-tabular font-semibold">
+                {formatCoins(pot)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[#bfa98a]">
+              <span>Комиссия платформы ({rakePercent}%):</span>
+              <span className="font-mono-tabular">{formatCoins(rakeAmount)}</span>
+            </div>
+            <div
+              className={`flex items-center justify-between pt-1.5 border-t border-[#2e1e13] font-bold text-sm ${
+                viewerWonMatch ? 'text-[#4ade80]' : 'text-[#f87171]'
+              }`}
+              data-testid="gameover-net-payout"
+            >
+              <span>{viewerWonMatch ? 'Чистый выигрыш:' : 'Итог по ставке:'}</span>
+              <span className="font-mono-tabular">
+                {viewerWonMatch
+                  ? `+${formatCoins(winAmount)}`
+                  : `-${formatCoins(stake)}`}
+              </span>
+            </div>
+          </div>
+        )}
+
         {!isAbandoned && !isMatchOver && lastRoundResult && (
           <div
             className="mt-3.5 rounded-xl bg-[#160f0a] border border-[#3a2618] px-3.5 py-2.5 text-center text-xs text-[#cbb699]"
@@ -200,21 +260,29 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             </button>
           ) : isMatchOver ? (
             <>
-              <button
-                type="button"
-                data-start="true"
-                data-testid="rematch-btn"
-                onClick={onRematch}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] text-[#1a1008] font-bold text-sm transition-colors whitespace-nowrap cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>Реванш</span>
-              </button>
+              {!isPaidMatch && (
+                <button
+                  type="button"
+                  data-start="true"
+                  data-testid="rematch-btn"
+                  onClick={onRematch}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] text-[#1a1008] font-bold text-sm transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Реванш</span>
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="back-to-settings-btn"
                 onClick={onBackToMenu}
-                className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-[#4c3320] bg-[#261911] hover:bg-[#322116] text-[#e8d9c3] font-semibold text-sm transition-colors whitespace-nowrap cursor-pointer"
+                className={`${
+                  isPaidMatch ? 'flex-1' : ''
+                } inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl ${
+                  isPaidMatch
+                    ? 'bg-[#d4a359] hover:bg-[#e1b46c] text-[#1a1008] font-bold'
+                    : 'border border-[#4c3320] bg-[#261911] hover:bg-[#322116] text-[#e8d9c3] font-semibold'
+                } text-sm transition-colors whitespace-nowrap cursor-pointer`}
               >
                 <Home className="w-4 h-4" />
                 <span>Выйти в лобби</span>

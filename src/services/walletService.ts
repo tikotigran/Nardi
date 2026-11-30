@@ -4,10 +4,10 @@ import {
   getDoc,
   limit,
   onSnapshot,
-  orderBy,
   query,
   runTransaction,
   serverTimestamp,
+  where,
 } from 'firebase/firestore';
 import {
   LobbyTransportKind,
@@ -575,14 +575,28 @@ export function subscribeToWalletTransactions(
   const txPath = `wallets/${uid}/transactions`;
   const q = query(
     collection(db, 'wallets', uid, 'transactions'),
-    orderBy('createdAt', 'desc'),
-    limit(50)
+    where('uid', '==', uid),
+    limit(100)
   );
+
+  const getTxMs = (tx: WalletTransactionDoc): number => {
+    if (typeof tx.createdAtMs === 'number' && Number.isFinite(tx.createdAtMs)) {
+      return tx.createdAtMs;
+    }
+    const raw = tx.createdAt as { toMillis?: () => number } | undefined;
+    if (raw && typeof raw.toMillis === 'function') {
+      return raw.toMillis();
+    }
+    return 0;
+  };
 
   return onSnapshot(
     q,
     (snap) => {
-      const rows = snap.docs.map((d) => d.data() as WalletTransactionDoc);
+      const rows = snap.docs
+        .map((d) => d.data() as WalletTransactionDoc)
+        .sort((a, b) => getTxMs(b) - getTxMs(a))
+        .slice(0, 50);
       onUpdate(rows);
     },
     (error) => {

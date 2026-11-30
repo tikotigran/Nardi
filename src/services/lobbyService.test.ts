@@ -200,3 +200,72 @@ test('joinLocalTableInMap blocks host from joining their own waiting table', () 
     /Нельзя войти за свой собственный стол с этого же аккаунта/
   );
 });
+
+test('createLocalTableInMap and joinLocalTableInMap configure stake, pot, 45s timer, and 90s reserve bank', () => {
+  const t0 = 1_700_000_000_000;
+  const hostProfile = makeProfile('host_1', 'Хост');
+  const guestProfile = makeProfile('guest_1', 'Гость');
+
+  const { nextMap, table } = createLocalTableInMap(
+    {},
+    {
+      mode: 'short',
+      targetScore: 1,
+      scoringMode: 'wins',
+      colorChoice: 'white',
+      stake: 250,
+      profile: hostProfile,
+      hostUid: 'host_1',
+    },
+    t0
+  );
+
+  assert.equal(table.stake, 250);
+  assert.equal(table.pot, 250);
+  assert.equal(table.rakePercent, 5);
+  assert.equal(table.turnDurationSec, 45);
+  assert.deepEqual(table.reserveBankMs, { white: 90_000, black: 90_000 });
+
+  const joined = joinLocalTableInMap(
+    nextMap,
+    {
+      tableId: table.roomCode,
+      profile: guestProfile,
+      guestUid: 'guest_1',
+    },
+    t0 + 5_000
+  );
+  assert.equal(joined.result.kind, 'joined');
+  assert.equal(joined.result.room.pot, 500);
+  assert.equal(joined.result.room.stake, 250);
+  assert.equal(joined.result.room.turnStartedAtMs, t0 + 5_000);
+});
+
+test('pruneStaleLocalTables invokes onPrunedWaitingTable for expired waiting paid tables', () => {
+  const t0 = 1_700_000_000_000;
+  const { nextMap, table } = createLocalTableInMap(
+    {} as LocalTableMap,
+    {
+      mode: 'long',
+      targetScore: 1,
+      scoringMode: 'wins',
+      colorChoice: 'auto',
+      stake: 100,
+      profile: makeProfile('host_paid', 'Платный'),
+      hostUid: 'host_paid',
+    },
+    t0
+  );
+
+  const prunedWaiting: string[] = [];
+  const next = pruneStaleLocalTables(
+    nextMap,
+    t0 + HOST_ONLINE_TIMEOUT_MS + 1000,
+    (expiredTable) => {
+      prunedWaiting.push(expiredTable.roomCode);
+    }
+  );
+  assert.deepEqual(prunedWaiting, [table.roomCode]);
+  assert.equal(next[table.roomCode], undefined);
+});
+

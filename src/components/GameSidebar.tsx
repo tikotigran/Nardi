@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   BookOpen,
+  Coins,
   Flag,
   Home,
   Undo2,
@@ -8,11 +9,14 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { Player, RoomState } from '../game/types';
+import { Player, RoomState, WalletDoc } from '../game/types';
+import { PaidTimerDisplay, formatCoins } from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
 
 interface GameSidebarProps {
   room: RoomState;
+  wallet?: WalletDoc;
+  paidTimerDisplay?: PaidTimerDisplay;
   whitePip: number;
   blackPip: number;
   secondsLeft: number | null;
@@ -39,6 +43,8 @@ function formatSeconds(sec: number | null): string {
 
 export const GameSidebar: React.FC<GameSidebarProps> = ({
   room,
+  wallet,
+  paidTimerDisplay,
   whitePip,
   blackPip,
   secondsLeft,
@@ -58,6 +64,9 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
   const localSide: Player = room.localSide ?? 'white';
   const activePlayer: Player = boardState.currentPlayer;
   const isOnline = room.opponent === 'online';
+  const stake = room.stake ?? 0;
+  const pot = room.pot ?? stake * 2;
+  const isPaidMatch = isOnline && stake > 0;
   const isOpeningRoll = boardState.turnPhase === 'opening_roll';
   const isBlackTurn =
     !isOpeningRoll && activePlayer === 'black' && room.status === 'playing';
@@ -110,14 +119,36 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     return side === 'black' ? isBlackTurn : isWhiteTurn;
   };
 
+  const getSideTimerText = (side: Player) => {
+    const isSideClockActive = paidTimerDisplay
+      ? paidTimerDisplay.activeSide === side
+      : getSideIsTurn(side);
+    if (!isSideClockActive) return '—';
+    if (paidTimerDisplay && paidTimerDisplay.turnSecondsLeft !== null) {
+      if (paidTimerDisplay.inReserve) return 'Резерв';
+      return formatSeconds(paidTimerDisplay.turnSecondsLeft);
+    }
+    return formatSeconds(secondsLeft);
+  };
+
   const renderDesktopPlayerCard = (
     side: Player,
     testId: 'opponent-card' | 'player-card'
   ) => {
     const player = players[side];
     const isTurn = getSideIsTurn(side);
+    const isClockActive = paidTimerDisplay
+      ? paidTimerDisplay.activeSide === side
+      : isTurn;
     const pip = getSidePip(side);
     const statusText = getSideStatusText(side);
+    const reserveSec = paidTimerDisplay
+      ? paidTimerDisplay.reserveSecondsLeft[side]
+      : Math.ceil((room.reserveBankMs?.[side] ?? 0) / 1000);
+    const isLowClock =
+      isClockActive &&
+      ((paidTimerDisplay?.inReserve ?? false) ||
+        (paidTimerDisplay?.turnSecondsLeft ?? secondsLeft ?? 99) <= 10);
 
     return (
       <section
@@ -178,29 +209,61 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             <span className="text-[#a89073]">Таймер:</span>
             <span
               className={`font-mono-tabular font-semibold ${
-                isTurn && secondsLeft !== null && secondsLeft <= 10
+                isLowClock
                   ? 'text-[#f87171]'
-                  : isTurn
+                  : isClockActive
                   ? 'text-[#e5b869]'
                   : 'text-[#846e54]'
               }`}
               data-testid={`turn-timer-${side}`}
             >
-              {isTurn ? formatSeconds(secondsLeft) : '—'}
+              {getSideTimerText(side)}
             </span>
           </div>
         </div>
 
+        {isPaidMatch && (
+          <div className="mt-1 flex items-center justify-between text-[11px]">
+            <span className="text-[#a89073]">Резервный банк:</span>
+            <span
+              className={`font-mono-tabular font-semibold ${
+                isClockActive && paidTimerDisplay?.inReserve
+                  ? 'text-[#f87171]'
+                  : 'text-[#dfd1bc]'
+              }`}
+              data-testid={`reserve-timer-${side}`}
+            >
+              {formatSeconds(reserveSec)}
+            </span>
+          </div>
+        )}
+
         {localSide === side && (
-          <button
-            type="button"
-            onClick={onOpenProfile}
-            data-testid="sidebar-profile-btn"
-            className="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#4d3421] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#ecdcc4] transition-colors cursor-pointer"
-          >
-            <UserCog className="w-3.5 h-3.5 text-[#e5b869]" />
-            <span>Профиль / Анкета</span>
-          </button>
+          <div className="mt-2 space-y-1.5">
+            {wallet && (
+              <div
+                className="flex items-center justify-between px-2.5 py-1 rounded-lg border border-[#3d291a] bg-[#160f0a] text-[11px]"
+                data-testid="sidebar-wallet-balance"
+              >
+                <span className="text-[#bfa98a] inline-flex items-center gap-1">
+                  <Coins className="w-3 h-3 text-[#e5b869]" />
+                  <span>Баланс:</span>
+                </span>
+                <span className="font-mono-tabular font-bold text-[#f3d48c]">
+                  {formatCoins(wallet.balance)}
+                </span>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              data-testid="sidebar-profile-btn"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#4d3421] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#ecdcc4] transition-colors cursor-pointer"
+            >
+              <UserCog className="w-3.5 h-3.5 text-[#e5b869]" />
+              <span>Профиль / Анкета</span>
+            </button>
+          </div>
         )}
       </section>
     );
@@ -235,6 +298,17 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                 data-testid="sidebar-room-code"
               >
                 Стол {room.roomCode}
+              </div>
+            )}
+            {isPaidMatch && (
+              <div
+                className="mt-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-md border border-[#5f4124] bg-[#241810] font-mono-tabular text-[11px] font-bold text-[#f3d48c]"
+                data-testid="sidebar-stake-pot"
+              >
+                <Coins className="w-3 h-3 text-[#e5b869]" />
+                <span>
+                  Ставка: {formatCoins(stake)} · Банк: {formatCoins(pot)}
+                </span>
               </div>
             )}
           </div>
@@ -378,9 +452,15 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             </div>
             <div className="text-[11px] text-[#bfa98a] font-mono-tabular">
               Pip {getSidePip(topSide)} ·{' '}
-              {getSideIsTurn(topSide)
-                ? formatSeconds(secondsLeft)
+              {paidTimerDisplay?.activeSide === topSide || getSideIsTurn(topSide)
+                ? getSideTimerText(topSide)
                 : getSideStatusText(topSide)}
+              {isPaidMatch &&
+                ` · Рез ${formatSeconds(
+                  paidTimerDisplay
+                    ? paidTimerDisplay.reserveSecondsLeft[topSide]
+                    : Math.ceil((room.reserveBankMs?.[topSide] ?? 0) / 1000)
+                )}`}
             </div>
           </div>
         </div>
@@ -451,9 +531,16 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             </div>
             <div className="text-[11px] text-[#bfa98a] font-mono-tabular">
               Pip {getSidePip(bottomSide)} ·{' '}
-              {getSideIsTurn(bottomSide)
-                ? formatSeconds(secondsLeft)
+              {paidTimerDisplay?.activeSide === bottomSide ||
+              getSideIsTurn(bottomSide)
+                ? getSideTimerText(bottomSide)
                 : getSideStatusText(bottomSide)}
+              {isPaidMatch &&
+                ` · Рез ${formatSeconds(
+                  paidTimerDisplay
+                    ? paidTimerDisplay.reserveSecondsLeft[bottomSide]
+                    : Math.ceil((room.reserveBankMs?.[bottomSide] ?? 0) / 1000)
+                )}`}
             </div>
           </div>
         </button>

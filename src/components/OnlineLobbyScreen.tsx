@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   BookOpen,
+  Coins,
   Cpu,
   Globe,
   Layers,
@@ -11,6 +12,7 @@ import {
   RefreshCw,
   UserCog,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -23,12 +25,21 @@ import {
   ScoringMode,
   TableColorChoice,
   TargetScore,
+  WalletDoc,
 } from '../game/types';
 import { OnlineTableDoc, filterOpenTablesByMode } from '../services/lobbyService';
+import {
+  DEFAULT_RAKE_PERCENT,
+  STAKE_PRESETS,
+  calculateMatchSettlement,
+  formatCoins,
+  normalizeStake,
+} from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
 
 interface OnlineLobbyScreenProps {
   profile: PlayerProfile;
+  wallet: WalletDoc;
   authUser: User | null;
   authError: string | null;
   transport: LobbyTransportKind;
@@ -40,6 +51,7 @@ interface OnlineLobbyScreenProps {
   nowMs?: number;
   defaultConfig: GameConfig;
   onOpenAccount: () => void;
+  onOpenWallet: () => void;
   onOpenAuth: () => void;
   onSignOutGoogle: () => Promise<void>;
   onOpenRules: () => void;
@@ -49,6 +61,7 @@ interface OnlineLobbyScreenProps {
     targetScore: TargetScore;
     scoringMode: ScoringMode;
     colorChoice: TableColorChoice;
+    stake: number;
   }) => Promise<void>;
   onStartBotMatch: (params: {
     mode: GameMode;
@@ -85,6 +98,7 @@ function getFormatLabel(targetScore: TargetScore): string {
 
 export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   profile,
+  wallet,
   authUser,
   authError,
   transport,
@@ -96,6 +110,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   nowMs,
   defaultConfig,
   onOpenAccount,
+  onOpenWallet,
   onOpenAuth,
   onSignOutGoogle,
   onOpenRules,
@@ -120,10 +135,19 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   const [newDifficulty, setNewDifficulty] = useState<AIDifficulty>(
     defaultConfig.aiDifficulty
   );
+  const [newStake, setNewStake] = useState<number>(0);
 
   const visibleTables = useMemo(
     () => filterOpenTablesByMode(tables, filter, nowMs ?? Date.now()),
     [tables, filter, nowMs]
+  );
+
+  const normalizedStake = normalizeStake(newStake);
+  const insufficientCreateBalance =
+    setupTargetKind === 'online' && normalizedStake > wallet.balance;
+  const stakeSettlementPreview = useMemo(
+    () => calculateMatchSettlement(normalizedStake * 2, DEFAULT_RAKE_PERCENT),
+    [normalizedStake]
   );
 
   const openSetupModal = (kind: 'online' | 'ai') => {
@@ -131,6 +155,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     setNewTarget(defaultConfig.targetScore ?? 1);
     setNewScoring(defaultConfig.scoringMode ?? 'wins');
     setNewDifficulty(defaultConfig.aiDifficulty);
+    setNewStake(0);
     setSetupTargetKind(kind);
   };
 
@@ -148,11 +173,16 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
       return;
     }
 
+    if (insufficientCreateBalance) {
+      return;
+    }
+
     await onCreateTable({
       mode: newMode,
       targetScore: newTarget,
       scoringMode: newScoring,
       colorChoice: newColor,
+      stake: normalizedStake,
     });
     setSetupTargetKind(null);
   };
@@ -214,6 +244,21 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             >
               <BookOpen className="w-3.5 h-3.5 text-[#d4a359]" />
               <span>Правила</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenWallet}
+              data-testid="lobby-wallet-btn"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#5f4124] bg-[#261a10] hover:bg-[#332215] text-xs font-bold text-[#f3d48c] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Wallet className="w-3.5 h-3.5 text-[#e5b869]" />
+              <span className="font-mono-tabular" data-testid="lobby-wallet-balance">
+                {formatCoins(wallet.balance)}
+              </span>
+              <span className="hidden lg:inline text-[11px] font-semibold text-[#bfa98a]">
+                · Кошелёк
+              </span>
             </button>
 
             <button
@@ -408,12 +453,16 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 const hostSide = table.hostSide === 'black' ? 'black' : 'white';
                 const creator = table.players[hostSide];
                 const isOwnTable = table.hostUid === currentActorId;
+                const tableStake = normalizeStake(table.stake ?? 0);
+                const insufficientJoinBalance =
+                  !isOwnTable && tableStake > wallet.balance;
 
                 return (
                   <article
                     key={table.roomCode}
                     data-testid="open-table-card"
                     data-table-mode={table.mode}
+                    data-table-stake={tableStake}
                     className="rounded-xl border border-[#46301e] bg-[#21160f] p-4 flex flex-col justify-between gap-3.5 hover:border-[#6c4a2e] transition-colors"
                   >
                     <div className="flex items-start justify-between gap-3">
@@ -450,7 +499,41 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#362417]">
+                    {/* Stake & Pot Highlight Row */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#3a2618] bg-[#160f0a] px-3 py-2 text-xs">
+                      <div
+                        className="inline-flex items-center gap-1.5 font-semibold"
+                        data-testid="table-stake-badge"
+                      >
+                        <Coins
+                          className={`w-3.5 h-3.5 ${
+                            tableStake > 0 ? 'text-[#e5b869]' : 'text-[#8e7456]'
+                          }`}
+                        />
+                        <span
+                          className={
+                            tableStake > 0
+                              ? 'text-[#f3d48c] font-mono-tabular'
+                              : 'text-[#bfa98a]'
+                          }
+                        >
+                          {tableStake > 0
+                            ? `Ставка: ${formatCoins(tableStake)}`
+                            : 'Бесплатный стол'}
+                        </span>
+                      </div>
+                      {tableStake > 0 ? (
+                        <div className="text-[11px] text-[#bfa98a] font-mono-tabular">
+                          Банк: {formatCoins(tableStake * 2)} · 45с + 90с
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-[#8e7456]">
+                          Без списания монет
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[#362417]">
                       <div className="flex flex-wrap items-center gap-2 text-xs text-[#dfd1bc]">
                         <span className="font-semibold text-[#faf2e4]">
                           {table.mode === 'short'
@@ -479,14 +562,20 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
 
                       <button
                         type="button"
-                        disabled={busy || isOwnTable}
+                        disabled={busy || isOwnTable || insufficientJoinBalance}
                         onClick={() => void onJoinTable(table.roomCode)}
                         data-testid="join-table-btn"
                         className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:bg-[#332216] disabled:text-[#9c8467] text-xs sm:text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
                       >
                         <Globe className="w-3.5 h-3.5" />
                         <span>
-                          {isOwnTable ? 'Ваш стол' : 'Войти за стол'}
+                          {isOwnTable
+                            ? 'Ваш стол'
+                            : insufficientJoinBalance
+                            ? `Нужно ${formatCoins(tableStake)}`
+                            : tableStake > 0
+                            ? `Войти за ${formatCoins(tableStake)}`
+                            : 'Войти за стол'}
                         </span>
                       </button>
                     </div>
@@ -688,6 +777,103 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 </div>
               )}
 
+              {/* Stake Selection (for Online Table) */}
+              {setupTargetKind === 'online' && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold tracking-wider text-[#b99f7d]">
+                      Ставка на матч
+                    </span>
+                    <span className="text-xs font-mono-tabular text-[#e5b869]">
+                      Доступно: {formatCoins(wallet.balance)}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    {STAKE_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setNewStake(preset)}
+                        data-create-stake={preset}
+                        className={`px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          normalizedStake === preset
+                            ? 'bg-[#362215] border-[#d4a359] text-[#faf2e4]'
+                            : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4]'
+                        }`}
+                      >
+                        {preset === 0 ? 'Без ставки' : formatCoins(preset)}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="stake-custom-input"
+                      className="block text-[11px] font-medium text-[#9c8467] mb-1"
+                    >
+                      Или введите свою ставку (монет)
+                    </label>
+                    <input
+                      id="stake-custom-input"
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      step={1}
+                      value={newStake}
+                      onChange={(e) =>
+                        setNewStake(
+                          e.target.value === ''
+                            ? 0
+                            : normalizeStake(Number(e.target.value))
+                        )
+                      }
+                      data-testid="stake-custom-input"
+                      className="w-full px-3 py-2 rounded-xl border border-[#4a311f] bg-[#140d09] font-mono-tabular text-sm text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                    />
+                  </div>
+
+                  {insufficientCreateBalance && (
+                    <p
+                      className="text-xs font-semibold text-[#f87171]"
+                      data-testid="stake-balance-error"
+                    >
+                      Недостаточно монет на балансе (доступно{' '}
+                      {formatCoins(wallet.balance)}).
+                    </p>
+                  )}
+
+                  {normalizedStake > 0 && !insufficientCreateBalance && (
+                    <div
+                      className="rounded-xl border border-[#452e1d] bg-[#140d09] p-3 space-y-1 text-xs"
+                      data-testid="stake-preview-box"
+                    >
+                      <div className="flex items-center justify-between text-[#dfd1bc]">
+                        <span>Общий банк (x2):</span>
+                        <span className="font-mono-tabular font-bold text-[#faf2e4]">
+                          {formatCoins(stakeSettlementPreview.pot)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[#bfa98a]">
+                        <span>Комиссия платформы ({DEFAULT_RAKE_PERCENT}%):</span>
+                        <span className="font-mono-tabular">
+                          {formatCoins(stakeSettlementPreview.rake)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[#86efac] font-semibold">
+                        <span>Выигрыш победителя:</span>
+                        <span className="font-mono-tabular">
+                          {formatCoins(stakeSettlementPreview.winAmount)}
+                        </span>
+                      </div>
+                      <div className="pt-1 border-t border-[#2d1e13] text-[11px] text-[#9c8467]">
+                        Таймер: 45с на ход + 90с резервный банк на матч
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Color Choice */}
               <div>
                 <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5">
@@ -722,9 +908,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={busy}
+                  disabled={busy || insufficientCreateBalance}
                   data-testid="confirm-create-table-btn"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs sm:text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   {setupTargetKind === 'ai' ? (
                     <>
@@ -734,7 +920,11 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   ) : (
                     <>
                       <Plus className="w-4 h-4" />
-                      <span>Создать и войти</span>
+                      <span>
+                        {normalizedStake > 0
+                          ? `Создать за ${formatCoins(normalizedStake)}`
+                          : 'Создать и войти'}
+                      </span>
                     </>
                   )}
                 </button>
