@@ -170,10 +170,16 @@ export function buildSpectatorEventsFromSnapshot(
     push('status', `Начался раунд ${next.roundNumber}`);
   }
 
-  // Opening roll detection
+  const adminForcedChanged = Boolean(
+    next.adminDiceRoll &&
+      next.adminDiceRoll.rollId !== prev.adminDiceRoll?.rollId
+  );
+
+  // Opening roll detection (skip if admin forced roll settled opening directly)
   if (
-    prev.boardState.turnPhase === 'opening_roll' ||
-    next.boardState.turnPhase === 'opening_roll'
+    !adminForcedChanged &&
+    (prev.boardState.turnPhase === 'opening_roll' ||
+      next.boardState.turnPhase === 'opening_roll')
   ) {
     const prevOp = prev.boardState.openingRoll ?? null;
     const nextOp = next.boardState.openingRoll ?? null;
@@ -196,25 +202,36 @@ export function buildSpectatorEventsFromSnapshot(
     }
   }
 
-  // Detect dice roll
+  // Detect dice roll (admin forced vs regular player roll)
   const nextDice = next.boardState.dice;
-  const diceJustRolled =
-    nextDice !== null &&
-    (next.boardState.turnPhase === 'moving' ||
-      next.boardState.turnPhase === 'no_moves') &&
-    (prev.boardState.turnPhase === 'waiting_roll' ||
-      prev.boardState.turnPhase === 'opening_roll' ||
-      prev.boardState.turnNumber !== next.boardState.turnNumber ||
-      prev.boardState.currentPlayer !== next.boardState.currentPlayer ||
-      !isSameDice(prev.boardState.dice, nextDice));
-
-  if (diceJustRolled && nextDice) {
+  if (adminForcedChanged && next.adminDiceRoll) {
+    const d = next.adminDiceRoll.dice;
     const roller = next.boardState.currentPlayer;
+    const doubleSuffix = next.adminDiceRoll.isDouble ? ' (Дубль · 4 хода)' : '';
     push(
       'roll',
-      `${getSideLabelRu(roller)}: бросок ${nextDice[0]}–${nextDice[1]}`,
+      `Администратор задал зары для ${getSideLabelRu(roller)}: ${d[0]}–${d[1]}${doubleSuffix}`,
       roller
     );
+  } else {
+    const diceJustRolled =
+      nextDice !== null &&
+      (next.boardState.turnPhase === 'moving' ||
+        next.boardState.turnPhase === 'no_moves') &&
+      (prev.boardState.turnPhase === 'waiting_roll' ||
+        prev.boardState.turnPhase === 'opening_roll' ||
+        prev.boardState.turnNumber !== next.boardState.turnNumber ||
+        prev.boardState.currentPlayer !== next.boardState.currentPlayer ||
+        !isSameDice(prev.boardState.dice, nextDice));
+
+    if (diceJustRolled && nextDice) {
+      const roller = next.boardState.currentPlayer;
+      push(
+        'roll',
+        `${getSideLabelRu(roller)}: бросок ${nextDice[0]}–${nextDice[1]}`,
+        roller
+      );
+    }
   }
 
   // Detect new checker move

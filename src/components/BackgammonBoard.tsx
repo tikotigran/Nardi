@@ -1,13 +1,24 @@
-import React from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Dices } from 'lucide-react';
-import { GameState, MoveOption, MoveStep, Player } from '../game/types';
+import {
+  DEFAULT_BOARD_THEME,
+  adjustHexColor,
+  deriveBoardSurfaceCssVars,
+} from '../game/boardTheme';
+import { BoardThemeConfig, GameState, MoveOption, MoveStep, Player } from '../game/types';
 import { getBoardViewLayout } from '../game/boardView';
+import {
+  computeCheckerStackLayout,
+  computePointCheckerGeometry,
+} from '../game/stackLayout';
 import { CheckerPiece } from './CheckerPiece';
 import { DiceTray, DieFace } from './DiceTray';
 
 interface BackgammonBoardProps {
   state: GameState;
   viewerSide?: Player;
+  theme?: BoardThemeConfig;
+  previewMode?: boolean;
   legalSteps: MoveStep[];
   moveOptionsForSelected: MoveOption[];
   selectedSource: number | 'bar' | null;
@@ -19,9 +30,62 @@ interface BackgammonBoardProps {
   onBoardRoll: () => void;
 }
 
+function buildPointSvgPath(params: {
+  W: number;
+  H: number;
+  checkerRadius: number;
+  cornerRadiusPx: number;
+  triangleHeightPercent: number;
+  isTop: boolean;
+}): string {
+  const { W, H, checkerRadius, cornerRadiusPx, triangleHeightPercent, isTop } = params;
+  const cx = W / 2;
+  const halfBase = Math.min(W / 2 - 0.85, Math.max(checkerRadius + 1.25, W * 0.43));
+  const baseEdgeY = isTop ? 0.85 : H - 0.85;
+  const hRatio = Math.max(0.65, Math.min(0.9, triangleHeightPercent / 100));
+  const tipY = isTop ? Math.round(H * hRatio) : Math.round(H * (1 - hRatio));
+  const cr = Math.max(0, Math.min(cornerRadiusPx, halfBase));
+
+  if (cr <= 0.5) {
+    return `M ${cx - halfBase} ${baseEdgeY} L ${cx + halfBase} ${baseEdgeY} L ${cx} ${tipY} Z`;
+  }
+
+  if (cr >= halfBase - 0.5) {
+    const wellR = halfBase;
+    const cy0 = isTop ? baseEdgeY + wellR : baseEdgeY - wellR;
+    const distToTip = Math.max(wellR + 1, Math.abs(tipY - cy0));
+    const sinTheta = wellR / distToTip;
+    const cosTheta = Math.sqrt(Math.max(0, 1 - sinTheta * sinTheta));
+    const tanDx = wellR * cosTheta;
+    const tanDy = wellR * sinTheta;
+    const tangentY = isTop ? cy0 + tanDy : cy0 - tanDy;
+
+    return isTop
+      ? `M ${cx - tanDx} ${tangentY} A ${wellR} ${wellR} 0 1 1 ${cx + tanDx} ${tangentY} L ${cx} ${tipY} Z`
+      : `M ${cx - tanDx} ${tangentY} A ${wellR} ${wellR} 0 1 0 ${cx + tanDx} ${tangentY} L ${cx} ${tipY} Z`;
+  }
+
+  const dx = -halfBase;
+  const dy = tipY - baseEdgeY;
+  const len = Math.max(1, Math.hypot(dx, dy));
+  const ux = dx / len;
+  const uy = dy / len;
+
+  const rightBaseX = cx + halfBase;
+  const leftBaseX = cx - halfBase;
+
+  return `M ${leftBaseX + cr} ${baseEdgeY} L ${rightBaseX - cr} ${baseEdgeY} Q ${rightBaseX} ${baseEdgeY} ${
+    rightBaseX + ux * cr
+  } ${baseEdgeY + uy * cr} L ${cx} ${tipY} L ${leftBaseX - ux * cr} ${
+    baseEdgeY + uy * cr
+  } Q ${leftBaseX} ${baseEdgeY} ${leftBaseX + cr} ${baseEdgeY} Z`;
+}
+
 export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   state,
   viewerSide = 'white',
+  theme,
+  previewMode = false,
   legalSteps,
   moveOptionsForSelected,
   selectedSource,
@@ -32,16 +96,119 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   onExecuteOption,
   onBoardRoll,
 }) => {
+  const resolvedTheme = theme ?? DEFAULT_BOARD_THEME;
+  const boardCssVars = useMemo(
+    () => deriveBoardSurfaceCssVars(resolvedTheme),
+    [resolvedTheme]
+  );
+
   const { points, bar, borneOff, currentPlayer, config, lastMove, turnPhase, openingRoll } =
     state;
   const boardLayout = getBoardViewLayout(config.mode, viewerSide);
   const topSide: Player = boardLayout.topBearOffSide;
   const bottomSide: Player = boardLayout.bottomBearOffSide;
+  const svgUid = useId().replace(/:/g, '');
+
+  const quadrantTopLeftRef = useRef<HTMLDivElement | null>(null);
+  const [slotSize, setSlotSize] = useState<{ width: number; height: number }>({
+    width: 56,
+    height: 250,
+  });
+
+  useEffect(() => {
+    const el = quadrantTopLeftRef.current;
+    if (!el) return;
+
+    const updateSize = () => {
+      const w = el.clientWidth / 6;
+      const h = el.clientHeight;
+      if (w > 12 && h > 50) {
+        setSlotSize((prev) =>
+          Math.abs(prev.width - w) < 0.5 && Math.abs(prev.height - h) < 0.5
+            ? prev
+            : { width: w, height: h }
+        );
+      }
+    };
+
+    updateSize();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => updateSize());
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
+
+  const geometry = useMemo(
+    () =>
+      computePointCheckerGeometry(slotSize.width, slotSize.height, {
+        checkerSizePercent: resolvedTheme.checkerSizePercent,
+        firstCheckerOffsetPx: resolvedTheme.firstCheckerOffsetPx,
+        maxStackHeightPercent: resolvedTheme.maxStackHeightPercent,
+      }),
+    [
+      resolvedTheme.checkerSizePercent,
+      resolvedTheme.firstCheckerOffsetPx,
+      resolvedTheme.maxStackHeightPercent,
+      slotSize.height,
+      slotSize.width,
+    ]
+  );
 
   const legalSources = new Set<number | 'bar'>(legalSteps.map((s) => s.from));
 
   const getOptionForTarget = (target: number | 'off'): MoveOption | undefined =>
     moveOptionsForSelected.find((opt) => opt.to === target);
+
+  const renderRailNumberCell = (pointNum: number) => {
+    const isWhiteHead = config.mode === 'long' && pointNum === 24;
+    const isBlackHead = config.mode === 'long' && pointNum === 12;
+    return (
+      <div
+        key={`num-${pointNum}`}
+        className="flex items-center justify-center select-none"
+      >
+        <span
+          className={`font-mono-tabular text-[9px] sm:text-[10px] leading-none ${
+            isWhiteHead || isBlackHead
+              ? 'text-[#f3d193] font-bold'
+              : 'text-[#bfa37b]/85 font-semibold'
+          }`}
+        >
+          {pointNum}
+        </span>
+      </div>
+    );
+  };
+
+  const renderNumberRail = (leftPts: number[], rightPts: number[], position: 'top' | 'bottom') => (
+    <div
+      className={`shrink-0 h-4 sm:h-[18px] grid grid-cols-[6fr_22px_6fr] sm:grid-cols-[6fr_28px_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr] items-center ${
+        position === 'top' ? 'pb-0.5' : 'pt-0.5'
+      }`}
+      aria-hidden="true"
+    >
+      <div className="grid grid-cols-6 h-full items-center">
+        {leftPts.map(renderRailNumberCell)}
+      </div>
+      <div className="h-full" />
+      <div className="grid grid-cols-6 h-full items-center">
+        {rightPts.map(renderRailNumberCell)}
+      </div>
+    </div>
+  );
+
+  const oddTopStop = adjustHexColor(resolvedTheme.oddPointColor, 18);
+  const oddMidStop = resolvedTheme.oddPointColor;
+  const oddTipStop = adjustHexColor(resolvedTheme.oddPointColor, -20);
+
+  const evenTopStop = adjustHexColor(resolvedTheme.evenPointColor, 18);
+  const evenMidStop = resolvedTheme.evenPointColor;
+  const evenTipStop = adjustHexColor(resolvedTheme.evenPointColor, -18);
 
   const renderPoint = (pointNum: number, isTop: boolean) => {
     const pt = points[pointNum];
@@ -50,13 +217,27 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     const targetOption = isHumanTurn ? getOptionForTarget(pointNum) : undefined;
     const isTargetLegal = Boolean(targetOption);
     const isOdd = pointNum % 2 === 1;
-
-    const visibleCount = Math.min(pt.count, 5);
-    const stackLabel = pt.count > 5 ? `×${pt.count}` : undefined;
     const isLastDest = lastMove?.to === pointNum;
 
-    const isWhiteHead = config.mode === 'long' && pointNum === 24;
-    const isBlackHead = config.mode === 'long' && pointNum === 12;
+    const { pointWidth: W, pointHeight: H, checkerDiameter: D, basePad, maxStackHeight } =
+      geometry;
+    const R = D / 2;
+
+    const pointPathD = buildPointSvgPath({
+      W,
+      H,
+      checkerRadius: R,
+      cornerRadiusPx: resolvedTheme.triangleCornerRadiusPx,
+      triangleHeightPercent: resolvedTheme.triangleHeightPercent,
+      isTop,
+    });
+
+    const stack = computeCheckerStackLayout({
+      count: pt.count,
+      checkerDiameter: D,
+      maxStackHeight,
+      stepPercent: resolvedTheme.checkerStepPercent,
+    });
 
     const handleClick = () => {
       if (!isHumanTurn) return;
@@ -82,6 +263,18 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       ? `Пункт ${pointNum}: ${ownerText}, выбрать для хода`
       : `Пункт ${pointNum}: ${ownerText}`;
 
+    const fillId = isOdd
+      ? `${svgUid}-pt-odd-${isTop ? 't' : 'b'}`
+      : `${svgUid}-pt-even-${isTop ? 't' : 'b'}`;
+    const grainId = `${svgUid}-grain-${pointNum}`;
+
+    const lastCheckerOffset =
+      stack.offsets.length > 0 ? stack.offsets[stack.offsets.length - 1] : 0;
+    const markerOffset =
+      pt.count === 0
+        ? basePad + Math.max(4, R * 0.45)
+        : Math.min(maxStackHeight - 24, basePad + lastCheckerOffset + D * 0.72);
+
     return (
       <button
         key={pointNum}
@@ -89,98 +282,147 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         onClick={handleClick}
         disabled={!isSourceLegal && !isTargetLegal}
         data-point={pointNum}
+        data-checker-count={pt.count}
         aria-label={ariaLabel}
-        className={`relative h-full w-full flex flex-col items-center group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5b869] ${
-          isTop ? 'justify-start pt-1.5 pb-1' : 'justify-end pb-1.5 pt-1'
-        } ${
+        className={`relative z-[1] h-full w-full block overflow-visible group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5b869] ${
           isSourceLegal || isTargetLegal ? 'cursor-pointer' : 'cursor-default'
         }`}
       >
-        {/* Point Triangle SVG */}
+        {/* Clean Wooden Triangle Inlay with Rounded Base & Continuous Warm Chamfer */}
         <svg
-          viewBox="0 0 60 180"
+          viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
-          className={`absolute inset-x-0.5 pointer-events-none h-[84%] w-[calc(100%-4px)] ${
-            isTop ? 'top-0' : 'bottom-0'
-          }`}
+          className="absolute inset-0 w-full h-full pointer-events-none"
+          aria-hidden="true"
         >
-          <polygon
-            points={isTop ? '4,0 56,0 30,174' : '4,180 56,180 30,6'}
-            fill={isOdd ? '#863c20' : '#2c1a10'}
-            stroke={isTargetLegal ? '#22c55e' : isSelected ? '#e5b869' : '#1b0f08'}
-            strokeWidth={isTargetLegal || isSelected ? '2.5' : '0.8'}
+          <defs>
+            <linearGradient
+              id={fillId}
+              x1="0"
+              y1={isTop ? '0' : '1'}
+              x2="0"
+              y2={isTop ? '1' : '0'}
+            >
+              {isOdd ? (
+                <>
+                  <stop offset="0%" stopColor={oddTopStop} />
+                  <stop offset="55%" stopColor={oddMidStop} />
+                  <stop offset="100%" stopColor={oddTipStop} />
+                </>
+              ) : (
+                <>
+                  <stop offset="0%" stopColor={evenTopStop} />
+                  <stop offset="55%" stopColor={evenMidStop} />
+                  <stop offset="100%" stopColor={evenTipStop} />
+                </>
+              )}
+            </linearGradient>
+            <pattern
+              id={grainId}
+              width="12"
+              height="48"
+              patternUnits="userSpaceOnUse"
+            >
+              <line x1="2" y1="0" x2="2" y2="48" stroke="#180b04" strokeWidth="0.7" strokeOpacity="0.16" />
+              <line x1="5.5" y1="0" x2="5.5" y2="48" stroke="#f5d5a7" strokeWidth="0.6" strokeOpacity="0.11" />
+              <line x1="9.5" y1="0" x2="9.5" y2="48" stroke="#180b04" strokeWidth="0.8" strokeOpacity="0.14" />
+            </pattern>
+          </defs>
+
+          {/* Clean wood-inlay triangle with rounded base */}
+          <path
+            d={pointPathD}
+            fill={`url(#${fillId})`}
+          />
+
+          {/* Subtle vertical woodgrain overlay */}
+          <path
+            d={pointPathD}
+            fill={`url(#${grainId})`}
+          />
+
+          {/* Continuous light warm bevel / chamfer along rounded base and sides */}
+          <path
+            d={pointPathD}
+            fill="none"
+            stroke={
+              isTargetLegal
+                ? '#4ade80'
+                : isSelected
+                ? '#f6d692'
+                : resolvedTheme.pointBorderColor
+            }
+            strokeOpacity={isTargetLegal || isSelected ? 1 : 0.9}
+            strokeWidth={isTargetLegal || isSelected ? 2.2 : 1.35}
+            strokeLinejoin="round"
           />
         </svg>
 
-        {/* Point Number & Long-Narde Head Indicator */}
-        <span
-          className={`relative z-20 font-mono-tabular text-[9px] sm:text-[10px] leading-none px-1 py-0.5 rounded ${
-            isTop ? 'mb-1' : 'mt-1 order-last'
-          } ${
-            isWhiteHead || isBlackHead
-              ? 'text-[#f3d193] font-bold bg-[#1c1008]/85'
-              : 'text-[#5b3f27]/95 font-semibold bg-[#e5d0ab]/85'
-          }`}
-        >
-          {pointNum}
-        </span>
+        {/* All Checkers Stacked with Realistic Overlap & Increasing Z-Index */}
+        {pt.count > 0 &&
+          pt.owner &&
+          stack.offsets.map((offset, idx) => {
+            const isTopChecker = idx === pt.count - 1;
+            const posStyle: React.CSSProperties = isTop
+              ? {
+                  top: `${basePad + offset}px`,
+                  zIndex: 10 + idx,
+                }
+              : {
+                  bottom: `${basePad + offset}px`,
+                  zIndex: 10 + idx,
+                };
 
-        {/* Checkers Stack */}
-        <div
-          className={`relative z-10 w-full flex items-center flex-1 overflow-visible ${
-            isTop ? 'flex-col justify-start' : 'flex-col-reverse justify-start'
-          }`}
-        >
-          {Array.from({ length: visibleCount }).map((_, idx) => {
-            const isTopChecker = idx === visibleCount - 1;
-            const overlapMargin =
-              visibleCount >= 4
-                ? isTop
-                  ? idx === 0
-                    ? ''
-                    : '-mt-2 sm:-mt-2.5'
-                  : idx === 0
-                  ? ''
-                  : '-mb-2 sm:-mb-2.5'
-                : isTop
-                ? idx === 0
-                  ? ''
-                  : '-mt-1 sm:-mt-1.5'
-                : idx === 0
-                ? ''
-                : '-mb-1 sm:-mb-1.5';
+            const pieceOuter =
+              pt.owner === 'white'
+                ? resolvedTheme.whiteCheckerColor
+                : resolvedTheme.blackCheckerColor;
+            const pieceInner =
+              pt.owner === 'white'
+                ? resolvedTheme.whiteCheckerInnerColor
+                : resolvedTheme.blackCheckerInnerColor;
 
             return (
               <div
                 key={idx}
-                className={`w-full flex justify-center ${overlapMargin}`}
+                data-checker-idx={idx}
+                style={posStyle}
+                className="absolute left-1/2 -translate-x-1/2 flex justify-center pointer-events-none"
               >
                 <CheckerPiece
                   owner={pt.owner as Player}
-                  stackLabel={isTopChecker ? stackLabel : undefined}
+                  diameterPx={D}
+                  shadowDirection={isTop ? 'up' : 'down'}
                   isSelectable={isTopChecker && isSourceLegal && !isSelected}
                   isSelected={isTopChecker && isSelected}
                   isLastMoved={isTopChecker && isLastDest}
+                  outerColor={pieceOuter}
+                  innerColor={pieceInner}
+                  reliefDepth={resolvedTheme.checkerReliefDepth}
                 />
               </div>
             );
           })}
 
-          {/* Legal Destination Marker (supports single & multi-step totals) */}
-          {isTargetLegal && targetOption && (
-            <div
-              className={`relative z-30 mt-1 mb-1 min-w-[26px] h-6 sm:min-w-[28px] sm:h-7 px-1 rounded-full border-2 flex items-center justify-center text-[10px] font-mono-tabular font-bold shadow-md transition-transform group-hover:scale-110 ${
-                targetOption.hitsCount > 0
-                  ? 'bg-[#b91c1c]/90 border-[#fca5a5] text-white'
-                  : 'bg-[#15803d]/90 border-[#86efac] text-white'
-              }`}
-            >
-              {targetOption.hitsCount > 0
-                ? `+${targetOption.totalDieValue}!`
-                : `+${targetOption.totalDieValue}`}
-            </div>
-          )}
-        </div>
+        {/* Legal Destination Marker (supports single & multi-step totals) */}
+        {isTargetLegal && targetOption && (
+          <div
+            style={
+              isTop
+                ? { top: `${markerOffset}px`, zIndex: 35 }
+                : { bottom: `${markerOffset}px`, zIndex: 35 }
+            }
+            className={`absolute left-1/2 -translate-x-1/2 min-w-[26px] h-6 sm:min-w-[28px] sm:h-7 px-1 rounded-full border-2 flex items-center justify-center text-[10px] font-mono-tabular font-bold shadow-md transition-transform group-hover:scale-110 pointer-events-none ${
+              targetOption.hitsCount > 0
+                ? 'bg-[#b91c1c]/95 border-[#fca5a5] text-white'
+                : 'bg-[#15803d]/95 border-[#86efac] text-white'
+            }`}
+          >
+            {targetOption.hitsCount > 0
+              ? `+${targetOption.totalDieValue}!`
+              : `+${targetOption.totalDieValue}`}
+          </div>
+        )}
       </button>
     );
   };
@@ -189,27 +431,61 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     const canSelectSideBar =
       isHumanTurn && currentPlayer === side && legalSources.has('bar');
     const count = bar[side];
+    const barDiameter = Math.max(16, Math.min(28, Math.round(geometry.checkerDiameter * 0.72)));
+    const barStack = computeCheckerStackLayout({
+      count,
+      checkerDiameter: barDiameter,
+      maxStackHeight: Math.max(64, Math.floor(geometry.pointHeight * 0.62)),
+    });
 
     return (
       <button
         type="button"
         disabled={!canSelectSideBar}
         onClick={() => canSelectSideBar && onSelectSource('bar')}
+        data-bar-side={side}
+        data-checker-count={count}
         aria-label={side === 'black' ? `Бар чёрных: ${count}` : `Бар белых: ${count}`}
-        className={`flex flex-col items-center gap-1 py-1 px-0.5 rounded-lg transition-colors ${
+        className={`relative w-full flex-1 flex items-center justify-center py-1 px-0.5 rounded-lg transition-colors ${
           canSelectSideBar
             ? 'cursor-pointer ring-2 ring-[#e5b869] bg-[#e5b869]/10'
             : 'cursor-default'
         }`}
       >
         {count > 0 && (
-          <div className="w-8 sm:w-9 flex flex-col items-center">
-            <CheckerPiece
-              owner={side}
-              stackLabel={count > 1 ? `×${count}` : undefined}
-              isSelectable={canSelectSideBar && selectedSource !== 'bar'}
-              isSelected={canSelectSideBar && selectedSource === 'bar'}
-            />
+          <div
+            className="relative w-full"
+            style={{ height: `${barStack.totalHeight}px` }}
+          >
+            {barStack.offsets.map((offset, idx) => {
+              const isTopChecker = idx === count - 1;
+              return (
+                <div
+                  key={idx}
+                  style={{ top: `${offset}px`, zIndex: 10 + idx }}
+                  className="absolute left-1/2 -translate-x-1/2 pointer-events-none"
+                >
+                  <CheckerPiece
+                    owner={side}
+                    diameterPx={barDiameter}
+                    shadowDirection="down"
+                    isSelectable={isTopChecker && canSelectSideBar && selectedSource !== 'bar'}
+                    isSelected={isTopChecker && canSelectSideBar && selectedSource === 'bar'}
+                    outerColor={
+                      side === 'white'
+                        ? resolvedTheme.whiteCheckerColor
+                        : resolvedTheme.blackCheckerColor
+                    }
+                    innerColor={
+                      side === 'white'
+                        ? resolvedTheme.whiteCheckerInnerColor
+                        : resolvedTheme.blackCheckerInnerColor
+                    }
+                    reliefDepth={resolvedTheme.checkerReliefDepth}
+                  />
+                </div>
+              );
+            })}
           </div>
         )}
       </button>
@@ -377,8 +653,17 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     );
   };
 
+  const grooveHeight = resolvedTheme.showRailGroove
+    ? Math.max(0, Math.round(resolvedTheme.railGrooveHeightPx))
+    : 0;
+  const boardContainerStyle = {
+    ...boardCssVars,
+    '--board-bar-w': `${resolvedTheme.barWidthPx}px`,
+  } as React.CSSProperties;
+
   return (
     <div
+      style={boardContainerStyle}
       className="relative w-full max-w-[820px] flex-1 min-h-0 mx-auto flex flex-col gap-1.5 md:gap-0"
       data-testid="backgammon-board"
       data-rotated={boardLayout.rotated ? 'true' : 'false'}
@@ -387,7 +672,13 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       {renderHorizontalBearOffTray(boardLayout.topBearOffSide, 'top')}
 
       {/* Wooden Board Frame */}
-      <div className="relative flex-1 min-h-0 rounded-xl md:rounded-2xl p-1 sm:p-1.5 md:p-2.5 wood-frame shadow-[0_24px_65px_rgba(0,0,0,0.72)] border border-[#5f3d23] flex flex-col">
+      <div
+        style={{
+          padding: `${resolvedTheme.frameWidthPx}px`,
+          borderRadius: `${resolvedTheme.boardBorderRadiusPx}px`,
+        }}
+        className="relative flex-1 min-h-0 wood-frame shadow-[0_24px_65px_rgba(0,0,0,0.72)] border flex flex-col"
+      >
         {state.turnPhase === 'no_moves' && (
           <div
             role="status"
@@ -401,46 +692,72 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         )}
 
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1fr_52px] lg:grid-cols-[1fr_58px] md:gap-2">
-          {/* Main Playing Field: Left 6 | Bar | Right 6 */}
-          <div className="relative h-full min-h-[340px] sm:min-h-[400px] md:min-h-[380px] lg:min-h-0 rounded-lg wood-field border-2 border-[#27160b] shadow-inner overflow-hidden grid grid-cols-[6fr_22px_6fr] sm:grid-cols-[6fr_28px_6fr] md:grid-cols-[6fr_40px_6fr]">
-            {/* Clickable board area to roll dice when waiting_roll or opening_roll */}
-            {canClickBoardToRoll && (
-              <button
-                type="button"
-                onClick={onBoardRoll}
-                data-testid="board-roll-surface"
-                aria-label={
-                  turnPhase === 'opening_roll'
-                    ? 'Нажмите на доску, чтобы бросить кубик для розыгрыша'
-                    : 'Нажмите на доску, чтобы бросить кубики'
-                }
-                className="absolute inset-0 z-25 flex items-center justify-center bg-transparent hover:bg-black/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e5b869]"
-              >
-                <span className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1c120c]/90 border border-[#b98947]/70 text-[#f5ead6] text-xs sm:text-sm font-semibold shadow-lg">
-                  <Dices className="w-4 h-4 text-[#e5b869]" />
-                  <span>
-                    {turnPhase === 'opening_roll'
-                      ? 'Нажмите на доску, чтобы разыграть ход'
-                      : 'Нажмите на доску, чтобы бросить кубики'}
-                  </span>
-                </span>
-              </button>
-            )}
+          {/* Playing Field Container */}
+          <div className="flex flex-col h-full min-h-0">
+            {resolvedTheme.showPointNumbers &&
+              renderNumberRail(boardLayout.topLeft, boardLayout.topRight, 'top')}
 
-            {/* Left Quadrant (Opponent's Half for dice placement) */}
-            <div className="relative grid grid-rows-2 h-full min-h-0" data-testid="quadrant-left">
-              <div
-                className="grid grid-cols-6 h-full min-h-0 border-b border-[#b99c70]/45"
-                data-testid="quadrant-top-left"
-              >
-                {boardLayout.topLeft.map((p) => renderPoint(p, true))}
-              </div>
-              <div
-                className="grid grid-cols-6 h-full min-h-0"
-                data-testid="quadrant-bottom-left"
-              >
-                {boardLayout.bottomLeft.map((p) => renderPoint(p, false))}
-              </div>
+            {/* Main Playing Field: Left 6 | Bar | Right 6 */}
+            <div
+              className={`relative flex-1 ${
+                previewMode
+                  ? 'min-h-[290px] sm:min-h-[340px]'
+                  : 'min-h-[340px] sm:min-h-[400px] md:min-h-[380px] lg:min-h-0'
+              } rounded-lg wood-field border-2 border-[#27160b] shadow-inner overflow-hidden grid grid-cols-[6fr_22px_6fr] sm:grid-cols-[6fr_28px_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr]`}
+            >
+              {/* Clickable board area to roll dice when waiting_roll or opening_roll */}
+              {canClickBoardToRoll && (
+                <button
+                  type="button"
+                  onClick={onBoardRoll}
+                  data-testid="board-roll-surface"
+                  aria-label={
+                    turnPhase === 'opening_roll'
+                      ? 'Нажмите на доску, чтобы бросить кубик для розыгрыша'
+                      : 'Нажмите на доску, чтобы бросить кубики'
+                  }
+                  className="absolute inset-0 z-25 flex items-center justify-center bg-transparent hover:bg-black/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e5b869]"
+                >
+                  <span className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1c120c]/90 border border-[#b98947]/70 text-[#f5ead6] text-xs sm:text-sm font-semibold shadow-lg">
+                    <Dices className="w-4 h-4 text-[#e5b869]" />
+                    <span>
+                      {turnPhase === 'opening_roll'
+                        ? 'Нажмите на доску, чтобы разыграть ход'
+                        : 'Нажмите на доску, чтобы бросить кубики'}
+                    </span>
+                  </span>
+                </button>
+              )}
+
+              {/* Left Quadrant (Opponent's Half for dice placement) */}
+              <div className="relative grid grid-rows-2 h-full min-h-0" data-testid="quadrant-left">
+                {grooveHeight > 0 && (
+                  <>
+                    <div
+                      className="pointer-events-none absolute inset-x-0 top-0 z-0 wood-groove-top"
+                      style={{ height: `${grooveHeight}px` }}
+                      aria-hidden="true"
+                    />
+                    <div
+                      className="pointer-events-none absolute inset-x-0 bottom-0 z-0 wood-groove-bottom"
+                      style={{ height: `${grooveHeight}px` }}
+                      aria-hidden="true"
+                    />
+                  </>
+                )}
+                <div
+                  ref={quadrantTopLeftRef}
+                  className="relative z-[1] grid grid-cols-6 h-full min-h-0 border-b border-[#b99c70]/45"
+                  data-testid="quadrant-top-left"
+                >
+                  {boardLayout.topLeft.map((p) => renderPoint(p, true))}
+                </div>
+                <div
+                  className="relative z-[1] grid grid-cols-6 h-full min-h-0"
+                  data-testid="quadrant-bottom-left"
+                >
+                  {boardLayout.bottomLeft.map((p) => renderPoint(p, false))}
+                </div>
 
               {/* On-Board Dice: Left Half (Opponent's roll or Opponent's opening die) */}
               {turnPhase === 'opening_roll' && openingRoll ? (
@@ -490,14 +807,28 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
             {/* Right Quadrant (Viewer's Half for dice placement) */}
             <div className="relative grid grid-rows-2 h-full min-h-0" data-testid="quadrant-right">
+              {grooveHeight > 0 && (
+                <>
+                  <div
+                    className="pointer-events-none absolute inset-x-0 top-0 z-0 wood-groove-top"
+                    style={{ height: `${grooveHeight}px` }}
+                    aria-hidden="true"
+                  />
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 z-0 wood-groove-bottom"
+                    style={{ height: `${grooveHeight}px` }}
+                    aria-hidden="true"
+                  />
+                </>
+              )}
               <div
-                className="grid grid-cols-6 h-full min-h-0 border-b border-[#b99c70]/45"
+                className="relative z-[1] grid grid-cols-6 h-full min-h-0 border-b border-[#b99c70]/45"
                 data-testid="quadrant-top-right"
               >
                 {boardLayout.topRight.map((p) => renderPoint(p, true))}
               </div>
               <div
-                className="grid grid-cols-6 h-full min-h-0"
+                className="relative z-[1] grid grid-cols-6 h-full min-h-0"
                 data-testid="quadrant-bottom-right"
               >
                 {boardLayout.bottomRight.map((p) => renderPoint(p, false))}
@@ -547,10 +878,17 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 )
               )}
             </div>
+            </div>
+            {resolvedTheme.showPointNumbers &&
+              renderNumberRail(boardLayout.bottomLeft, boardLayout.bottomRight, 'bottom')}
           </div>
 
           {/* Desktop/Tablet Right Side Bear-off Trays (>= 768px) */}
-          <div className="hidden md:flex flex-col gap-2 h-full min-h-[380px] lg:min-h-0">
+          <div
+            className={`hidden md:flex flex-col gap-2 h-full ${
+              previewMode ? 'min-h-[290px]' : 'min-h-[380px]'
+            } lg:min-h-0 ${resolvedTheme.showPointNumbers ? 'py-4 sm:py-[18px]' : ''}`}
+          >
             {renderBearOffTray(boardLayout.topBearOffSide, 'top')}
             {renderBearOffTray(boardLayout.bottomBearOffSide, 'bottom')}
           </div>

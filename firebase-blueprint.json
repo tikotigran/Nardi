@@ -12,7 +12,7 @@
         "hostSide": { "type": "string", "enum": ["white", "black"] },
         "colorChoice": { "type": "string", "enum": ["auto", "white", "black"] },
         "isPublic": { "type": "boolean" },
-        "status": { "type": "string", "enum": ["waiting", "playing", "round_over", "match_over", "abandoned"] },
+        "status": { "type": "string", "enum": ["waiting", "playing", "round_over", "match_over", "abandoned", "cancelled"] },
         "mode": { "type": "string", "enum": ["short", "long"] },
         "targetScore": { "type": "integer" },
         "scoringMode": { "type": "string", "enum": ["wins", "points"] },
@@ -35,6 +35,8 @@
         "payoutWinnerUid": { "type": "string", "maxLength": 128 },
         "winReason": { "type": "string", "enum": ["board_win", "surrender", "timeout"] },
         "hostLastSeenMs": { "type": "integer" },
+        "adminDiceRoll": { "type": "object" },
+        "closedByAdmin": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -208,6 +210,66 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["updatedAt"]
+    },
+    "BoardThemeConfig": {
+      "title": "BoardThemeConfig",
+      "description": "Global visual board layout, checker seating, and palette theme managed by administrators.",
+      "type": "object",
+      "properties": {
+        "checkerStepPercent": { "type": "integer" },
+        "maxStackHeightPercent": { "type": "integer" },
+        "checkerSizePercent": { "type": "integer" },
+        "firstCheckerOffsetPx": { "type": "integer" },
+        "checkerReliefDepth": { "type": "integer" },
+        "triangleHeightPercent": { "type": "integer" },
+        "triangleCornerRadiusPx": { "type": "integer" },
+        "showRailGroove": { "type": "boolean" },
+        "railGrooveHeightPx": { "type": "integer" },
+        "frameWidthPx": { "type": "integer" },
+        "barWidthPx": { "type": "integer" },
+        "boardBorderRadiusPx": { "type": "integer" },
+        "showPointNumbers": { "type": "boolean" },
+        "frameColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "barColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "grooveColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "fieldColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "evenPointColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "oddPointColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "pointBorderColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "whiteCheckerColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "whiteCheckerInnerColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "blackCheckerColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "blackCheckerInnerColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "checkerStepPercent",
+        "maxStackHeightPercent",
+        "checkerSizePercent",
+        "firstCheckerOffsetPx",
+        "checkerReliefDepth",
+        "triangleHeightPercent",
+        "triangleCornerRadiusPx",
+        "showRailGroove",
+        "railGrooveHeightPx",
+        "frameWidthPx",
+        "barWidthPx",
+        "boardBorderRadiusPx",
+        "showPointNumbers",
+        "frameColor",
+        "barColor",
+        "grooveColor",
+        "fieldColor",
+        "evenPointColor",
+        "oddPointColor",
+        "pointBorderColor",
+        "whiteCheckerColor",
+        "whiteCheckerInnerColor",
+        "blackCheckerColor",
+        "blackCheckerInnerColor",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -234,6 +296,10 @@
     "/config/economy": {
       "schema": { "$ref": "#/entities/EconomyConfig" },
       "description": "Platform economy settings (rake percentage and starter bonus)."
+    },
+    "/config/boardTheme": {
+      "schema": { "$ref": "#/entities/BoardThemeConfig" },
+      "description": "Publicly readable board visual design settings writable only by administrators."
     },
     "/config/admins": {
       "schema": { "$ref": "#/entities/AdminRecord" },

@@ -39,7 +39,8 @@
 }
 
 .wood-frame {
-  background:
+  background: var(
+    --board-frame-bg,
     repeating-linear-gradient(
       90deg,
       rgba(255, 215, 170, 0.015) 0px,
@@ -47,11 +48,14 @@
       transparent 2px,
       transparent 9px
     ),
-    linear-gradient(145deg, #4b2d1a 0%, #311c0f 52%, #24130a 100%);
+    linear-gradient(145deg, #4b2d1a 0%, #311c0f 52%, #24130a 100%)
+  );
+  border-color: var(--board-frame-border, #5f3d23);
 }
 
 .wood-field {
-  background:
+  background: var(
+    --board-field-bg,
     repeating-linear-gradient(
       180deg,
       rgba(120, 74, 38, 0.04) 0px,
@@ -59,11 +63,13 @@
       transparent 3px,
       transparent 11px
     ),
-    linear-gradient(180deg, #dfcaa7 0%, #d2b98e 50%, #c9ad7d 100%);
+    linear-gradient(180deg, #dfcaa7 0%, #d2b98e 50%, #c9ad7d 100%)
+  );
 }
 
 .wood-bar {
-  background:
+  background: var(
+    --board-bar-bg,
     repeating-linear-gradient(
       180deg,
       rgba(255, 220, 180, 0.025) 0px,
@@ -71,7 +77,28 @@
       transparent 2px,
       transparent 8px
     ),
-    linear-gradient(90deg, #2b180d 0%, #3d2415 50%, #26150b 100%);
+    linear-gradient(90deg, #2b180d 0%, #3d2415 50%, #26150b 100%)
+  );
+}
+
+.wood-groove-bottom {
+  background: var(
+    --board-groove-bottom-bg,
+    linear-gradient(180deg, #1b0f08 0%, #2a180d 24%, #201209 68%, #130904 100%)
+  );
+  box-shadow:
+    inset 0 4px 7px rgba(0, 0, 0, 0.56),
+    0 -1px 0 rgba(126, 84, 46, 0.28);
+}
+
+.wood-groove-top {
+  background: var(
+    --board-groove-top-bg,
+    linear-gradient(0deg, #1b0f08 0%, #2a180d 24%, #201209 68%, #130904 100%)
+  );
+  box-shadow:
+    inset 0 -4px 7px rgba(0, 0, 0, 0.56),
+    0 1px 0 rgba(126, 84, 46, 0.28);
 }
 
 /* 3D Dice tumble & board landing animations */

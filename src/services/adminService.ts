@@ -13,20 +13,34 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import {
+  AdminDiceRollMeta,
   AdminUserRecord,
   EconomyConfigDoc,
+  GameState,
   PlatformLedgerEntry,
+  Player,
   WalletDoc,
   WalletTransactionDoc,
 } from '../game/types';
 import { OperationType, db, handleFirestoreError } from '../firebase';
+import {
+  applyAdminForcedDiceToBoard,
+  assertAdminDiceAccess,
+  buildAdminDiceRollMeta,
+  validateDieValue,
+} from './adminDiceLogic';
 import {
   DEFAULT_ECONOMY_CONFIG,
   extractAnyTimestampMs,
   isOwnerAdminEmail,
   sanitizeEconomyConfig,
 } from './adminLogic';
-import { FirestoreRoomDoc, normalizeRoomCode } from './onlineRoomService';
+import { DEFAULT_TURN_DURATION_SEC } from './matchService';
+import {
+  FirestoreRoomDoc,
+  normalizeRoomCode,
+  sanitizeBoardStateForFirestore,
+} from './onlineRoomService';
 
 const LOCAL_ECONOMY_KEY = 'narde_economy_config_v1';
 
@@ -587,4 +601,82 @@ export async function adminCleanupStaleRooms(roomCodes: string[]): Promise<{
   }
 
   return { closed, refundedCount, errors };
+}
+
+export async function adminForceRoomDice(params: {
+  roomCode: string;
+  die1: number;
+  die2: number;
+  adminUid: string;
+  isAdmin: boolean;
+  openingWinnerSide?: Player;
+}): Promise<{
+  boardState: GameState;
+  adminDiceRoll: AdminDiceRollMeta;
+}> {
+  assertAdminDiceAccess(params.isAdmin);
+  const d1 = validateDieValue(params.die1);
+  const d2 = validateDieValue(params.die2);
+
+  const cleanCode = normalizeRoomCode(params.roomCode);
+  const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) {
+        throw new Error('Комната не найдена или уже удалена.');
+      }
+
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (existing.status !== 'playing') {
+        throw new Error(
+          'Задавать кубики можно только во время активного матча.'
+        );
+      }
+
+      const nextBoard = applyAdminForcedDiceToBoard(existing.boardState, d1, d2, {
+        isAdmin: params.isAdmin,
+        openingWinnerSide: params.openingWinnerSide,
+      });
+
+      const nowMs = Date.now();
+      const meta = buildAdminDiceRollMeta(d1, d2, params.adminUid, nowMs);
+      const turnDurationSec =
+        typeof existing.turnDurationSec === 'number' &&
+        Number.isFinite(existing.turnDurationSec) &&
+        existing.turnDurationSec > 0
+          ? existing.turnDurationSec
+          : DEFAULT_TURN_DURATION_SEC;
+
+      const payload = {
+        boardState: sanitizeBoardStateForFirestore(nextBoard),
+        adminDiceRoll: meta,
+        turnDeadline: Math.round(nowMs + turnDurationSec * 1000),
+        turnStartedAt: serverTimestamp(),
+        turnStartedAtMs: nowMs,
+        lastMoveAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      tx.update(roomRef, payload);
+      return {
+        boardState: nextBoard,
+        adminDiceRoll: meta,
+      };
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Доступ запрещён') ||
+        error.message.includes('Комната') ||
+        error.message.includes('активного матча') ||
+        error.message.includes('Раунд уже завершён') ||
+        error.message.includes('Значение каждого кубика'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, roomPath);
+  }
 }

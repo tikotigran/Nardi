@@ -10,7 +10,8 @@ import {
   ShieldCheck,
   Wallet,
 } from 'lucide-react';
-import { Player, WalletDoc } from '../game/types';
+import { BoardThemeConfig, Player, WalletDoc } from '../game/types';
+import { adminForceRoomDice } from '../services/adminService';
 import {
   FirestoreRoomDoc,
   subscribeToOnlineRoom,
@@ -23,14 +24,19 @@ import {
   getSideLabelRu,
 } from '../services/spectatorLogic';
 import { formatCoins } from '../services/walletLogic';
+import { AdminDiceControlPanel } from './AdminDiceControlPanel';
 import { AvatarDisplay } from './AvatarDisplay';
 import { BackgammonBoard } from './BackgammonBoard';
+import { DraggableFloatingWindow } from './DraggableFloatingWindow';
 
 interface SpectatorBoardViewProps {
   roomCode: string;
   initialRoom: FirestoreRoomDoc | null;
   walletMap: Record<string, WalletDoc>;
   defaultRakePercent: number;
+  boardTheme?: BoardThemeConfig;
+  isAdmin?: boolean;
+  adminUid?: string | null;
   onBackToAdmin: () => void;
 }
 
@@ -114,6 +120,9 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
   initialRoom,
   walletMap,
   defaultRakePercent,
+  boardTheme,
+  isAdmin = false,
+  adminUid = null,
   onBackToAdmin,
 }) => {
   const [room, setRoom] = useState<FirestoreRoomDoc | null>(initialRoom);
@@ -121,12 +130,36 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
   const [streamError, setStreamError] = useState<string | null>(null);
   const [perspectiveSide, setPerspectiveSide] = useState<Player>('white');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [diceRolling, setDiceRolling] = useState(false);
+  const [adminDiceBusy, setAdminDiceBusy] = useState(false);
+  const [adminDiceError, setAdminDiceError] = useState<string | null>(null);
+  const [adminDiceNotice, setAdminDiceNotice] = useState<string | null>(null);
   const [feed, setFeed] = useState<SpectatorFeedEvent[]>(() =>
     initialRoom ? buildSpectatorEventsFromSnapshot(null, initialRoom, Date.now(), 0) : []
   );
 
   const prevRoomRef = useRef<FirestoreRoomDoc | null>(initialRoom);
   const seqRef = useRef<number>(feed.length);
+  const rollAnimTimerRef = useRef<number | null>(null);
+
+  const triggerDiceRollAnimation = () => {
+    if (rollAnimTimerRef.current !== null) {
+      window.clearTimeout(rollAnimTimerRef.current);
+    }
+    setDiceRolling(true);
+    rollAnimTimerRef.current = window.setTimeout(() => {
+      setDiceRolling(false);
+      rollAnimTimerRef.current = null;
+    }, 480);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (rollAnimTimerRef.current !== null) {
+        window.clearTimeout(rollAnimTimerRef.current);
+      }
+    };
+  }, []);
 
   // Close on Escape key
   useEffect(() => {
@@ -169,8 +202,27 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
           return;
         }
 
+        const prevDoc = prevRoomRef.current;
+        const adminRollChanged = Boolean(
+          nextDoc.adminDiceRoll &&
+            nextDoc.adminDiceRoll.rollId !== prevDoc?.adminDiceRoll?.rollId
+        );
+        const normalRollChanged = Boolean(
+          nextDoc.boardState.dice &&
+            (nextDoc.boardState.turnPhase === 'moving' ||
+              nextDoc.boardState.turnPhase === 'no_moves') &&
+            prevDoc &&
+            (prevDoc.boardState.turnPhase === 'waiting_roll' ||
+              prevDoc.boardState.turnPhase === 'opening_roll' ||
+              prevDoc.boardState.turnNumber !== nextDoc.boardState.turnNumber)
+        );
+
+        if (adminRollChanged || normalRollChanged) {
+          triggerDiceRollAnimation();
+        }
+
         const newEvents = buildSpectatorEventsFromSnapshot(
-          prevRoomRef.current,
+          prevDoc,
           nextDoc,
           Date.now(),
           seqRef.current
@@ -193,6 +245,40 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
       unsubscribe();
     };
   }, [roomCode]);
+
+  const handleAdminApplyDice = async (
+    die1: number,
+    die2: number,
+    openingWinnerSide?: Player
+  ) => {
+    if (isAdmin !== true || !adminUid) return;
+    setAdminDiceBusy(true);
+    setAdminDiceError(null);
+    setAdminDiceNotice(null);
+    try {
+      await adminForceRoomDice({
+        roomCode,
+        die1,
+        die2,
+        adminUid,
+        isAdmin: true,
+        openingWinnerSide,
+      });
+      triggerDiceRollAnimation();
+      setAdminDiceNotice(
+        die1 === die2
+          ? `Выставлен дубль ${die1}–${die2} (4 хода)`
+          : `Выставлены зары ${die1}–${die2}`
+      );
+      window.setTimeout(() => setAdminDiceNotice(null), 3000);
+    } catch (err) {
+      setAdminDiceError(
+        err instanceof Error ? err.message : 'Не удалось задать зары.'
+      );
+    } finally {
+      setAdminDiceBusy(false);
+    }
+  };
 
   const telemetry = useMemo(() => {
     if (!room) return null;
@@ -450,7 +536,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
       {/* Main Content */}
       <main className="flex-1 min-h-0 max-w-[1320px] w-full mx-auto p-3 sm:p-4 flex flex-col lg:flex-row gap-3.5">
         {/* Left Telemetry & Feed Sidebar */}
-        <aside className="w-full lg:w-[360px] shrink-0 flex flex-col gap-3 lg:min-h-0">
+        <aside className="w-full lg:w-[360px] shrink-0 flex flex-col gap-3 lg:min-h-0 lg:overflow-y-auto pr-0.5">
           {telemetry && (
             <>
               {/* Economy Summary */}
@@ -515,6 +601,31 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
               {renderPlayerCard(telemetry.white)}
               {renderPlayerCard(telemetry.black)}
             </>
+          )}
+
+          {isAdmin === true && room && room.status === 'playing' && (
+            <DraggableFloatingWindow
+              isOpen={true}
+              docked={true}
+              testId="spectator-admin-dice-window"
+            >
+              {({ dragHandleProps, isDragging, isFloating, onDockBack }) => (
+                <AdminDiceControlPanel
+                  isAdmin={isAdmin}
+                  boardState={room.boardState}
+                  roomStatus={room.status}
+                  compact
+                  busy={adminDiceBusy}
+                  error={adminDiceError}
+                  notice={adminDiceNotice}
+                  dragHandleProps={dragHandleProps}
+                  isDragging={isDragging}
+                  isFloating={isFloating}
+                  onDockBack={onDockBack}
+                  onApplyDice={handleAdminApplyDice}
+                />
+              )}
+            </DraggableFloatingWindow>
           )}
 
           {/* Live Move Feed */}
@@ -593,18 +704,19 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
               <BackgammonBoard
                 state={room.boardState}
                 viewerSide={perspectiveSide}
+                theme={boardTheme}
                 legalSteps={EMPTY_LEGAL_STEPS}
                 moveOptionsForSelected={EMPTY_MOVE_OPTIONS}
                 selectedSource={null}
                 isHumanTurn={false}
-                diceRolling={false}
+                diceRolling={diceRolling}
                 canClickBoardToRoll={false}
                 onSelectSource={NOOP}
                 onExecuteOption={NOOP}
                 onBoardRoll={NOOP}
               />
 
-              {/* Strictly Read-Only Status Footer (Zero Interactive Match Controls) */}
+              {/* Read-Only Spectator Status Footer */}
               <div
                 className="w-full max-w-[820px] shrink-0 rounded-xl border border-[#49301d] bg-[#1b120c] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                 data-testid="spectator-status-bar"
@@ -616,7 +728,9 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                   </span>
                 </div>
                 <span className="text-[11px] text-[#9c8467] whitespace-nowrap">
-                  Только просмотр · вмешательство заблокировано
+                  {isAdmin && room.status === 'playing'
+                    ? 'Наблюдение · управление зарами активно'
+                    : 'Только просмотр · вмешательство заблокировано'}
                 </span>
               </div>
             </>

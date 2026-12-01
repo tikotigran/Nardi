@@ -245,6 +245,44 @@ export interface EconomyConfigDoc {
   updatedByUid?: string | null;
 }
 
+export interface BoardThemeConfig {
+  checkerStepPercent: number; // 30..95
+  maxStackHeightPercent: number; // 60..95
+  checkerSizePercent: number; // 70..105
+  firstCheckerOffsetPx: number; // 0..15
+  checkerReliefDepth: number; // 0..100
+  triangleHeightPercent: number; // 65..90
+  triangleCornerRadiusPx: number; // 0..30
+  showRailGroove: boolean;
+  railGrooveHeightPx: number; // 0..40
+  frameWidthPx: number; // 4..24
+  barWidthPx: number; // 20..64
+  boardBorderRadiusPx: number; // 0..28
+  showPointNumbers: boolean;
+  frameColor: string;
+  barColor: string;
+  grooveColor: string;
+  fieldColor: string;
+  evenPointColor: string;
+  oddPointColor: string;
+  pointBorderColor: string;
+  whiteCheckerColor: string;
+  whiteCheckerInnerColor: string;
+  blackCheckerColor: string;
+  blackCheckerInnerColor: string;
+  updatedAt?: unknown;
+  updatedAtMs?: number;
+  updatedByUid?: string | null;
+}
+
+export interface AdminDiceRollMeta {
+  rollId: string;
+  dice: [number, number];
+  isDouble: boolean;
+  byUid: string;
+  atMs: number;
+}
+
 export interface AdminUserRecord {
   uid: string;
   name: string;
@@ -293,5 +331,6 @@ export interface RoomState {
   localSide?: Player;
   hostSide?: Player;
   colorChoice?: TableColorChoice;
+  adminDiceRoll?: AdminDiceRollMeta | null;
 }
 

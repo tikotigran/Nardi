@@ -10,6 +10,7 @@ import {
   Eye,
   Layers,
   Loader2,
+  Palette,
   Percent,
   Search,
   Settings,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import {
   AdminUserRecord,
+  BoardThemeConfig,
   EconomyConfigDoc,
   PlatformLedgerEntry,
   WalletDoc,
@@ -52,16 +54,20 @@ import {
 import { FirestoreRoomDoc } from '../services/onlineRoomService';
 import { calculateMatchSettlement, formatCoins } from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
+import { BoardDesignCustomizer } from './BoardDesignCustomizer';
 import { SpectatorBoardView } from './SpectatorBoardView';
 
 interface AdminDashboardProps {
   currentUid: string;
   currentEmail?: string | null;
   economyConfig: EconomyConfigDoc;
+  boardTheme: BoardThemeConfig;
+  isFirebase: boolean;
+  onBoardThemeUpdated?: (theme: BoardThemeConfig) => void;
   onBackToLobby: () => void;
 }
 
-type AdminTab = 'ledger' | 'players' | 'tables' | 'economy';
+type AdminTab = 'ledger' | 'players' | 'tables' | 'economy' | 'design';
 
 function formatDateTime(ms: number | null | undefined): string {
   if (!ms || !Number.isFinite(ms)) return '—';
@@ -102,6 +108,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   currentUid,
   currentEmail,
   economyConfig,
+  boardTheme,
+  isFirebase,
+  onBoardThemeUpdated,
   onBackToLobby,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('ledger');
@@ -592,6 +601,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               { id: 'ledger', label: 'Касса комиссии', Icon: Coins },
               { id: 'players', label: 'Игроки и балансы', Icon: Users },
               { id: 'tables', label: 'Столы и матчи', Icon: Layers },
+              { id: 'design', label: 'Дизайн доски', Icon: Palette },
               { id: 'economy', label: 'Настройки экономики', Icon: Settings },
             ] as { id: AdminTab; label: string; Icon: React.FC<{ className?: string }> }[]
           ).map((tab) => {
@@ -1216,6 +1226,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </form>
           </section>
         )}
+
+        {activeTab === 'design' && (
+          <BoardDesignCustomizer
+            currentTheme={boardTheme}
+            currentUid={currentUid}
+            isFirebase={isFirebase}
+            onThemeApplied={onBoardThemeUpdated}
+          />
+        )}
       </div>
 
       {/* Player Detail & Balance Management Modal */}
@@ -1570,6 +1589,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           initialRoom={rooms.find((r) => r.roomCode === spectatingRoomCode) ?? null}
           walletMap={walletMap}
           defaultRakePercent={economyConfig.rakePercent}
+          boardTheme={boardTheme}
+          isAdmin={true}
+          adminUid={currentUid}
           onBackToAdmin={() => setSpectatingRoomCode(null)}
         />
       )}

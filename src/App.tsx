@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
-import { Dices, Undo2 } from 'lucide-react';
+import { Dices, ShieldCheck, Undo2 } from 'lucide-react';
 import {
   playBearOffSound,
   playCheckerHitSound,
@@ -11,7 +11,9 @@ import {
 } from './audio/soundEffects';
 import { AccountPage } from './components/AccountPage';
 import { AdminDashboard } from './components/AdminDashboard';
+import { AdminDiceControlPanel } from './components/AdminDiceControlPanel';
 import { BackgammonBoard } from './components/BackgammonBoard';
+import { DraggableFloatingWindow } from './components/DraggableFloatingWindow';
 import { GameOverModal } from './components/GameOverModal';
 import { GameSidebar } from './components/GameSidebar';
 import { OnlineLobbyScreen } from './components/OnlineLobbyScreen';
@@ -39,8 +41,10 @@ import {
   startTurnWithDice,
   undoLastMoveStep,
 } from './game/rules';
+import { DEFAULT_BOARD_THEME } from './game/boardTheme';
 import {
   AIDifficulty,
+  BoardThemeConfig,
   EconomyConfigDoc,
   GameConfig,
   GameMode,
@@ -101,11 +105,17 @@ import {
   fetchCloudUserProfile,
   saveCloudUserProfile,
 } from './services/userProfileService';
+import {
+  applyAdminForcedDiceToBoard,
+  assertAdminDiceAccess,
+} from './services/adminDiceLogic';
 import { DEFAULT_ECONOMY_CONFIG } from './services/adminLogic';
 import {
+  adminForceRoomDice,
   checkUserIsAdmin,
   subscribeToEconomyConfig,
 } from './services/adminService';
+import { subscribeToBoardTheme } from './services/boardThemeService';
 import { computePaidTimerDisplay } from './services/walletLogic';
 import {
   claimTestFaucet,
@@ -169,6 +179,9 @@ export default function App() {
   const [economyConfig, setEconomyConfig] = useState<EconomyConfigDoc>(
     DEFAULT_ECONOMY_CONFIG
   );
+  const [boardTheme, setBoardTheme] = useState<BoardThemeConfig>(
+    DEFAULT_BOARD_THEME
+  );
 
   const [lobbyTables, setLobbyTables] = useState<OnlineTableDoc[]>([]);
   const [lobbyLoading, setLobbyLoading] = useState(false);
@@ -186,6 +199,10 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [adminDiceOpen, setAdminDiceOpen] = useState(false);
+  const [adminDiceBusy, setAdminDiceBusy] = useState(false);
+  const [adminDiceError, setAdminDiceError] = useState<string | null>(null);
+  const [adminDiceNotice, setAdminDiceNotice] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const lobbyTransport: LobbyTransportKind = useMemo(
@@ -216,6 +233,7 @@ export default function App() {
   const didAutoJoinUrlRef = useRef(false);
   const isSigningInRef = useRef(false);
   const closedStaleTablesRef = useRef<Set<string>>(new Set());
+  const adminDiceBtnRef = useRef<HTMLButtonElement | null>(null);
 
   roomRef.current = room;
   profileRef.current = profile;
@@ -334,6 +352,14 @@ export default function App() {
     if (authLoading) return;
     return subscribeToEconomyConfig(lobbyTransport === 'firebase', (cfg) => {
       setEconomyConfig(cfg);
+    });
+  }, [authLoading, lobbyTransport]);
+
+  // Subscribe to global board design theme (config/boardTheme) in real time
+  useEffect(() => {
+    if (authLoading) return;
+    return subscribeToBoardTheme(lobbyTransport === 'firebase', (nextTheme) => {
+      setBoardTheme(nextTheme);
     });
   }, [authLoading, lobbyTransport]);
 
@@ -538,6 +564,11 @@ export default function App() {
             return;
           }
 
+          const adminRollChanged = Boolean(
+            nextRoom.adminDiceRoll &&
+              nextRoom.adminDiceRoll.rollId !== prevRoom.adminDiceRoll?.rollId
+          );
+
           if (
             screenRef.current === 'playing' &&
             prevRoom.roomCode === nextRoom.roomCode
@@ -551,7 +582,9 @@ export default function App() {
             } else if (nextRoom.status === 'playing') {
               const prevBoard = prevRoom.boardState;
               const nextBoard = nextRoom.boardState;
-              if (
+              if (adminRollChanged) {
+                playDiceRollSound(mutedRef.current);
+              } else if (
                 nextBoard.turnPhase === 'opening_roll' &&
                 (prevBoard.openingRoll?.whiteDie !==
                   nextBoard.openingRoll?.whiteDie ||
@@ -600,6 +633,14 @@ export default function App() {
             setDiceRolling(false);
           }
 
+          if (adminRollChanged && nextRoom.status === 'playing') {
+            setSelectedSource(null);
+            setDiceRolling(true);
+            scheduleTimer(() => {
+              setDiceRolling(false);
+            }, 480);
+          }
+
           roomRef.current = nextRoom;
           setRoom(nextRoom);
           if (screenRef.current !== 'playing') {
@@ -617,7 +658,7 @@ export default function App() {
         }
       );
     },
-    [detachOnlineRoom]
+    [detachOnlineRoom, scheduleTimer]
   );
 
   // Live 1s countdown clock for active turn timer
@@ -1495,6 +1536,109 @@ export default function App() {
     scheduleTimer,
   ]);
 
+  // Close admin dice popover whenever admin status or active match state changes
+  useEffect(() => {
+    if (!isAdmin || screen !== 'playing' || room.status !== 'playing') {
+      setAdminDiceOpen(false);
+      setAdminDiceError(null);
+      setAdminDiceNotice(null);
+    }
+  }, [isAdmin, room.status, screen]);
+
+  const handleAdminForceDice = useCallback(
+    async (die1: number, die2: number, openingWinnerSide?: Player) => {
+      if (isAdmin !== true) return;
+      const currentRoom = roomRef.current;
+      if (screenRef.current !== 'playing' || currentRoom.status !== 'playing') {
+        return;
+      }
+
+      setAdminDiceError(null);
+      setAdminDiceNotice(null);
+      setSelectedSource(null);
+
+      try {
+        assertAdminDiceAccess(isAdmin);
+      } catch (err) {
+        setAdminDiceError(
+          err instanceof Error ? err.message : 'Доступ запрещён.'
+        );
+        return;
+      }
+
+      if (
+        currentRoom.opponent === 'online' &&
+        currentRoom.roomCode &&
+        transportRef.current === 'firebase'
+      ) {
+        setAdminDiceBusy(true);
+        try {
+          await adminForceRoomDice({
+            roomCode: currentRoom.roomCode,
+            die1,
+            die2,
+            adminUid: currentActorId,
+            isAdmin,
+            openingWinnerSide,
+          });
+          setDiceRolling(true);
+          playDiceRollSound(mutedRef.current);
+          scheduleTimer(() => {
+            setDiceRolling(false);
+          }, 480);
+          setAdminDiceNotice(
+            die1 === die2
+              ? `Выставлен дубль ${die1}–${die2} (4 хода)`
+              : `Выставлены зары ${die1}–${die2}`
+          );
+          scheduleTimer(() => setAdminDiceNotice(null), 2800);
+        } catch (err) {
+          setAdminDiceError(
+            err instanceof Error ? err.message : 'Не удалось задать зары.'
+          );
+        } finally {
+          setAdminDiceBusy(false);
+        }
+        return;
+      }
+
+      clearScheduledTimers();
+      aiRunningTurnRef.current = null;
+
+      try {
+        const nextBoard = applyAdminForcedDiceToBoard(
+          currentRoom.boardState,
+          die1,
+          die2,
+          { isAdmin, openingWinnerSide }
+        );
+        setDiceRolling(true);
+        playDiceRollSound(mutedRef.current);
+        applyBoardUpdate(() => nextBoard);
+        scheduleTimer(() => {
+          setDiceRolling(false);
+        }, 480);
+        setAdminDiceNotice(
+          die1 === die2
+            ? `Выставлен дубль ${die1}–${die2} (4 хода)`
+            : `Выставлены зары ${die1}–${die2}`
+        );
+        scheduleTimer(() => setAdminDiceNotice(null), 2800);
+      } catch (err) {
+        setAdminDiceError(
+          err instanceof Error ? err.message : 'Не удалось задать зары.'
+        );
+      }
+    },
+    [
+      applyBoardUpdate,
+      clearScheduledTimers,
+      currentActorId,
+      isAdmin,
+      scheduleTimer,
+    ]
+  );
+
   const handleExecuteOption = useCallback(
     (option: MoveOption) => {
       if (!isHumanTurn || gameState.turnPhase !== 'moving') return;
@@ -1667,7 +1811,11 @@ export default function App() {
         const [d1, d2] = rollDicePair();
         setDiceRolling(true);
         playDiceRollSound(muted);
-        applyBoardUpdate((prev) => startTurnWithDice(prev, d1, d2));
+        applyBoardUpdate((prev) =>
+          prev.turnPhase === 'waiting_roll' && prev.currentPlayer === aiSide
+            ? startTurnWithDice(prev, d1, d2)
+            : prev
+        );
 
         scheduleTimer(() => {
           setDiceRolling(false);
@@ -1763,13 +1911,18 @@ export default function App() {
       ) {
         handleUndo();
       } else if (e.key === 'Escape') {
-        setSelectedSource(null);
+        if (adminDiceOpen) {
+          setAdminDiceOpen(false);
+        } else {
+          setSelectedSource(null);
+        }
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    adminDiceOpen,
     gameState.winInfo,
     handleRollDice,
     handleUndo,
@@ -1899,6 +2052,9 @@ export default function App() {
           currentUid={currentActorId}
           currentEmail={authUser?.email}
           economyConfig={economyConfig}
+          boardTheme={boardTheme}
+          isFirebase={lobbyTransport === 'firebase'}
+          onBoardThemeUpdated={setBoardTheme}
           onBackToLobby={() => setScreen('lobby')}
         />
       ) : screen === 'account' ? (
@@ -1984,6 +2140,7 @@ export default function App() {
             <BackgammonBoard
               state={gameState}
               viewerSide={room.localSide ?? 'white'}
+              theme={boardTheme}
               legalSteps={legalSteps}
               moveOptionsForSelected={moveOptionsForSelected}
               selectedSource={selectedSource}
@@ -2020,6 +2177,27 @@ export default function App() {
                   <span>Отменить</span>
                 </button>
 
+                {isAdmin === true &&
+                  room.status === 'playing' &&
+                  gameState.turnPhase !== 'game_over' &&
+                  !gameState.winInfo && (
+                    <button
+                      ref={adminDiceBtnRef}
+                      type="button"
+                      onClick={() => setAdminDiceOpen((prev) => !prev)}
+                      data-testid="admin-dice-toggle-btn"
+                      aria-expanded={adminDiceOpen}
+                      className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border font-semibold text-xs transition-colors whitespace-nowrap cursor-pointer ${
+                        adminDiceOpen
+                          ? 'bg-[#362215] border-[#e5b869] text-[#faf2e4]'
+                          : 'bg-[#261911] border-[#6e4c2e] hover:bg-[#332217] text-[#e5b869]'
+                      }`}
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span>Зары (Админ)</span>
+                    </button>
+                  )}
+
                 <button
                   type="button"
                   onClick={handleRollDice}
@@ -2036,6 +2214,37 @@ export default function App() {
                 </button>
               </div>
             </div>
+
+            <DraggableFloatingWindow
+              isOpen={
+                isAdmin === true &&
+                adminDiceOpen &&
+                room.status === 'playing' &&
+                gameState.turnPhase !== 'game_over' &&
+                !gameState.winInfo
+              }
+              docked={false}
+              anchorRef={adminDiceBtnRef}
+              storageKey="narde_admin_dice_pos_v1"
+              testId="admin-dice-popover"
+            >
+              {({ dragHandleProps, isDragging, isFloating }) => (
+                <AdminDiceControlPanel
+                  isAdmin={isAdmin}
+                  boardState={gameState}
+                  roomStatus={room.status}
+                  compact
+                  busy={adminDiceBusy}
+                  error={adminDiceError}
+                  notice={adminDiceNotice}
+                  dragHandleProps={dragHandleProps}
+                  isDragging={isDragging}
+                  isFloating={isFloating}
+                  onClose={() => setAdminDiceOpen(false)}
+                  onApplyDice={handleAdminForceDice}
+                />
+              )}
+            </DraggableFloatingWindow>
 
             {room.opponent === 'online' && room.status === 'lobby' && (
               <WaitingOpponentOverlay

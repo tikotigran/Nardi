@@ -19,6 +19,7 @@ import {
   submitOpeningDie,
 } from '../game/rules';
 import {
+  AdminDiceRollMeta,
   GameConfig,
   GameMode,
   GameState,
@@ -122,6 +123,7 @@ export interface FirestoreRoomDoc {
   winReason?: MatchWinReason;
   hostLastSeenMs?: number;
   lastMoveAt?: unknown;
+  adminDiceRoll?: AdminDiceRollMeta | null;
   closedByAdmin?: boolean;
   endedAt?: unknown;
   createdAt?: unknown;
@@ -437,6 +439,7 @@ export function firestoreDocToRoomState(
     localSide,
     hostSide,
     colorChoice: docData.colorChoice ?? 'auto',
+    adminDiceRoll: docData.adminDiceRoll ?? null,
   };
 }
 

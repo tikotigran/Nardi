@@ -1,0 +1,359 @@
+import { BoardThemeConfig, GameState, PointData } from './types';
+
+export type BoardThemePresetId = 'classic_wood' | 'dark_walnut' | 'royal_emerald';
+
+export interface BoardThemePreset {
+  id: BoardThemePresetId;
+  label: string;
+  subtitle: string;
+  theme: BoardThemeConfig;
+}
+
+export const BOARD_THEME_BOUNDS = {
+  checkerStepPercent: { min: 30, max: 95, defaultVal: 60 },
+  maxStackHeightPercent: { min: 60, max: 95, defaultVal: 88 },
+  checkerSizePercent: { min: 70, max: 105, defaultVal: 82 },
+  firstCheckerOffsetPx: { min: 0, max: 15, defaultVal: 2 },
+  checkerReliefDepth: { min: 0, max: 100, defaultVal: 65 },
+  triangleHeightPercent: { min: 65, max: 90, defaultVal: 86 },
+  triangleCornerRadiusPx: { min: 0, max: 30, defaultVal: 24 },
+  railGrooveHeightPx: { min: 0, max: 40, defaultVal: 24 },
+  frameWidthPx: { min: 4, max: 24, defaultVal: 10 },
+  barWidthPx: { min: 20, max: 64, defaultVal: 40 },
+  boardBorderRadiusPx: { min: 0, max: 28, defaultVal: 16 },
+} as const;
+
+export const DEFAULT_BOARD_THEME: BoardThemeConfig = {
+  checkerStepPercent: 60,
+  maxStackHeightPercent: 88,
+  checkerSizePercent: 82,
+  firstCheckerOffsetPx: 2,
+  checkerReliefDepth: 65,
+  triangleHeightPercent: 86,
+  triangleCornerRadiusPx: 24,
+  showRailGroove: true,
+  railGrooveHeightPx: 24,
+  frameWidthPx: 10,
+  barWidthPx: 40,
+  boardBorderRadiusPx: 16,
+  showPointNumbers: false,
+  frameColor: '#311c0f',
+  barColor: '#2b180d',
+  grooveColor: '#1e1109',
+  fieldColor: '#d2b98e',
+  evenPointColor: '#462917',
+  oddPointColor: '#804726',
+  pointBorderColor: '#ebd0a6',
+  whiteCheckerColor: '#f1e4cb',
+  whiteCheckerInnerColor: '#e7d4b1',
+  blackCheckerColor: '#2b211e',
+  blackCheckerInnerColor: '#1d1614',
+};
+
+export const BOARD_THEME_PRESETS: BoardThemePreset[] = [
+  {
+    id: 'classic_wood',
+    label: 'Классическое дерево',
+    subtitle: 'Тёплый клён, каштан и орех',
+    theme: DEFAULT_BOARD_THEME,
+  },
+  {
+    id: 'dark_walnut',
+    label: 'Тёмный орех',
+    subtitle: 'Дымчатый дуб и глубокий эспрессо',
+    theme: {
+      ...DEFAULT_BOARD_THEME,
+      frameColor: '#1f130c',
+      barColor: '#190f09',
+      grooveColor: '#110a06',
+      fieldColor: '#b99b72',
+      evenPointColor: '#311d12',
+      oddPointColor: '#7a3e1f',
+      pointBorderColor: '#d8b37a',
+      whiteCheckerColor: '#efe2c8',
+      whiteCheckerInnerColor: '#dfd0ae',
+      blackCheckerColor: '#201917',
+      blackCheckerInnerColor: '#120e0d',
+    },
+  },
+  {
+    id: 'royal_emerald',
+    label: 'Краловский изумруд',
+    subtitle: 'Изумрудное сукно, золото и эбен',
+    theme: {
+      ...DEFAULT_BOARD_THEME,
+      frameColor: '#24140d',
+      barColor: '#1d100a',
+      grooveColor: '#130a06',
+      fieldColor: '#1b4a33',
+      evenPointColor: '#102e20',
+      oddPointColor: '#b5894b',
+      pointBorderColor: '#e6c88a',
+      whiteCheckerColor: '#f7f1e3',
+      whiteCheckerInnerColor: '#e7dcc2',
+      blackCheckerColor: '#1f2224',
+      blackCheckerInnerColor: '#111315',
+    },
+  },
+];
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function sanitizeHexColor(value: unknown, fallback: string): string {
+  if (typeof value === 'string' && HEX_COLOR_RE.test(value.trim())) {
+    return value.trim().toLowerCase();
+  }
+  return fallback;
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+export function sanitizeBoardThemeConfig(
+  raw?: Partial<BoardThemeConfig> | null
+): BoardThemeConfig {
+  const src = raw ?? {};
+  const b = BOARD_THEME_BOUNDS;
+  return {
+    checkerStepPercent: clampInt(
+      src.checkerStepPercent,
+      b.checkerStepPercent.min,
+      b.checkerStepPercent.max,
+      DEFAULT_BOARD_THEME.checkerStepPercent
+    ),
+    maxStackHeightPercent: clampInt(
+      src.maxStackHeightPercent,
+      b.maxStackHeightPercent.min,
+      b.maxStackHeightPercent.max,
+      DEFAULT_BOARD_THEME.maxStackHeightPercent
+    ),
+    checkerSizePercent: clampInt(
+      src.checkerSizePercent,
+      b.checkerSizePercent.min,
+      b.checkerSizePercent.max,
+      DEFAULT_BOARD_THEME.checkerSizePercent
+    ),
+    firstCheckerOffsetPx: clampInt(
+      src.firstCheckerOffsetPx,
+      b.firstCheckerOffsetPx.min,
+      b.firstCheckerOffsetPx.max,
+      DEFAULT_BOARD_THEME.firstCheckerOffsetPx
+    ),
+    checkerReliefDepth: clampInt(
+      src.checkerReliefDepth,
+      b.checkerReliefDepth.min,
+      b.checkerReliefDepth.max,
+      DEFAULT_BOARD_THEME.checkerReliefDepth
+    ),
+    triangleHeightPercent: clampInt(
+      src.triangleHeightPercent,
+      b.triangleHeightPercent.min,
+      b.triangleHeightPercent.max,
+      DEFAULT_BOARD_THEME.triangleHeightPercent
+    ),
+    triangleCornerRadiusPx: clampInt(
+      src.triangleCornerRadiusPx,
+      b.triangleCornerRadiusPx.min,
+      b.triangleCornerRadiusPx.max,
+      DEFAULT_BOARD_THEME.triangleCornerRadiusPx
+    ),
+    showRailGroove:
+      typeof src.showRailGroove === 'boolean'
+        ? src.showRailGroove
+        : DEFAULT_BOARD_THEME.showRailGroove,
+    railGrooveHeightPx: clampInt(
+      src.railGrooveHeightPx,
+      b.railGrooveHeightPx.min,
+      b.railGrooveHeightPx.max,
+      DEFAULT_BOARD_THEME.railGrooveHeightPx
+    ),
+    frameWidthPx: clampInt(
+      src.frameWidthPx,
+      b.frameWidthPx.min,
+      b.frameWidthPx.max,
+      DEFAULT_BOARD_THEME.frameWidthPx
+    ),
+    barWidthPx: clampInt(
+      src.barWidthPx,
+      b.barWidthPx.min,
+      b.barWidthPx.max,
+      DEFAULT_BOARD_THEME.barWidthPx
+    ),
+    boardBorderRadiusPx: clampInt(
+      src.boardBorderRadiusPx,
+      b.boardBorderRadiusPx.min,
+      b.boardBorderRadiusPx.max,
+      DEFAULT_BOARD_THEME.boardBorderRadiusPx
+    ),
+    showPointNumbers:
+      typeof src.showPointNumbers === 'boolean'
+        ? src.showPointNumbers
+        : DEFAULT_BOARD_THEME.showPointNumbers,
+    frameColor: sanitizeHexColor(src.frameColor, DEFAULT_BOARD_THEME.frameColor),
+    barColor: sanitizeHexColor(src.barColor, DEFAULT_BOARD_THEME.barColor),
+    grooveColor: sanitizeHexColor(src.grooveColor, DEFAULT_BOARD_THEME.grooveColor),
+    fieldColor: sanitizeHexColor(src.fieldColor, DEFAULT_BOARD_THEME.fieldColor),
+    evenPointColor: sanitizeHexColor(
+      src.evenPointColor,
+      DEFAULT_BOARD_THEME.evenPointColor
+    ),
+    oddPointColor: sanitizeHexColor(
+      src.oddPointColor,
+      DEFAULT_BOARD_THEME.oddPointColor
+    ),
+    pointBorderColor: sanitizeHexColor(
+      src.pointBorderColor,
+      DEFAULT_BOARD_THEME.pointBorderColor
+    ),
+    whiteCheckerColor: sanitizeHexColor(
+      src.whiteCheckerColor,
+      DEFAULT_BOARD_THEME.whiteCheckerColor
+    ),
+    whiteCheckerInnerColor: sanitizeHexColor(
+      src.whiteCheckerInnerColor,
+      DEFAULT_BOARD_THEME.whiteCheckerInnerColor
+    ),
+    blackCheckerColor: sanitizeHexColor(
+      src.blackCheckerColor,
+      DEFAULT_BOARD_THEME.blackCheckerColor
+    ),
+    blackCheckerInnerColor: sanitizeHexColor(
+      src.blackCheckerInnerColor,
+      DEFAULT_BOARD_THEME.blackCheckerInnerColor
+    ),
+    ...(typeof src.updatedByUid === 'string'
+      ? { updatedByUid: src.updatedByUid }
+      : {}),
+    ...(typeof src.updatedAtMs === 'number'
+      ? { updatedAtMs: src.updatedAtMs }
+      : {}),
+  };
+}
+
+export function serializeBoardThemeForFirestore(
+  theme: Partial<BoardThemeConfig>,
+  adminUid: string
+): Omit<BoardThemeConfig, 'updatedAt' | 'updatedAtMs'> & { updatedByUid: string } {
+  const s = sanitizeBoardThemeConfig(theme);
+  return {
+    checkerStepPercent: s.checkerStepPercent,
+    maxStackHeightPercent: s.maxStackHeightPercent,
+    checkerSizePercent: s.checkerSizePercent,
+    firstCheckerOffsetPx: s.firstCheckerOffsetPx,
+    checkerReliefDepth: s.checkerReliefDepth,
+    triangleHeightPercent: s.triangleHeightPercent,
+    triangleCornerRadiusPx: s.triangleCornerRadiusPx,
+    showRailGroove: s.showRailGroove,
+    railGrooveHeightPx: s.railGrooveHeightPx,
+    frameWidthPx: s.frameWidthPx,
+    barWidthPx: s.barWidthPx,
+    boardBorderRadiusPx: s.boardBorderRadiusPx,
+    showPointNumbers: s.showPointNumbers,
+    frameColor: s.frameColor,
+    barColor: s.barColor,
+    grooveColor: s.grooveColor,
+    fieldColor: s.fieldColor,
+    evenPointColor: s.evenPointColor,
+    oddPointColor: s.oddPointColor,
+    pointBorderColor: s.pointBorderColor,
+    whiteCheckerColor: s.whiteCheckerColor,
+    whiteCheckerInnerColor: s.whiteCheckerInnerColor,
+    blackCheckerColor: s.blackCheckerColor,
+    blackCheckerInnerColor: s.blackCheckerInnerColor,
+    updatedByUid: adminUid,
+  };
+}
+
+export function adjustHexColor(hex: string, delta: number): string {
+  const clean = sanitizeHexColor(hex, '#000000').slice(1);
+  const r = Math.max(0, Math.min(255, parseInt(clean.slice(0, 2), 16) + delta));
+  const g = Math.max(0, Math.min(255, parseInt(clean.slice(2, 4), 16) + delta));
+  const b = Math.max(0, Math.min(255, parseInt(clean.slice(4, 6), 16) + delta));
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b
+    .toString(16)
+    .padStart(2, '0')}`;
+}
+
+export function deriveBoardSurfaceCssVars(
+  theme: BoardThemeConfig
+): Record<string, string> {
+  const frameLight = adjustHexColor(theme.frameColor, 26);
+  const frameDark = adjustHexColor(theme.frameColor, -14);
+  const frameBorder = adjustHexColor(theme.frameColor, 44);
+
+  const barLight = adjustHexColor(theme.barColor, 20);
+  const barDark = adjustHexColor(theme.barColor, -12);
+
+  const fieldLight = adjustHexColor(theme.fieldColor, 14);
+  const fieldDark = adjustHexColor(theme.fieldColor, -14);
+
+  const grooveLight = adjustHexColor(theme.grooveColor, 12);
+  const grooveDark = adjustHexColor(theme.grooveColor, -12);
+
+  return {
+    '--board-frame-bg': `repeating-linear-gradient(90deg, rgba(255, 215, 170, 0.015) 0px, rgba(255, 215, 170, 0.015) 2px, transparent 2px, transparent 9px), linear-gradient(145deg, ${frameLight} 0%, ${theme.frameColor} 52%, ${frameDark} 100%)`,
+    '--board-frame-border': frameBorder,
+    '--board-bar-bg': `repeating-linear-gradient(180deg, rgba(255, 220, 180, 0.025) 0px, rgba(255, 220, 180, 0.025) 2px, transparent 2px, transparent 8px), linear-gradient(90deg, ${theme.barColor} 0%, ${barLight} 50%, ${barDark} 100%)`,
+    '--board-field-bg': `repeating-linear-gradient(180deg, rgba(120, 74, 38, 0.04) 0px, rgba(120, 74, 38, 0.04) 3px, transparent 3px, transparent 11px), linear-gradient(180deg, ${fieldLight} 0%, ${theme.fieldColor} 50%, ${fieldDark} 100%)`,
+    '--board-groove-bottom-bg': `linear-gradient(180deg, ${grooveDark} 0%, ${grooveLight} 26%, ${theme.grooveColor} 70%, ${grooveDark} 100%)`,
+    '--board-groove-top-bg': `linear-gradient(0deg, ${grooveDark} 0%, ${grooveLight} 26%, ${theme.grooveColor} 70%, ${grooveDark} 100%)`,
+  };
+}
+
+/**
+ * Deterministic showcase board state for the Admin Live Preview:
+ * - Point 24 (top-right): 15 white checkers (full Long Narde head stack)
+ * - Point 6 (bottom-right): 5 white checkers
+ * - Point 8 (bottom-left): 3 white checkers
+ * - Point 12 (bottom-left): 5 black checkers
+ * - Point 17 (top-left): 3 black checkers
+ * - Point 1 (bottom-right): 2 black checkers
+ * - Point 19 (top-right): 4 black checkers
+ * - Point 14 (top-left): 2 white checkers
+ */
+export function buildThemePreviewBoardState(): GameState {
+  const points: PointData[] = Array.from({ length: 25 }, () => ({
+    owner: null,
+    count: 0,
+  }));
+
+  points[24] = { owner: 'white', count: 15 };
+  points[6] = { owner: 'white', count: 5 };
+  points[8] = { owner: 'white', count: 3 };
+  points[14] = { owner: 'white', count: 2 };
+
+  points[12] = { owner: 'black', count: 5 };
+  points[19] = { owner: 'black', count: 4 };
+  points[17] = { owner: 'black', count: 3 };
+  points[1] = { owner: 'black', count: 2 };
+
+  return {
+    config: {
+      mode: 'long',
+      opponent: 'local',
+      aiDifficulty: 'medium',
+      targetScore: 1,
+      scoringMode: 'wins',
+    },
+    points,
+    bar: { white: 0, black: 0 },
+    borneOff: { white: 2, black: 1 },
+    currentPlayer: 'white',
+    turnPhase: 'moving',
+    dice: [6, 3],
+    diceSlots: [
+      { value: 6, used: false },
+      { value: 3, used: false },
+    ],
+    openingRoll: null,
+    isFirstTurnForPlayer: { white: false, black: false },
+    headMovesThisTurn: 0,
+    undoStack: [],
+    turnNumber: 4,
+    lastMove: null,
+    winInfo: null,
+  };
+}

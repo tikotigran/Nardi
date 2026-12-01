@@ -1,80 +1,97 @@
 import React from 'react';
+import { adjustHexColor } from '../game/boardTheme';
 import { Player } from '../game/types';
 
 interface CheckerPieceProps {
   owner: Player;
-  stackLabel?: string;
+  diameterPx?: number;
+  shadowDirection?: 'down' | 'up';
   isSelectable?: boolean;
   isSelected?: boolean;
   isLastMoved?: boolean;
   compact?: boolean;
+  outerColor?: string;
+  innerColor?: string;
+  reliefDepth?: number; // 0..100
 }
 
 export const CheckerPiece: React.FC<CheckerPieceProps> = ({
   owner,
-  stackLabel,
+  diameterPx,
+  shadowDirection = 'down',
   isSelectable = false,
   isSelected = false,
   isLastMoved = false,
   compact = false,
+  outerColor,
+  innerColor,
+  reliefDepth = 65,
 }) => {
   const isWhite = owner === 'white';
+  const depthScale = Math.max(0, Math.min(1.5, reliefDepth / 65));
+  const yDrop = Math.round((shadowDirection === 'up' ? -3 : 3) * (0.45 + 0.55 * depthScale) * 10) / 10;
+  const yRim = shadowDirection === 'up' ? -1 : 1;
+  const dropBlur = Math.round((4 + 3 * depthScale) * 10) / 10;
+  const dropAlpha = Math.round(Math.min(0.95, (isWhite ? 0.58 : 0.82) * (0.35 + 0.65 * depthScale)) * 100) / 100;
+  const insetAlpha = Math.round(Math.min(0.95, (isWhite ? 0.34 : 0.92) * (0.25 + 0.75 * depthScale)) * 100) / 100;
 
-  const baseStyle: React.CSSProperties = isWhite
-    ? {
-        background:
-          'radial-gradient(circle at 35% 30%, #fcf8ee 0%, #ede0c8 56%, #cbb795 100%)',
-        boxShadow: isSelected
-          ? '0 0 0 2.5px #e5b869, 0 6px 12px rgba(0,0,0,0.55)'
-          : isSelectable
-          ? '0 0 0 2px rgba(229,184,105,0.85), 0 3px 6px rgba(0,0,0,0.45)'
-          : '0 2px 4px rgba(0,0,0,0.48), inset 0 1px 1px rgba(255,255,255,0.8)',
-      }
-    : {
-        background:
-          'radial-gradient(circle at 35% 28%, #3c302c 0%, #1d1614 58%, #0d0908 100%)',
-        boxShadow: isSelected
-          ? '0 0 0 2.5px #e5b869, 0 6px 12px rgba(0,0,0,0.65)'
-          : isSelectable
-          ? '0 0 0 2px rgba(229,184,105,0.85), 0 3px 6px rgba(0,0,0,0.55)'
-          : '0 2px 5px rgba(0,0,0,0.65), inset 0 1px 1px rgba(255,255,255,0.18)',
-      };
+  const baseOuter = outerColor ?? (isWhite ? '#f1e4cb' : '#2b211e');
+  const outerSpec = adjustHexColor(baseOuter, isWhite ? 26 : 36);
+  const outerMidDark = adjustHexColor(baseOuter, isWhite ? -26 : -22);
+  const outerEdge = adjustHexColor(baseOuter, isWhite ? -54 : -34);
+
+  const baseInner = innerColor ?? (isWhite ? '#e7d4b1' : '#1d1614');
+  const innerLight = adjustHexColor(baseInner, isWhite ? 22 : 28);
+  const innerDark = adjustHexColor(baseInner, isWhite ? -24 : -18);
+  const dishBorderColor = adjustHexColor(baseInner, isWhite ? -42 : 42);
+  const ringBorderColor = adjustHexColor(baseInner, isWhite ? -18 : 20);
+
+  const baseShadow = isWhite
+    ? `0 ${yDrop}px ${dropBlur}px rgba(18, 9, 3, ${dropAlpha}), 0 ${yRim}px 2px rgba(18, 9, 3, ${Math.min(0.85, dropAlpha * 0.8)}), 0 0 3.5px rgba(18, 9, 3, ${Math.min(0.7, dropAlpha * 0.65)}), 0 0 0 0.75px rgba(96, 70, 40, 0.58), inset 0 1px 1.5px rgba(255, 255, 255, ${Math.min(0.96, 0.55 + 0.37 * depthScale)}), inset 0 -1px 2px rgba(145, 114, 72, ${Math.min(0.75, 0.48 * depthScale)})`
+    : `0 ${yDrop}px ${dropBlur + 1}px rgba(0, 0, 0, ${dropAlpha}), 0 ${yRim}px 2.5px rgba(0, 0, 0, ${Math.min(0.9, dropAlpha * 0.85)}), 0 0 4px rgba(0, 0, 0, ${Math.min(0.8, dropAlpha * 0.65)}), 0 0 0 0.75px rgba(6, 4, 3, 0.92), inset 0 1px 1.5px rgba(255, 224, 184, ${Math.min(0.45, 0.28 * depthScale)}), inset 0 -1px 2px rgba(0, 0, 0, ${Math.min(0.95, 0.85 * depthScale)})`;
+
+  const boxShadow = isSelected
+    ? `0 0 0 2.5px #e5b869, 0 4px 14px rgba(0, 0, 0, 0.72), ${baseShadow}`
+    : isSelectable
+    ? `0 0 0 2px rgba(229, 184, 105, 0.92), ${baseShadow}`
+    : baseShadow;
+
+  const outerStyle: React.CSSProperties = {
+    ...(diameterPx
+      ? { width: `${diameterPx}px`, height: `${diameterPx}px` }
+      : undefined),
+    background: `radial-gradient(circle at 34% 28%, ${outerSpec} 0%, ${baseOuter} 48%, ${outerMidDark} 86%, ${outerEdge} 100%)`,
+    boxShadow,
+  };
+
+  const dishStyle: React.CSSProperties = {
+    background: `radial-gradient(circle at 66% 68%, ${innerLight} 0%, ${baseInner} 56%, ${innerDark} 100%)`,
+    borderColor: dishBorderColor,
+    boxShadow: isWhite
+      ? `inset 1.5px 2px ${Math.round(4 * (0.4 + 0.6 * depthScale))}px rgba(84, 52, 22, ${insetAlpha}), inset -1px -1.5px 2px rgba(255, 255, 255, ${Math.min(0.95, 0.45 + 0.43 * depthScale)}), 0 0.75px 1px rgba(255, 255, 255, 0.65)`
+      : `inset 1.5px 2.5px ${Math.round(5 * (0.4 + 0.6 * depthScale))}px rgba(0, 0, 0, ${insetAlpha}), inset -1px -1px 2px rgba(255, 218, 174, ${Math.min(0.4, 0.24 * depthScale)}), 0 0.75px 1px rgba(255, 220, 180, 0.14)`,
+  };
 
   return (
     <div
-      style={baseStyle}
+      style={outerStyle}
       className={`relative aspect-square rounded-full flex items-center justify-center select-none transition-transform duration-150 ${
-        compact ? 'w-4 sm:w-5' : 'w-[86%] md:w-[76%] max-w-[36px]'
+        diameterPx ? '' : compact ? 'w-4 sm:w-5' : 'w-[82%] max-w-[44px]'
       } ${isSelected ? '-translate-y-0.5 scale-105' : ''} ${
         isLastMoved ? 'animate-checker-arrive' : ''
       }`}
     >
-      {/* Concentric lathe groove */}
+      {/* Recessed turned central dish */}
       <div
-        className={`w-[72%] h-[72%] rounded-full border pointer-events-none flex items-center justify-center ${
-          isWhite
-            ? 'border-[#b9a17b]/70 shadow-[inset_0_1px_2px_rgba(0,0,0,0.16)]'
-            : 'border-[#5a4741]/60 shadow-[inset_0_1px_2px_rgba(0,0,0,0.7)]'
-        }`}
+        style={dishStyle}
+        className="w-[68%] h-[68%] rounded-full border pointer-events-none flex items-center justify-center"
       >
+        {/* Subtle inner lathe ring */}
         <div
-          className={`w-[58%] h-[58%] rounded-full border pointer-events-none ${
-            isWhite ? 'border-[#d8c4a2]/75' : 'border-[#3a2d28]/70'
-          }`}
+          style={{ borderColor: ringBorderColor }}
+          className="w-[56%] h-[56%] rounded-full border pointer-events-none opacity-75"
         />
       </div>
-
-      {stackLabel && (
-        <span
-          className={`absolute inset-0 flex items-center justify-center font-mono-tabular text-[11px] sm:text-xs font-bold tracking-tight ${
-            isWhite
-              ? 'text-[#2c1b0e] drop-shadow-[0_1px_0_rgba(255,255,255,0.75)]'
-              : 'text-[#f3ead8] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]'
-          }`}
-        >
-          {stackLabel}
-        </span>
-      )}
     </div>
   );
 };

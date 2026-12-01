@@ -250,3 +250,55 @@ test('buildSpectatorEventsFromSnapshot detects dice rolls, moves, turn completio
   const endEvents = buildSpectatorEventsFromSnapshot(s2, s3, 5000);
   assert.equal(endEvents.some((e) => e.kind === 'match_end'), true);
 });
+
+test('buildSpectatorEventsFromSnapshot logs admin forced dice without duplicate roll events', () => {
+  const baseBoard = createInitialGameState({
+    mode: 'short',
+    opponent: 'online',
+    aiDifficulty: 'medium',
+    targetScore: 1,
+    scoringMode: 'points',
+  });
+
+  const prev = makeRoomDoc({
+    status: 'playing',
+    boardState: {
+      ...baseBoard,
+      currentPlayer: 'black',
+      turnPhase: 'waiting_roll',
+      dice: null,
+      diceSlots: [],
+      openingRoll: null,
+    },
+  });
+
+  const next = makeRoomDoc({
+    status: 'playing',
+    boardState: {
+      ...prev.boardState,
+      currentPlayer: 'black',
+      turnPhase: 'moving',
+      dice: [6, 6],
+      diceSlots: [
+        { value: 6, used: false },
+        { value: 6, used: false },
+        { value: 6, used: false },
+        { value: 6, used: false },
+      ],
+    },
+    adminDiceRoll: {
+      rollId: 'adm_1700000000000_abcd',
+      dice: [6, 6],
+      isDouble: true,
+      byUid: 'admin-uid-1',
+      atMs: 1_700_000_000_000,
+    },
+  });
+
+  const events = buildSpectatorEventsFromSnapshot(prev, next, 6000);
+  const rollEvents = events.filter((e) => e.kind === 'roll');
+  assert.equal(rollEvents.length, 1);
+  assert.ok(rollEvents[0].text.includes('Администратор задал зары'));
+  assert.ok(rollEvents[0].text.includes('6–6'));
+  assert.ok(rollEvents[0].text.includes('Дубль'));
+});

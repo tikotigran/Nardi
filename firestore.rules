@@ -29,6 +29,24 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidAdminDiceRoll(meta) {
+      return meta == null
+        || (
+          meta is map
+          && meta.keys().hasAll(['rollId', 'dice', 'isDouble', 'byUid', 'atMs'])
+          && meta.keys().hasOnly(['rollId', 'dice', 'isDouble', 'byUid', 'atMs'])
+          && isValidId(meta.rollId)
+          && meta.dice is list
+          && meta.dice.size() == 2
+          && meta.dice[0] is int && meta.dice[0] >= 1 && meta.dice[0] <= 6
+          && meta.dice[1] is int && meta.dice[1] >= 1 && meta.dice[1] <= 6
+          && meta.isDouble is bool
+          && meta.isDouble == (meta.dice[0] == meta.dice[1])
+          && isValidId(meta.byUid)
+          && meta.atMs is int
+        );
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -74,6 +92,58 @@ service cloud.firestore {
         && data.initialBalance is int && data.initialBalance >= 0 && data.initialBalance <= 100000
         && data.faucetThreshold is int && data.faucetThreshold >= 0 && data.faucetThreshold <= 10000
         && data.faucetAmount is int && data.faucetAmount >= 0 && data.faucetAmount <= 50000
+        && (!('updatedByUid' in data) || data.updatedByUid == null || isValidId(data.updatedByUid));
+    }
+
+    function isValidHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidBoardThemeConfig(data) {
+      return data.keys().hasAll([
+          'checkerStepPercent', 'maxStackHeightPercent', 'checkerSizePercent',
+          'firstCheckerOffsetPx', 'checkerReliefDepth', 'triangleHeightPercent',
+          'triangleCornerRadiusPx', 'showRailGroove', 'railGrooveHeightPx',
+          'frameWidthPx', 'barWidthPx', 'boardBorderRadiusPx', 'showPointNumbers',
+          'frameColor', 'barColor', 'grooveColor', 'fieldColor',
+          'evenPointColor', 'oddPointColor', 'pointBorderColor',
+          'whiteCheckerColor', 'whiteCheckerInnerColor',
+          'blackCheckerColor', 'blackCheckerInnerColor', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'checkerStepPercent', 'maxStackHeightPercent', 'checkerSizePercent',
+          'firstCheckerOffsetPx', 'checkerReliefDepth', 'triangleHeightPercent',
+          'triangleCornerRadiusPx', 'showRailGroove', 'railGrooveHeightPx',
+          'frameWidthPx', 'barWidthPx', 'boardBorderRadiusPx', 'showPointNumbers',
+          'frameColor', 'barColor', 'grooveColor', 'fieldColor',
+          'evenPointColor', 'oddPointColor', 'pointBorderColor',
+          'whiteCheckerColor', 'whiteCheckerInnerColor',
+          'blackCheckerColor', 'blackCheckerInnerColor', 'updatedAt', 'updatedByUid'
+        ])
+        && data.checkerStepPercent is int && data.checkerStepPercent >= 30 && data.checkerStepPercent <= 95
+        && data.maxStackHeightPercent is int && data.maxStackHeightPercent >= 60 && data.maxStackHeightPercent <= 95
+        && data.checkerSizePercent is int && data.checkerSizePercent >= 70 && data.checkerSizePercent <= 105
+        && data.firstCheckerOffsetPx is int && data.firstCheckerOffsetPx >= 0 && data.firstCheckerOffsetPx <= 15
+        && data.checkerReliefDepth is int && data.checkerReliefDepth >= 0 && data.checkerReliefDepth <= 100
+        && data.triangleHeightPercent is int && data.triangleHeightPercent >= 65 && data.triangleHeightPercent <= 90
+        && data.triangleCornerRadiusPx is int && data.triangleCornerRadiusPx >= 0 && data.triangleCornerRadiusPx <= 30
+        && data.showRailGroove is bool
+        && data.railGrooveHeightPx is int && data.railGrooveHeightPx >= 0 && data.railGrooveHeightPx <= 40
+        && data.frameWidthPx is int && data.frameWidthPx >= 4 && data.frameWidthPx <= 24
+        && data.barWidthPx is int && data.barWidthPx >= 20 && data.barWidthPx <= 64
+        && data.boardBorderRadiusPx is int && data.boardBorderRadiusPx >= 0 && data.boardBorderRadiusPx <= 28
+        && data.showPointNumbers is bool
+        && isValidHexColor(data.frameColor)
+        && isValidHexColor(data.barColor)
+        && isValidHexColor(data.grooveColor)
+        && isValidHexColor(data.fieldColor)
+        && isValidHexColor(data.evenPointColor)
+        && isValidHexColor(data.oddPointColor)
+        && isValidHexColor(data.pointBorderColor)
+        && isValidHexColor(data.whiteCheckerColor)
+        && isValidHexColor(data.whiteCheckerInnerColor)
+        && isValidHexColor(data.blackCheckerColor)
+        && isValidHexColor(data.blackCheckerInnerColor)
         && (!('updatedByUid' in data) || data.updatedByUid == null || isValidId(data.updatedByUid));
     }
 
@@ -337,11 +407,13 @@ service cloud.firestore {
     match /config/{docId} {
       allow get: if (
         (docId == 'economy' && isSignedIn())
+        || docId == 'boardTheme'
         || (docId == 'admins' && isAdmin())
       );
       allow list: if false;
       allow create, update: if (
         (docId == 'economy' && isAdmin() && isValidEconomyConfig(incoming()) && incoming().updatedAt == request.time)
+        || (docId == 'boardTheme' && isAdmin() && isValidBoardThemeConfig(incoming()) && incoming().updatedAt == request.time)
         || (docId == 'admins' && isOwnerAdmin())
       );
       allow delete: if false;
@@ -495,6 +567,8 @@ service cloud.firestore {
         && incoming().stake >= 0
         && incoming().stake <= 1000000
         && incoming().pot == incoming().stake
+        && (!('adminDiceRoll' in incoming()) || incoming().adminDiceRoll == null)
+        && (!('closedByAdmin' in incoming()) || incoming().closedByAdmin == false)
         && (
           (incoming().stake == 0 && incoming().rakePercent == 0)
           || (
@@ -509,9 +583,13 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && isValidRoomCode(roomCode)
         && (
-          isAdmin()
+          (
+            isAdmin()
+            && (!('adminDiceRoll' in incoming()) || isValidAdminDiceRoll(incoming().adminDiceRoll))
+          )
           || (
-            existing().status != 'abandoned'
+            !incoming().diff(existing()).affectedKeys().hasAny(['adminDiceRoll', 'closedByAdmin'])
+            && existing().status != 'abandoned'
             && existing().status != 'cancelled'
             && !(existing().status == 'match_over' && 'stake' in existing() && existing().stake > 0)
             && incoming().roomId == existing().roomId
