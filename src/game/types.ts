@@ -272,6 +272,7 @@ export interface BoardThemeConfig {
   blackCheckerInnerColor: string;
   updatedAt?: unknown;
   updatedAtMs?: number;
+  updatedBy?: string | null;
   updatedByUid?: string | null;
 }
 

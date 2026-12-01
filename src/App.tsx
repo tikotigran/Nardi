@@ -41,7 +41,6 @@ import {
   startTurnWithDice,
   undoLastMoveStep,
 } from './game/rules';
-import { DEFAULT_BOARD_THEME } from './game/boardTheme';
 import {
   AIDifficulty,
   BoardThemeConfig,
@@ -70,6 +69,7 @@ import {
   createLobbyTable,
   getLobbyTransportKind,
   getSessionActorId,
+  isFirebaseConfigured,
   joinLobbyTable,
   listOpenTables,
   pushTableMove,
@@ -115,7 +115,10 @@ import {
   checkUserIsAdmin,
   subscribeToEconomyConfig,
 } from './services/adminService';
-import { subscribeToBoardTheme } from './services/boardThemeService';
+import {
+  readLocalBoardTheme,
+  subscribeToBoardTheme,
+} from './services/boardThemeService';
 import { computePaidTimerDisplay } from './services/walletLogic';
 import {
   claimTestFaucet,
@@ -179,8 +182,8 @@ export default function App() {
   const [economyConfig, setEconomyConfig] = useState<EconomyConfigDoc>(
     DEFAULT_ECONOMY_CONFIG
   );
-  const [boardTheme, setBoardTheme] = useState<BoardThemeConfig>(
-    DEFAULT_BOARD_THEME
+  const [boardTheme, setBoardTheme] = useState<BoardThemeConfig>(() =>
+    readLocalBoardTheme()
   );
 
   const [lobbyTables, setLobbyTables] = useState<OnlineTableDoc[]>([]);
@@ -205,6 +208,7 @@ export default function App() {
   const [adminDiceNotice, setAdminDiceNotice] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  const firebaseEnabled = useMemo(() => isFirebaseConfigured(), []);
   const lobbyTransport: LobbyTransportKind = useMemo(
     () => getLobbyTransportKind(authUser),
     [authUser]
@@ -355,13 +359,12 @@ export default function App() {
     });
   }, [authLoading, lobbyTransport]);
 
-  // Subscribe to global board design theme (config/boardTheme) in real time
+  // Subscribe to global board design theme (config/boardTheme) in real time for all users/guests
   useEffect(() => {
-    if (authLoading) return;
-    return subscribeToBoardTheme(lobbyTransport === 'firebase', (nextTheme) => {
+    return subscribeToBoardTheme(firebaseEnabled, (nextTheme) => {
       setBoardTheme(nextTheme);
     });
-  }, [authLoading, lobbyTransport]);
+  }, [firebaseEnabled]);
 
   // Initialize & subscribe to player's coin wallet and ledger
   useEffect(() => {
@@ -2053,7 +2056,7 @@ export default function App() {
           currentEmail={authUser?.email}
           economyConfig={economyConfig}
           boardTheme={boardTheme}
-          isFirebase={lobbyTransport === 'firebase'}
+          isFirebase={firebaseEnabled}
           onBoardThemeUpdated={setBoardTheme}
           onBackToLobby={() => setScreen('lobby')}
         />

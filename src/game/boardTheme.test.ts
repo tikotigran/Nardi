@@ -4,6 +4,7 @@ import {
   BOARD_THEME_PRESETS,
   DEFAULT_BOARD_THEME,
   adjustHexColor,
+  areBoardThemesEqual,
   buildThemePreviewBoardState,
   deriveBoardSurfaceCssVars,
   sanitizeBoardThemeConfig,
@@ -102,14 +103,23 @@ test('buildThemePreviewBoardState includes a 15-checker point plus 2-5 checker s
   assert.ok(counts.includes(2));
 });
 
-test('serializeBoardThemeForFirestore strips unknown keys and sets updatedByUid', () => {
+test('serializeBoardThemeForFirestore strips unknown keys and sets updatedBy and updatedByUid', () => {
   const payload = serializeBoardThemeForFirestore(
     { ...DEFAULT_BOARD_THEME, frameColor: '#123456' },
     'admin_uid_1'
   );
+  assert.equal(payload.updatedBy, 'admin_uid_1');
   assert.equal(payload.updatedByUid, 'admin_uid_1');
   assert.equal(payload.frameColor, '#123456');
   assert.equal('updatedAtMs' in payload, false);
+
+  const hydrated = sanitizeBoardThemeConfig({
+    ...payload,
+    updatedAt: { toMillis: () => 1733050000000 },
+  });
+  assert.equal(hydrated.updatedBy, 'admin_uid_1');
+  assert.equal(hydrated.updatedAtMs, 1733050000000);
+  assert.equal(areBoardThemesEqual(hydrated, { ...DEFAULT_BOARD_THEME, frameColor: '#123456' }), true);
 });
 
 test('adjustHexColor and deriveBoardSurfaceCssVars produce valid CSS surface variables', () => {

@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Palette,
   RotateCcw,
@@ -10,11 +11,15 @@ import {
   BOARD_THEME_BOUNDS,
   BOARD_THEME_PRESETS,
   DEFAULT_BOARD_THEME,
+  areBoardThemesEqual,
   buildThemePreviewBoardState,
   sanitizeBoardThemeConfig,
 } from '../game/boardTheme';
 import { BoardThemeConfig, Player } from '../game/types';
-import { saveBoardThemeConfig } from '../services/boardThemeService';
+import {
+  fetchBoardThemeConfig,
+  saveBoardThemeConfig,
+} from '../services/boardThemeService';
 import { BackgammonBoard } from './BackgammonBoard';
 
 interface BoardDesignCustomizerProps {
@@ -127,33 +132,32 @@ const COLOR_PICKERS: { key: ColorThemeKey; label: string }[] = [
   { key: 'blackCheckerInnerColor', label: 'Чёрные фишки (центр)' },
 ];
 
-function isSameVisualTheme(a: BoardThemeConfig, b: BoardThemeConfig): boolean {
-  return (
-    a.checkerStepPercent === b.checkerStepPercent &&
-    a.maxStackHeightPercent === b.maxStackHeightPercent &&
-    a.checkerSizePercent === b.checkerSizePercent &&
-    a.firstCheckerOffsetPx === b.firstCheckerOffsetPx &&
-    a.checkerReliefDepth === b.checkerReliefDepth &&
-    a.triangleHeightPercent === b.triangleHeightPercent &&
-    a.triangleCornerRadiusPx === b.triangleCornerRadiusPx &&
-    a.showRailGroove === b.showRailGroove &&
-    a.railGrooveHeightPx === b.railGrooveHeightPx &&
-    a.frameWidthPx === b.frameWidthPx &&
-    a.barWidthPx === b.barWidthPx &&
-    a.boardBorderRadiusPx === b.boardBorderRadiusPx &&
-    a.showPointNumbers === b.showPointNumbers &&
-    a.frameColor === b.frameColor &&
-    a.barColor === b.barColor &&
-    a.grooveColor === b.grooveColor &&
-    a.fieldColor === b.fieldColor &&
-    a.evenPointColor === b.evenPointColor &&
-    a.oddPointColor === b.oddPointColor &&
-    a.pointBorderColor === b.pointBorderColor &&
-    a.whiteCheckerColor === b.whiteCheckerColor &&
-    a.whiteCheckerInnerColor === b.whiteCheckerInnerColor &&
-    a.blackCheckerColor === b.blackCheckerColor &&
-    a.blackCheckerInnerColor === b.blackCheckerInnerColor
-  );
+function formatFirestoreSaveError(err: unknown): string {
+  if (err instanceof Error) {
+    const msg = err.message.trim();
+    if (msg.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(msg) as { code?: string; error?: string };
+        if (parsed.code && parsed.error && !parsed.error.includes(parsed.code)) {
+          return `Ошибка Firestore (${parsed.code}): ${parsed.error}`;
+        }
+        if (parsed.error) {
+          return `Ошибка Firestore: ${parsed.error}`;
+        }
+      } catch {
+        // Fallback to raw message
+      }
+    }
+    const code =
+      'code' in err && typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : '';
+    if (code && !msg.includes(code)) {
+      return `Ошибка (${code}): ${msg}`;
+    }
+    return msg || 'Не удалось сохранить дизайн в Firestore.';
+  }
+  return String(err || 'Неизвестная ошибка при сохранении в Firestore.');
 }
 
 export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
@@ -169,19 +173,41 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const hasLocalEditsRef = useRef(false);
 
+  // Sync draft from Firestore when not actively editing locally
   useEffect(() => {
-    setDraftTheme(sanitizeBoardThemeConfig(currentTheme));
+    if (!hasLocalEditsRef.current) {
+      setDraftTheme(sanitizeBoardThemeConfig(currentTheme));
+    }
   }, [currentTheme]);
+
+  // Explicitly fetch latest config/boardTheme on mount (F5 reload hydration)
+  useEffect(() => {
+    if (!isFirebase) return;
+    let active = true;
+    void fetchBoardThemeConfig(true).then((fresh) => {
+      if (!active) return;
+      onThemeApplied?.(fresh);
+      if (!hasLocalEditsRef.current) {
+        setDraftTheme(fresh);
+      }
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFirebase]);
 
   const previewState = useMemo(() => buildThemePreviewBoardState(), []);
 
   const hasUnsavedChanges = useMemo(
-    () => !isSameVisualTheme(draftTheme, sanitizeBoardThemeConfig(currentTheme)),
+    () => !areBoardThemesEqual(draftTheme, sanitizeBoardThemeConfig(currentTheme)),
     [currentTheme, draftTheme]
   );
 
   const updateNumberField = (key: NumericThemeKey, value: number) => {
+    hasLocalEditsRef.current = true;
     setSaveError(null);
     setSaveNotice(null);
     setDraftTheme((prev) =>
@@ -193,6 +219,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
   };
 
   const updateColorField = (key: ColorThemeKey, value: string) => {
+    hasLocalEditsRef.current = true;
     setSaveError(null);
     setSaveNotice(null);
     setDraftTheme((prev) => ({
@@ -202,15 +229,21 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
   };
 
   const handleApplyPreset = (presetTheme: BoardThemeConfig, label: string) => {
+    hasLocalEditsRef.current = true;
     setSaveError(null);
     setDraftTheme(sanitizeBoardThemeConfig(presetTheme));
-    setSaveNotice(`Применён пресет «${label}» в предпросмотр. Нажмите «Сохранить», чтобы обновить столы.`);
+    setSaveNotice(
+      `Выбран пресет «${label}» в предпросмотре. Нажмите «Сохранить и применить для всех», чтобы записать в Firestore.`
+    );
   };
 
   const handleResetDefault = () => {
+    hasLocalEditsRef.current = true;
     setSaveError(null);
     setDraftTheme(DEFAULT_BOARD_THEME);
-    setSaveNotice('Значения сброшены к стандартному оформлению в предпросмотре.');
+    setSaveNotice(
+      'Установлены стандартные параметры в предпросмотре. Нажмите «Сохранить и применить для всех», чтобы сохранить.'
+    );
   };
 
   const handleSaveAndApply = async () => {
@@ -223,13 +256,16 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
         adminUid: currentUid,
         isFirebase,
       });
+      hasLocalEditsRef.current = false;
       setDraftTheme(saved);
       onThemeApplied?.(saved);
-      setSaveNotice('Дизайн доски сохранён и применён ко всем игровым столам в реальном времени.');
-    } catch (err) {
-      setSaveError(
-        err instanceof Error ? err.message : 'Не удалось сохранить дизайн доски.'
+      setSaveNotice(
+        isFirebase
+          ? 'Сохранено в Firestore — настройки доски применены для всех игроков.'
+          : 'Сохранено локально (Firebase не подключён).'
       );
+    } catch (err) {
+      setSaveError(formatFirestoreSaveError(err));
     } finally {
       setSaving(false);
     }
@@ -250,7 +286,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
             </h2>
           </div>
           <p className="text-xs text-[#9c8467] mt-0.5">
-            Настройки применяются мгновенно в предпросмотре и синхронизируются со всеми игроками после сохранения
+            Настройки применяются мгновенно в предпросмотре и синхронизируются через Firestore со всеми игроками
           </p>
         </div>
 
@@ -274,7 +310,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
           >
             <Save className="w-4 h-4" />
             <span>
-              {saving ? 'Сохранение…' : 'Сохранить и применить для всех'}
+              {saving ? 'Сохранение...' : 'Сохранить и применить для всех'}
             </span>
           </button>
         </div>
@@ -288,7 +324,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           {BOARD_THEME_PRESETS.map((preset) => {
-            const isSelected = isSameVisualTheme(draftTheme, preset.theme);
+            const isSelected = areBoardThemesEqual(draftTheme, preset.theme);
             return (
               <button
                 key={preset.id}
@@ -329,15 +365,18 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
 
       {saveError && (
         <div
-          className="rounded-xl border border-[#74342d] bg-[#2a1412] px-4 py-2.5 text-xs font-semibold text-[#fca5a5]"
+          className="rounded-xl border border-[#8e3b33] bg-[#2a1412] px-4 py-3 text-xs font-semibold text-[#fca5a5] flex items-start gap-2"
+          role="alert"
           data-testid="design-error-banner"
         >
-          {saveError}
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#f87171]" />
+          <span className="break-words">{saveError}</span>
         </div>
       )}
       {saveNotice && (
         <div
-          className="rounded-xl border border-[#2c5e3b] bg-[#132619] px-4 py-2.5 text-xs font-semibold text-[#86efac] flex items-center gap-2"
+          className="rounded-xl border border-[#2c5e3b] bg-[#132619] px-4 py-3 text-xs font-semibold text-[#86efac] flex items-center gap-2"
+          role="status"
           data-testid="design-notice-banner"
         >
           <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -407,6 +446,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   type="checkbox"
                   checked={draftTheme.showRailGroove}
                   onChange={(e) => {
+                    hasLocalEditsRef.current = true;
                     setSaveError(null);
                     setSaveNotice(null);
                     setDraftTheme((prev) => ({
@@ -427,6 +467,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   type="checkbox"
                   checked={draftTheme.showPointNumbers}
                   onChange={(e) => {
+                    hasLocalEditsRef.current = true;
                     setSaveError(null);
                     setSaveNotice(null);
                     setDraftTheme((prev) => ({
@@ -585,7 +626,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
             >
               {hasUnsavedChanges
                 ? 'Есть несохранённые изменения'
-                : 'Синхронизировано со столами'}
+                : 'Синхронизировано с Firestore'}
             </span>
           </div>
         </div>

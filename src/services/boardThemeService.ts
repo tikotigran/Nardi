@@ -1,5 +1,17 @@
-import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
-import { OperationType, db, handleFirestoreError } from '../firebase';
+import {
+  doc,
+  getDoc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+} from 'firebase/firestore';
+import {
+  OperationType,
+  auth,
+  db,
+  handleFirestoreError,
+  logFirestoreError,
+} from '../firebase';
 import {
   DEFAULT_BOARD_THEME,
   sanitizeBoardThemeConfig,
@@ -20,7 +32,7 @@ export function readLocalBoardTheme(): BoardThemeConfig {
   }
 }
 
-function writeLocalBoardTheme(theme: BoardThemeConfig): void {
+export function writeLocalBoardTheme(theme: BoardThemeConfig): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(LOCAL_BOARD_THEME_KEY, JSON.stringify(theme));
@@ -29,9 +41,34 @@ function writeLocalBoardTheme(theme: BoardThemeConfig): void {
   }
 }
 
+export async function fetchBoardThemeConfig(
+  isFirebase = true
+): Promise<BoardThemeConfig> {
+  if (!isFirebase) {
+    return readLocalBoardTheme();
+  }
+
+  const ref = doc(db, 'config', 'boardTheme');
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      return DEFAULT_BOARD_THEME;
+    }
+    const next = sanitizeBoardThemeConfig(
+      snap.data() as Partial<BoardThemeConfig>
+    );
+    writeLocalBoardTheme(next);
+    return next;
+  } catch (error) {
+    logFirestoreError(error, OperationType.GET, 'config/boardTheme');
+    return readLocalBoardTheme();
+  }
+}
+
 export function subscribeToBoardTheme(
   isFirebase: boolean,
-  onUpdate: (theme: BoardThemeConfig) => void
+  onUpdate: (theme: BoardThemeConfig) => void,
+  onError?: (err: unknown) => void
 ): () => void {
   if (!isFirebase) {
     onUpdate(readLocalBoardTheme());
@@ -47,10 +84,35 @@ export function subscribeToBoardTheme(
     return () => {};
   }
 
+  let active = true;
   const ref = doc(db, 'config', 'boardTheme');
-  return onSnapshot(
+
+  // Immediate explicit getDoc read on boot / F5 reload
+  void getDoc(ref)
+    .then((snap) => {
+      if (!active) return;
+      if (!snap.exists()) {
+        onUpdate(DEFAULT_BOARD_THEME);
+        return;
+      }
+      const next = sanitizeBoardThemeConfig(
+        snap.data() as Partial<BoardThemeConfig>
+      );
+      writeLocalBoardTheme(next);
+      onUpdate(next);
+    })
+    .catch((error) => {
+      logFirestoreError(error, OperationType.GET, 'config/boardTheme');
+      if (active) {
+        onError?.(error);
+      }
+    });
+
+  // Real-time onSnapshot listener for live updates across all tabs & clients
+  const unsub = onSnapshot(
     ref,
     (snap) => {
+      if (!active) return;
       if (!snap.exists()) {
         onUpdate(DEFAULT_BOARD_THEME);
         return;
@@ -61,10 +123,19 @@ export function subscribeToBoardTheme(
       writeLocalBoardTheme(next);
       onUpdate(next);
     },
-    () => {
-      onUpdate(readLocalBoardTheme());
+    (error) => {
+      logFirestoreError(error, OperationType.GET, 'config/boardTheme');
+      if (active) {
+        onError?.(error);
+        onUpdate(readLocalBoardTheme());
+      }
     }
   );
+
+  return () => {
+    active = false;
+    unsub();
+  };
 }
 
 export async function saveBoardThemeConfig(params: {
@@ -73,31 +144,40 @@ export async function saveBoardThemeConfig(params: {
   isFirebase?: boolean;
 }): Promise<BoardThemeConfig> {
   const sanitized = sanitizeBoardThemeConfig(params.theme);
-  writeLocalBoardTheme(sanitized);
 
   if (params.isFirebase === false) {
+    writeLocalBoardTheme(sanitized);
     return {
       ...sanitized,
+      updatedBy: params.adminUid,
       updatedByUid: params.adminUid,
       updatedAtMs: Date.now(),
     };
   }
 
+  const effectiveUid = auth.currentUser?.uid || params.adminUid;
   const ref = doc(db, 'config', 'boardTheme');
   const path = 'config/boardTheme';
-  const payload = serializeBoardThemeForFirestore(sanitized, params.adminUid);
+  const payload = serializeBoardThemeForFirestore(sanitized, effectiveUid);
 
   try {
-    await setDoc(ref, {
-      ...payload,
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      ref,
+      {
+        ...payload,
+        updatedAt: serverTimestamp(),
+        updatedBy: effectiveUid,
+      },
+      { merge: true }
+    );
+    writeLocalBoardTheme(sanitized);
     return {
       ...sanitized,
-      updatedByUid: params.adminUid,
+      updatedBy: effectiveUid,
+      updatedByUid: effectiveUid,
       updatedAtMs: Date.now(),
     };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.WRITE, path, payload);
   }
 }

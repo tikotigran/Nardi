@@ -224,19 +224,69 @@ export function sanitizeBoardThemeConfig(
       src.blackCheckerInnerColor,
       DEFAULT_BOARD_THEME.blackCheckerInnerColor
     ),
+    ...(typeof src.updatedBy === 'string'
+      ? { updatedBy: src.updatedBy }
+      : {}),
     ...(typeof src.updatedByUid === 'string'
       ? { updatedByUid: src.updatedByUid }
       : {}),
-    ...(typeof src.updatedAtMs === 'number'
-      ? { updatedAtMs: src.updatedAtMs }
-      : {}),
+    ...(() => {
+      if (typeof src.updatedAtMs === 'number' && Number.isFinite(src.updatedAtMs)) {
+        return { updatedAtMs: src.updatedAtMs };
+      }
+      if (
+        src.updatedAt &&
+        typeof src.updatedAt === 'object' &&
+        'toMillis' in src.updatedAt &&
+        typeof (src.updatedAt as { toMillis?: unknown }).toMillis === 'function'
+      ) {
+        const ms = (src.updatedAt as { toMillis: () => number }).toMillis();
+        if (Number.isFinite(ms)) return { updatedAtMs: ms };
+      }
+      return {};
+    })(),
   };
+}
+
+export function areBoardThemesEqual(
+  a: BoardThemeConfig,
+  b: BoardThemeConfig
+): boolean {
+  return (
+    a.checkerStepPercent === b.checkerStepPercent &&
+    a.maxStackHeightPercent === b.maxStackHeightPercent &&
+    a.checkerSizePercent === b.checkerSizePercent &&
+    a.firstCheckerOffsetPx === b.firstCheckerOffsetPx &&
+    a.checkerReliefDepth === b.checkerReliefDepth &&
+    a.triangleHeightPercent === b.triangleHeightPercent &&
+    a.triangleCornerRadiusPx === b.triangleCornerRadiusPx &&
+    a.showRailGroove === b.showRailGroove &&
+    a.railGrooveHeightPx === b.railGrooveHeightPx &&
+    a.frameWidthPx === b.frameWidthPx &&
+    a.barWidthPx === b.barWidthPx &&
+    a.boardBorderRadiusPx === b.boardBorderRadiusPx &&
+    a.showPointNumbers === b.showPointNumbers &&
+    a.frameColor === b.frameColor &&
+    a.barColor === b.barColor &&
+    a.grooveColor === b.grooveColor &&
+    a.fieldColor === b.fieldColor &&
+    a.evenPointColor === b.evenPointColor &&
+    a.oddPointColor === b.oddPointColor &&
+    a.pointBorderColor === b.pointBorderColor &&
+    a.whiteCheckerColor === b.whiteCheckerColor &&
+    a.whiteCheckerInnerColor === b.whiteCheckerInnerColor &&
+    a.blackCheckerColor === b.blackCheckerColor &&
+    a.blackCheckerInnerColor === b.blackCheckerInnerColor
+  );
 }
 
 export function serializeBoardThemeForFirestore(
   theme: Partial<BoardThemeConfig>,
   adminUid: string
-): Omit<BoardThemeConfig, 'updatedAt' | 'updatedAtMs'> & { updatedByUid: string } {
+): Omit<BoardThemeConfig, 'updatedAt' | 'updatedAtMs'> & {
+  updatedBy: string;
+  updatedByUid: string;
+} {
   const s = sanitizeBoardThemeConfig(theme);
   return {
     checkerStepPercent: s.checkerStepPercent,
@@ -263,6 +313,7 @@ export function serializeBoardThemeForFirestore(
     whiteCheckerInnerColor: s.whiteCheckerInnerColor,
     blackCheckerColor: s.blackCheckerColor,
     blackCheckerInnerColor: s.blackCheckerInnerColor,
+    updatedBy: adminUid,
     updatedByUid: adminUid,
   };
 }

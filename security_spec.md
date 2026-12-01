@@ -5,7 +5,7 @@
 2. Non-admin users cannot read `/config/admins`, list `/users`, list `/wallets`, read `/platformLedger`, modify `/config/economy`, set `isBanned` on any profile, execute `admin_adjustment`, or force-close other players' rooms.
 3. Regular users cannot set `isBanned: true/false` on their own `/users/{userId}` document at create or update time.
 4. Banned users (`users/{uid}.isBanned == true`) are blocked from creating or joining online rooms.
-5. `/config/boardTheme` `get` is readable by all players and guests (`allow list: if false`), while `create`/`update` is restricted to `isAdmin()` with strict integer, boolean, and `#RRGGBB` hex validation.
+5. `/config/boardTheme` `get` is readable by all players and guests (`allow list: if false`), while `create`/`update`/`delete` is restricted to `isAdmin()` with strict integer, boolean, `#RRGGBB` hex, `updatedBy`/`updatedByUid`, and `updatedAt == request.time` validation.
 
 ## 2. Room Data Invariants (`/rooms/{roomCode}`)
 1. Every `/rooms/{roomCode}` document requires an authenticated Firebase user (`request.auth != null`).

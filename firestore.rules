@@ -118,7 +118,7 @@ service cloud.firestore {
           'frameColor', 'barColor', 'grooveColor', 'fieldColor',
           'evenPointColor', 'oddPointColor', 'pointBorderColor',
           'whiteCheckerColor', 'whiteCheckerInnerColor',
-          'blackCheckerColor', 'blackCheckerInnerColor', 'updatedAt', 'updatedByUid'
+          'blackCheckerColor', 'blackCheckerInnerColor', 'updatedAt', 'updatedBy', 'updatedByUid'
         ])
         && data.checkerStepPercent is int && data.checkerStepPercent >= 30 && data.checkerStepPercent <= 95
         && data.maxStackHeightPercent is int && data.maxStackHeightPercent >= 60 && data.maxStackHeightPercent <= 95
@@ -144,6 +144,7 @@ service cloud.firestore {
         && isValidHexColor(data.whiteCheckerInnerColor)
         && isValidHexColor(data.blackCheckerColor)
         && isValidHexColor(data.blackCheckerInnerColor)
+        && (!('updatedBy' in data) || data.updatedBy == null || isValidId(data.updatedBy))
         && (!('updatedByUid' in data) || data.updatedByUid == null || isValidId(data.updatedByUid));
     }
 
@@ -404,6 +405,15 @@ service cloud.firestore {
       allow create, update, delete: if isOwnerAdmin() && isValidId(userId);
     }
 
+    match /config/boardTheme {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && isValidBoardThemeConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin();
+    }
+
     match /config/{docId} {
       allow get: if (
         (docId == 'economy' && isSignedIn())
@@ -416,7 +426,7 @@ service cloud.firestore {
         || (docId == 'boardTheme' && isAdmin() && isValidBoardThemeConfig(incoming()) && incoming().updatedAt == request.time)
         || (docId == 'admins' && isOwnerAdmin())
       );
-      allow delete: if false;
+      allow delete: if docId == 'boardTheme' && isAdmin();
     }
 
     match /users/{userId} {
