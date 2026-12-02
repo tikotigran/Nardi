@@ -1,15 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Upload, User, X } from 'lucide-react';
-import { PlayerAvatar, PlayerProfile } from '../game/types';
+import { AppLanguage, PlayerAvatar, PlayerProfile } from '../game/types';
+import { useI18n } from '../i18n/I18nContext';
 import {
   PRESET_AVATARS,
   compressAvatarImage,
 } from '../services/profileService';
 import { AvatarDisplay } from './AvatarDisplay';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface ProfileModalProps {
   open: boolean;
   profile: PlayerProfile;
+  onLanguageChange?: (lang: AppLanguage) => void;
   onSave: (updated: PlayerProfile) => void;
   onClose: () => void;
 }
@@ -17,9 +20,11 @@ interface ProfileModalProps {
 export const ProfileModal: React.FC<ProfileModalProps> = ({
   open,
   profile,
+  onLanguageChange,
   onSave,
   onClose,
 }) => {
+  const { t, language } = useI18n();
   const [name, setName] = useState(profile.name);
   const [country, setCountry] = useState(profile.country);
   const [avatar, setAvatar] = useState<PlayerAvatar>(profile.avatar);
@@ -44,7 +49,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      setUploadError('Выберите файл изображения (PNG, JPG или WebP)');
+      setUploadError('PNG / JPG / WebP');
       return;
     }
 
@@ -54,9 +59,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       const dataUrl = await compressAvatarImage(file);
       setAvatar({ type: 'custom', dataUrl });
     } catch (err) {
-      setUploadError(
-        err instanceof Error ? err.message : 'Не удалось загрузить изображение'
-      );
+      setUploadError(err instanceof Error ? err.message : 'Upload failed');
     } finally {
       setUploading(false);
       e.target.value = '';
@@ -65,13 +68,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedName = name.trim().slice(0, 24) || 'Игрок';
+    const trimmedName = name.trim().slice(0, 24) || t('playerDefaultName');
     const trimmedCountry = country.trim().slice(0, 24);
     onSave({
       ...profile,
       name: trimmedName,
       country: trimmedCountry,
       avatar,
+      preferredLanguage: language,
     });
     onClose();
   };
@@ -92,14 +96,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               id="profile-modal-title"
               className="font-display text-2xl font-bold text-[#faf2e4]"
             >
-              Профиль игрока
+              {t('profileModalTitle')}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Закрыть профиль"
-            className="p-1.5 rounded-lg text-[#bfa98a] hover:text-[#faf2e4] hover:bg-[#2d1e13] transition-colors"
+            aria-label={t('close')}
+            className="p-1.5 rounded-lg text-[#bfa98a] hover:text-[#faf2e4] hover:bg-[#2d1e13] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -111,10 +115,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             <AvatarDisplay avatar={avatar} name={name} size="xl" activeRing />
             <div className="flex-1 min-w-0">
               <div className="text-sm font-semibold text-[#faf2e4] truncate">
-                {name.trim() || 'Игрок'}
+                {name.trim() || t('playerDefaultName')}
               </div>
               <div className="text-xs text-[#bfa98a] mt-0.5 tabular-nums">
-                Рейтинг: {profile.rating}
+                {t('accountRatingBadge', { rating: profile.rating })}
               </div>
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
                 <input
@@ -132,15 +136,17 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#593c26] bg-[#302015] hover:bg-[#3c281b] text-xs font-semibold text-[#f3ead8] transition-colors cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5 text-[#e5b869]" />
-                  <span>{uploading ? 'Загрузка…' : 'Загрузить фото'}</span>
+                  <span>
+                    {uploading ? t('accountUploading') : t('accountUploadPhoto')}
+                  </span>
                 </button>
                 {avatar.type === 'custom' && (
                   <button
                     type="button"
                     onClick={() => setAvatar({ type: 'preset', id: 'crown' })}
-                    className="px-2.5 py-1.5 rounded-lg text-xs text-[#cbb699] hover:text-[#faf2e4] hover:bg-[#2d1e13] transition-colors"
+                    className="px-2.5 py-1.5 rounded-lg text-xs text-[#cbb699] hover:text-[#faf2e4] hover:bg-[#2d1e13] transition-colors cursor-pointer"
                   >
-                    Сбросить
+                    {t('accountResetAvatar')}
                   </button>
                 )}
               </div>
@@ -153,7 +159,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           {/* Preset Avatars Grid */}
           <div>
             <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-2">
-              Коллекция аватаров
+              {t('accountAvatarCollection')}
             </div>
             <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
               {PRESET_AVATARS.map((item) => {
@@ -165,7 +171,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     type="button"
                     onClick={() => setAvatar({ type: 'preset', id: item.id })}
                     title={item.label}
-                    aria-label={`Выбрать аватар ${item.label}`}
+                    aria-label={item.label}
                     data-preset-avatar={item.id}
                     className={`relative flex flex-col items-center p-1 rounded-xl border transition-all cursor-pointer ${
                       isSelected
@@ -191,7 +197,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 htmlFor="profile-name-input"
                 className="block text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5"
               >
-                Имя / Никнейм
+                {t('accountNameLabel')}
               </label>
               <input
                 id="profile-name-input"
@@ -199,7 +205,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 maxLength={24}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Введите имя"
+                placeholder={t('accountNamePlaceholder')}
                 data-testid="profile-name-input"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] text-sm text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
               />
@@ -210,7 +216,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 htmlFor="profile-country-input"
                 className="block text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5"
               >
-                Страна / Город (необяз.)
+                {t('profileModalCountryOptional')}
               </label>
               <input
                 id="profile-country-input"
@@ -218,42 +224,57 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 maxLength={24}
                 value={country}
                 onChange={(e) => setCountry(e.target.value)}
-                placeholder="Например, Москва"
+                placeholder={t('accountCountryPlaceholder')}
                 data-testid="profile-country-input"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] text-sm text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
               />
             </div>
           </div>
 
+          {/* Language Switcher */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#3d291a] bg-[#241810] px-3.5 py-2.5">
+            <span className="text-xs font-semibold tracking-wider text-[#b99f7d]">
+              {t('accountLanguageLabel')}
+            </span>
+            <LanguageSwitcher
+              onLanguageChange={onLanguageChange}
+              testId="profile-modal-language-switcher"
+            />
+          </div>
+
           {/* Player Statistics */}
           <div className="rounded-xl border border-[#3a2618] bg-[#160f0a] p-3.5">
             <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-2.5">
-              Статистика матчей
+              {t('profileModalStatsTitle')}
             </div>
             <div className="grid grid-cols-4 gap-2 text-center">
               <div>
                 <div className="font-mono-tabular text-lg font-bold text-[#faf2e4]">
                   {profile.stats.matchesPlayed}
                 </div>
-                <div className="text-[11px] text-[#9f8669]">Матчей</div>
+                <div className="text-[11px] text-[#9f8669]">
+                  {t('statMatches')}
+                </div>
               </div>
               <div>
                 <div className="font-mono-tabular text-lg font-bold text-[#4ade80]">
                   {profile.stats.wins}
                 </div>
-                <div className="text-[11px] text-[#9f8669]">Побед</div>
+                <div className="text-[11px] text-[#9f8669]">{t('statWins')}</div>
               </div>
               <div>
                 <div className="font-mono-tabular text-lg font-bold text-[#e5b869]">
                   {profile.stats.marsWins}
                 </div>
-                <div className="text-[11px] text-[#9f8669]">Марсом</div>
+                <div className="text-[11px] text-[#9f8669]">{t('statMars')}</div>
               </div>
               <div>
                 <div className="font-mono-tabular text-lg font-bold text-[#faf2e4]">
                   {profile.stats.currentStreak}
                 </div>
-                <div className="text-[11px] text-[#9f8669]">Серия</div>
+                <div className="text-[11px] text-[#9f8669]">
+                  {t('statStreak')}
+                </div>
               </div>
             </div>
           </div>
@@ -265,7 +286,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               onClick={onClose}
               className="px-4 py-2.5 rounded-xl border border-[#4a311f] bg-[#241810] hover:bg-[#312016] text-sm font-semibold text-[#dfcfae] transition-colors cursor-pointer"
             >
-              Отмена
+              {t('cancel')}
             </button>
             <button
               type="submit"
@@ -273,7 +294,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] text-sm font-bold text-[#1a1008] transition-colors cursor-pointer"
             >
               <Check className="w-4 h-4" />
-              <span>Сохранить</span>
+              <span>{t('save')}</span>
             </button>
           </div>
         </form>

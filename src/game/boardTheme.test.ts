@@ -57,7 +57,7 @@ test('BOARD_THEME_PRESETS includes all 3 named presets with valid sanitized conf
   assert.deepEqual(labels, [
     'Классическое дерево',
     'Тёмный орех',
-    'Краловский изумруд',
+    'Королевский изумруд',
   ]);
   for (const preset of BOARD_THEME_PRESETS) {
     const resanitized = sanitizeBoardThemeConfig(preset.theme);

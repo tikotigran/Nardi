@@ -13,6 +13,7 @@ import {
   Palette,
   Percent,
   Search,
+  ScrollText,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
@@ -24,9 +25,14 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  AdminAuditAction,
+  AdminAuditLogEntry,
   AdminUserRecord,
+  AppLanguage,
   BoardThemeConfig,
+  DepositRequestDoc,
   EconomyConfigDoc,
+  PayoutRequestDoc,
   PlatformLedgerEntry,
   WalletDoc,
   WalletTransactionDoc,
@@ -46,15 +52,25 @@ import {
   adminSetPlayerBan,
   fetchPlayerTransactionsAdmin,
   saveEconomyConfig,
+  subscribeToAdminAuditLog,
   subscribeToAllRoomsAdmin,
   subscribeToAllUsersAdmin,
   subscribeToAllWalletsAdmin,
   subscribeToPlatformLedger,
 } from '../services/adminService';
+import {
+  adminProcessDepositRequest,
+  adminProcessPayoutRequest,
+  subscribeToAllDepositsAdmin,
+  subscribeToAllPayoutsAdmin,
+} from '../services/cashierService';
 import { FirestoreRoomDoc } from '../services/onlineRoomService';
 import { calculateMatchSettlement, formatCoins } from '../services/walletLogic';
+import { useI18n } from '../i18n/I18nContext';
+import { TranslationKey } from '../i18n/translations';
 import { AvatarDisplay } from './AvatarDisplay';
 import { BoardDesignCustomizer } from './BoardDesignCustomizer';
+import { LanguageSwitcher } from './LanguageSwitcher';
 import { SpectatorBoardView } from './SpectatorBoardView';
 
 interface AdminDashboardProps {
@@ -63,16 +79,98 @@ interface AdminDashboardProps {
   economyConfig: EconomyConfigDoc;
   boardTheme: BoardThemeConfig;
   isFirebase: boolean;
+  onLanguageChange?: (lang: AppLanguage) => void;
   onBoardThemeUpdated?: (theme: BoardThemeConfig) => void;
   onBackToLobby: () => void;
 }
 
-type AdminTab = 'ledger' | 'players' | 'tables' | 'economy' | 'design';
+type AdminTab =
+  | 'ledger'
+  | 'cashier'
+  | 'players'
+  | 'tables'
+  | 'design'
+  | 'economy'
+  | 'audit';
 
-function formatDateTime(ms: number | null | undefined): string {
+function getAuditActionMeta(
+  action: AdminAuditAction,
+  t: (key: TranslationKey) => string
+): {
+  label: string;
+  className: string;
+} {
+  switch (action) {
+    case 'force_dice':
+      return {
+        label: t('adminAuditForceDice'),
+        className: 'bg-[#2a1d11] text-[#e5b869] border-[#5b3f25]',
+      };
+    case 'balance_adjust':
+      return {
+        label: t('adminAuditBalance'),
+        className: 'bg-[#142318] text-[#86efac] border-[#2d4e34]',
+      };
+    case 'player_ban':
+      return {
+        label: t('adminAuditBan'),
+        className: 'bg-[#2a1514] text-[#fca5a5] border-[#5a2c29]',
+      };
+    case 'player_unban':
+      return {
+        label: t('adminAuditUnban'),
+        className: 'bg-[#142318] text-[#86efac] border-[#2d4e34]',
+      };
+    case 'room_force_close':
+      return {
+        label: t('adminAuditCloseRoom'),
+        className: 'bg-[#291e10] text-[#fbbf24] border-[#573f1e]',
+      };
+    case 'economy_update':
+      return {
+        label: t('adminAuditEconomy'),
+        className: 'bg-[#141f2e] text-[#93c5fd] border-[#2b4464]',
+      };
+    case 'board_theme_update':
+      return {
+        label: t('adminAuditDesign'),
+        className: 'bg-[#24182a] text-[#d8b4fe] border-[#523266]',
+      };
+    case 'payout_approve':
+      return {
+        label: t('adminAuditPayoutApprove'),
+        className: 'bg-[#141f2e] text-[#93c5fd] border-[#2b4464]',
+      };
+    case 'payout_paid':
+      return {
+        label: t('adminAuditPayoutPaid'),
+        className: 'bg-[#142318] text-[#86efac] border-[#2d4e34]',
+      };
+    case 'payout_reject':
+      return {
+        label: t('adminAuditPayoutReject'),
+        className: 'bg-[#2a1514] text-[#fca5a5] border-[#5a2c29]',
+      };
+    case 'deposit_confirm':
+      return {
+        label: t('adminAuditDepositConfirm'),
+        className: 'bg-[#142318] text-[#86efac] border-[#2d4e34]',
+      };
+    case 'deposit_reject':
+      return {
+        label: t('adminAuditDepositReject'),
+        className: 'bg-[#2a1514] text-[#fca5a5] border-[#5a2c29]',
+      };
+  }
+}
+
+function formatDateTime(
+  ms: number | null | undefined,
+  intlLocale = 'ru-RU'
+): string {
   if (!ms || !Number.isFinite(ms)) return '—';
   try {
-    return new Date(ms).toLocaleString('ru-RU', {
+    return new Date(ms).toLocaleString(intlLocale, {
       day: '2-digit',
       month: '2-digit',
       year: '2-digit',
@@ -110,17 +208,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   economyConfig,
   boardTheme,
   isFirebase,
+  onLanguageChange,
   onBoardThemeUpdated,
   onBackToLobby,
 }) => {
+  const { t, intlLocale } = useI18n();
   const [activeTab, setActiveTab] = useState<AdminTab>('ledger');
 
   const [ledger, setLedger] = useState<PlatformLedgerEntry[]>([]);
+  const [auditLog, setAuditLog] = useState<AdminAuditLogEntry[]>([]);
+  const [auditActionFilter, setAuditActionFilter] = useState<'all' | AdminAuditAction>('all');
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [wallets, setWallets] = useState<WalletDoc[]>([]);
   const [rooms, setRooms] = useState<FirestoreRoomDoc[]>([]);
+  const [payouts, setPayouts] = useState<PayoutRequestDoc[]>([]);
+  const [deposits, setDeposits] = useState<DepositRequestDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [feedError, setFeedError] = useState<string | null>(null);
+
+  // Cashier Admin Review state
+  const [cashierSubTab, setCashierSubTab] = useState<'payouts' | 'deposits'>('payouts');
+  const [cashierStatusFilter, setCashierStatusFilter] = useState<'pending' | 'all'>('pending');
+  const [cashierAdminNote, setCashierAdminNote] = useState('');
+  const [cashierBusyId, setCashierBusyId] = useState<string | null>(null);
+  const [cashierError, setCashierError] = useState<string | null>(null);
+  const [cashierNotice, setCashierNotice] = useState<string | null>(null);
 
   // Ledger filters
   const [ledgerSearch, setLedgerSearch] = useState('');
@@ -210,6 +322,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setRooms(rows);
       markFeedReady();
     }, handleErr);
+    const unsubAudit = subscribeToAdminAuditLog((rows) => {
+      setAuditLog(rows);
+    }, handleErr);
+    const unsubPayouts = isFirebase
+      ? subscribeToAllPayoutsAdmin((rows) => {
+          setPayouts(rows);
+        }, handleErr)
+      : () => {};
+    const unsubDeposits = isFirebase
+      ? subscribeToAllDepositsAdmin((rows) => {
+          setDeposits(rows);
+        }, handleErr)
+      : () => {};
 
     const fallback = window.setTimeout(() => setLoading(false), 1800);
     const staleTimer = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -221,8 +346,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       unsubUsers();
       unsubWallets();
       unsubRooms();
+      unsubAudit();
+      unsubPayouts();
+      unsubDeposits();
     };
-  }, []);
+  }, [isFirebase]);
 
   const walletMap = useMemo(() => {
     const map: Record<string, WalletDoc> = {};
@@ -260,6 +388,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       );
     });
   }, [ledger, ledgerMode, ledgerSearch]);
+
+  const filteredAuditLog = useMemo(() => {
+    if (auditActionFilter === 'all') return auditLog;
+    return auditLog.filter((item) => item.action === auditActionFilter);
+  }, [auditActionFilter, auditLog]);
+
+  const pendingPayoutsCount = useMemo(
+    () => payouts.filter((p) => p.status === 'pending' || p.status === 'approved').length,
+    [payouts]
+  );
+  const pendingDepositsCount = useMemo(
+    () => deposits.filter((d) => d.status === 'pending').length,
+    [deposits]
+  );
+  const totalPendingCashierCount = pendingPayoutsCount + pendingDepositsCount;
+
+  const filteredPayouts = useMemo(() => {
+    if (cashierStatusFilter === 'all') return payouts;
+    return payouts.filter((p) => p.status === 'pending' || p.status === 'approved');
+  }, [cashierStatusFilter, payouts]);
+
+  const filteredDeposits = useMemo(() => {
+    if (cashierStatusFilter === 'all') return deposits;
+    return deposits.filter((d) => d.status === 'pending');
+  }, [cashierStatusFilter, deposits]);
 
   const sortedPlayers = useMemo(
     () => filterAndSortAdminPlayers(users, walletMap, playerSearch, playerSort),
@@ -464,6 +617,56 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const handleAdminPayoutAction = async (
+    requestId: string,
+    nextStatus: 'approved' | 'paid' | 'rejected'
+  ) => {
+    setCashierBusyId(requestId);
+    setCashierError(null);
+    setCashierNotice(null);
+    try {
+      await adminProcessPayoutRequest({
+        requestId,
+        nextStatus,
+        adminNote: cashierAdminNote,
+      });
+      setCashierAdminNote('');
+      setCashierNotice(t('adminCashierActionSuccess'));
+      window.setTimeout(() => setCashierNotice(null), 4000);
+    } catch (err) {
+      setCashierError(
+        err instanceof Error ? err.message : 'Ошибка обработки заявки на вывод.'
+      );
+    } finally {
+      setCashierBusyId(null);
+    }
+  };
+
+  const handleAdminDepositAction = async (
+    requestId: string,
+    nextStatus: 'confirmed' | 'rejected'
+  ) => {
+    setCashierBusyId(requestId);
+    setCashierError(null);
+    setCashierNotice(null);
+    try {
+      await adminProcessDepositRequest({
+        requestId,
+        nextStatus,
+        adminNote: cashierAdminNote,
+      });
+      setCashierAdminNote('');
+      setCashierNotice(t('adminCashierActionSuccess'));
+      window.setTimeout(() => setCashierNotice(null), 4000);
+    } catch (err) {
+      setCashierError(
+        err instanceof Error ? err.message : 'Ошибка обработки заявки на пополнение.'
+      );
+    } finally {
+      setCashierBusyId(null);
+    }
+  };
+
   const previewRakePct = sanitizeEconomyConfig({ rakePercent: Number(econRake) }).rakePercent;
   const previewSample = calculateMatchSettlement(200, previewRakePct);
 
@@ -483,22 +686,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#4e3421] bg-[#241810] hover:bg-[#322116] text-xs sm:text-sm font-semibold text-[#f3ead8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4 text-[#d4a359]" />
-              <span>В лобби</span>
+              <span>{t('backToLobby')}</span>
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-[#e5b869] shrink-0" />
                 <h1 className="font-display text-xl sm:text-2xl font-bold text-[#faf2e4] truncate">
-                  Панель администратора
+                  {t('adminTitle')}
                 </h1>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 text-xs text-[#bfa98a]">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-[#bfa98a]">
+            <LanguageSwitcher
+              compact
+              testId="admin-language-switcher"
+              onLanguageChange={onLanguageChange}
+            />
             <span className="inline-flex items-center gap-1.5 font-semibold text-[#86efac]">
               <CheckCircle2 className="w-4 h-4" />
-              <span>Доступ подтверждён</span>
+              <span>{t('adminVerified')}</span>
             </span>
             {currentEmail && (
               <span className="hidden sm:inline font-mono-tabular text-[#d9c7ad]">
@@ -520,11 +728,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* Executive KPI Summary Strip */}
         <section
           className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5"
-          aria-label="Сводные показатели платформы"
+          aria-label={t('adminTitle')}
         >
           <article className="rounded-2xl border border-[#5a3d24] bg-[#20150e] p-4 sm:p-5">
             <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
-              <span>Заработанный рейк</span>
+              <span>{t('adminKpiRake')}</span>
               <Percent className="w-4 h-4 text-[#e5b869]" />
             </div>
             <div
@@ -534,13 +742,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {formatCoins(kpis.totalRake)}
             </div>
             <div className="mt-1.5 text-xs text-[#bfa98a] font-mono-tabular">
-              Сегодня: {formatCoins(kpis.todayRake)} · 7 дн.: {formatCoins(kpis.last7dRake)}
+              24h: {formatCoins(kpis.todayRake)} · 7d: {formatCoins(kpis.last7dRake)}
             </div>
           </article>
 
           <article className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5">
             <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
-              <span>Оборот ставок</span>
+              <span>{t('adminKpiTurnover')}</span>
               <TrendingUp className="w-4 h-4 text-[#4ade80]" />
             </div>
             <div
@@ -550,13 +758,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {formatCoins(kpis.totalTurnover)}
             </div>
             <div className="mt-1.5 text-xs text-[#bfa98a] font-mono-tabular">
-              Расчётных матчей: {kpis.settledMatchesCount} · Рейк {economyConfig.rakePercent}%
+              {t('statMatches')}: {kpis.settledMatchesCount} · {economyConfig.rakePercent}%
             </div>
           </article>
 
           <article className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5">
             <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
-              <span>Баланс игроков</span>
+              <span>{t('adminKpiBalances')}</span>
               <Wallet className="w-4 h-4 text-[#e5b869]" />
             </div>
             <div
@@ -566,14 +774,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {formatCoins(kpis.totalSystemCoins)}
             </div>
             <div className="mt-1.5 text-xs text-[#bfa98a] font-mono-tabular">
-              Доступно: {formatCoins(kpis.totalPlayerAvailable)} · В игре:{' '}
+              {formatCoins(kpis.totalPlayerAvailable)} ·{' '}
               {formatCoins(kpis.totalPlayerFrozen)}
             </div>
           </article>
 
           <article className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5">
             <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
-              <span>Столы и онлайн</span>
+              <span>{t('adminKpiTables')}</span>
               <Activity className="w-4 h-4 text-[#60a5fa]" />
             </div>
             <div
@@ -583,9 +791,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {kpis.waitingTablesCount + kpis.activePlayingTablesCount}
             </div>
             <div className="mt-1.5 text-xs text-[#bfa98a] font-mono-tabular">
-              Ждут: {kpis.waitingTablesCount} · Играют: {kpis.activePlayingTablesCount} · В
-              лобби/игре: {kpis.activePlayersCount}
-              {kpis.staleTablesCount > 0 ? ` · Зависших: ${kpis.staleTablesCount}` : ''}
+              {kpis.waitingTablesCount} / {kpis.activePlayingTablesCount} ·{' '}
+              {kpis.activePlayersCount}
+              {kpis.staleTablesCount > 0 ? ` · !${kpis.staleTablesCount}` : ''}
             </div>
           </article>
         </section>
@@ -594,16 +802,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div
           className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border border-[#4a311e] bg-[#1a110b] w-fit max-w-full overflow-x-auto"
           role="tablist"
-          aria-label="Разделы панели администратора"
+          aria-label={t('adminTitle')}
         >
           {(
             [
-              { id: 'ledger', label: 'Касса комиссии', Icon: Coins },
-              { id: 'players', label: 'Игроки и балансы', Icon: Users },
-              { id: 'tables', label: 'Столы и матчи', Icon: Layers },
-              { id: 'design', label: 'Дизайн доски', Icon: Palette },
-              { id: 'economy', label: 'Настройки экономики', Icon: Settings },
-            ] as { id: AdminTab; label: string; Icon: React.FC<{ className?: string }> }[]
+              { id: 'ledger', label: t('adminTabLedger'), Icon: Coins },
+              {
+                id: 'cashier',
+                label: t('adminTabCashier'),
+                Icon: ArrowUpRight,
+                badge: totalPendingCashierCount,
+              },
+              { id: 'players', label: t('adminTabPlayers'), Icon: Users },
+              { id: 'tables', label: t('adminTabTables'), Icon: Layers },
+              { id: 'design', label: t('adminTabDesign'), Icon: Palette },
+              { id: 'economy', label: t('adminTabEconomy'), Icon: Settings },
+              { id: 'audit', label: t('adminTabAudit'), Icon: ScrollText },
+            ] as {
+              id: AdminTab;
+              label: string;
+              Icon: React.FC<{ className?: string }>;
+              badge?: number;
+            }[]
           ).map((tab) => {
             const Icon = tab.Icon;
             const selected = activeTab === tab.id;
@@ -623,6 +843,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               >
                 <Icon className="w-4 h-4 text-[#d4a359]" />
                 <span>{tab.label}</span>
+                {tab.badge !== undefined && tab.badge > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-[#d4a359] text-[#1a1008] font-mono-tabular text-[10px] font-bold leading-none">
+                    {tab.badge}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -706,13 +931,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           className="hover:bg-[#22170f]/70 transition-colors"
                         >
                           <td className="py-3 pr-3 font-mono-tabular text-[#bfa98a] whitespace-nowrap">
-                            {formatDateTime(ts)}
+                            {formatDateTime(ts, intlLocale)}
                           </td>
                           <td className="py-3 px-3 font-mono-tabular font-semibold text-[#e5b869] whitespace-nowrap">
                             {entry.roomCode}
                           </td>
                           <td className="py-3 px-3 text-[#dfd1bc] whitespace-nowrap">
-                            {entry.mode === 'short' ? 'Короткие' : 'Длинные'}
+                            {entry.mode === 'short' ? t('shortLabel') : t('longLabel')}
                           </td>
                           <td className="py-3 px-3">
                             <span className="font-semibold text-[#86efac]">
@@ -729,6 +954,370 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </td>
                           <td className="py-3 pl-3 text-right font-mono-tabular font-bold text-[#4ade80] whitespace-nowrap">
                             +{formatCoins(entry.rakeAmount)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeTab === 'cashier' && (
+          <section
+            className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5 space-y-4"
+            data-testid="admin-cashier-panel"
+          >
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#342215]">
+              <div>
+                <h2 className="font-display text-xl font-bold text-[#faf2e4]">
+                  {t('adminCashierTitle')}
+                </h2>
+                <p className="text-xs text-[#9c8467] mt-0.5">
+                  {t('adminCashierSubtitle')}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#120b07] border border-[#3a2618]">
+                  <button
+                    type="button"
+                    onClick={() => setCashierSubTab('payouts')}
+                    data-testid="admin-cashier-payouts-subtab"
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      cashierSubTab === 'payouts'
+                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                    }`}
+                  >
+                    {t('adminCashierPayoutsTab', { count: payouts.length })}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCashierSubTab('deposits')}
+                    data-testid="admin-cashier-deposits-subtab"
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      cashierSubTab === 'deposits'
+                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                    }`}
+                  >
+                    {t('adminCashierDepositsTab', { count: deposits.length })}
+                  </button>
+                </div>
+
+                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#120b07] border border-[#3a2618]">
+                  <button
+                    type="button"
+                    onClick={() => setCashierStatusFilter('pending')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      cashierStatusFilter === 'pending'
+                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                    }`}
+                  >
+                    {t('adminCashierFilterPending', {
+                      count:
+                        cashierSubTab === 'payouts'
+                          ? pendingPayoutsCount
+                          : pendingDepositsCount,
+                    })}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCashierStatusFilter('all')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      cashierStatusFilter === 'all'
+                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                    }`}
+                  >
+                    {t('adminCashierFilterAll')}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <input
+                type="text"
+                maxLength={200}
+                value={cashierAdminNote}
+                onChange={(e) => setCashierAdminNote(e.target.value)}
+                placeholder={t('adminCashierNotePlaceholder')}
+                data-testid="admin-cashier-note-input"
+                className="w-full max-w-xl px-3.5 py-2 rounded-xl border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+              />
+            </div>
+
+            {cashierError && (
+              <div
+                className="rounded-xl border border-[#74342d] bg-[#2a1513] px-4 py-2.5 text-xs font-semibold text-[#fca5a5]"
+                role="alert"
+              >
+                {cashierError}
+              </div>
+            )}
+            {cashierNotice && (
+              <div
+                className="rounded-xl border border-[#2d4932] bg-[#142017] px-4 py-2.5 text-xs font-semibold text-[#86efac]"
+                role="status"
+              >
+                {cashierNotice}
+              </div>
+            )}
+
+            {cashierSubTab === 'payouts' ? (
+              filteredPayouts.length === 0 ? (
+                <div className="py-10 text-center text-xs text-[#9c8467]">
+                  {t('adminCashierEmptyPayouts')}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-[#342215] text-[11px] uppercase tracking-wider text-[#9c8467]">
+                        <th className="py-2.5 pr-3 font-semibold">{t('playerDefaultName')}</th>
+                        <th className="py-2.5 px-3 font-semibold">{t('adminCashierDestination')}</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">{t('adminCashierGross')}</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">{t('adminCashierFee')}</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">{t('adminCashierNet')}</th>
+                        <th className="py-2.5 px-3 font-semibold">Status</th>
+                        <th className="py-2.5 pl-3 font-semibold text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#2a1c12]">
+                      {filteredPayouts.map((req) => {
+                        const busy = cashierBusyId === req.requestId;
+                        const statusText =
+                          req.status === 'pending'
+                            ? t('cashierStatusPending')
+                            : req.status === 'approved'
+                            ? t('cashierStatusApproved')
+                            : req.status === 'paid'
+                            ? t('cashierStatusPaid')
+                            : t('cashierStatusRejected');
+                        return (
+                          <tr
+                            key={req.requestId}
+                            data-testid={`admin-payout-row-${req.requestId}`}
+                            className="hover:bg-[#22170f]/70"
+                          >
+                            <td className="py-3 pr-3">
+                              <div className="font-semibold text-[#faf2e4]">
+                                {req.playerName}
+                              </div>
+                              <div className="text-[11px] text-[#8d7458] font-mono-tabular">
+                                {formatDateTime(
+                                  extractAnyTimestampMs(req.createdAt, req.createdAtMs),
+                                  intlLocale
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3">
+                              <div className="uppercase text-[11px] font-bold text-[#e5b869]">
+                                {req.method}
+                              </div>
+                              <div className="font-mono-tabular text-[#dfd1bc] break-all max-w-[220px]">
+                                {req.destination}
+                              </div>
+                              {req.adminNote && (
+                                <div className="text-[11px] text-[#9c8467] mt-0.5">
+                                  {req.adminNote}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono-tabular text-[#faf2e4] whitespace-nowrap">
+                              {formatCoins(req.amountCoins)}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono-tabular text-[#bfa98a] whitespace-nowrap">
+                              -{formatCoins(req.feeCoins)}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono-tabular font-bold text-[#86efac] whitespace-nowrap">
+                              {req.netCoins} 🪙 ({req.estimatedAssetAmount}{' '}
+                              {req.estimatedAssetSymbol})
+                            </td>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              <span
+                                className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${
+                                  req.status === 'paid'
+                                    ? 'text-[#4ade80] border-[#2d4e34] bg-[#142318]'
+                                    : req.status === 'approved'
+                                    ? 'text-[#60a5fa] border-[#2b4464] bg-[#141f2e]'
+                                    : req.status === 'rejected'
+                                    ? 'text-[#fca5a5] border-[#6b342e] bg-[#2d1513]'
+                                    : 'text-[#e5b869] border-[#5f4124] bg-[#241810]'
+                                }`}
+                              >
+                                {statusText}
+                              </span>
+                            </td>
+                            <td className="py-3 pl-3 text-right whitespace-nowrap">
+                              {req.status === 'pending' || req.status === 'approved' ? (
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  {req.status === 'pending' && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void handleAdminPayoutAction(
+                                          req.requestId,
+                                          'approved'
+                                        )
+                                      }
+                                      data-testid="admin-payout-approve-btn"
+                                      className="px-2.5 py-1.5 rounded-lg border border-[#2b4464] bg-[#141f2e] hover:bg-[#1d2c42] disabled:opacity-50 text-[11px] font-semibold text-[#93c5fd] cursor-pointer"
+                                    >
+                                      {t('adminCashierApprove')}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void handleAdminPayoutAction(req.requestId, 'paid')
+                                    }
+                                    data-testid="admin-payout-paid-btn"
+                                    className="px-2.5 py-1.5 rounded-lg border border-[#2d4e34] bg-[#142318] hover:bg-[#1c3322] disabled:opacity-50 text-[11px] font-semibold text-[#86efac] cursor-pointer"
+                                  >
+                                    {t('adminCashierMarkPaid')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void handleAdminPayoutAction(
+                                        req.requestId,
+                                        'rejected'
+                                      )
+                                    }
+                                    data-testid="admin-payout-reject-btn"
+                                    className="px-2.5 py-1.5 rounded-lg border border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] disabled:opacity-50 text-[11px] font-semibold text-[#fca5a5] cursor-pointer"
+                                  >
+                                    {t('adminCashierRejectRefund')}
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-[#7c644c]">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            ) : filteredDeposits.length === 0 ? (
+              <div className="py-10 text-center text-xs text-[#9c8467]">
+                {t('adminCashierEmptyDeposits')}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[#342215] text-[11px] uppercase tracking-wider text-[#9c8467]">
+                      <th className="py-2.5 pr-3 font-semibold">{t('playerDefaultName')}</th>
+                      <th className="py-2.5 px-3 font-semibold">{t('cashierMethodLabel')}</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">{t('adminCashierGross')}</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">{t('cashierQuoteTitle')}</th>
+                      <th className="py-2.5 px-3 font-semibold">Status</th>
+                      <th className="py-2.5 pl-3 font-semibold text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#2a1c12]">
+                    {filteredDeposits.map((req) => {
+                      const busy = cashierBusyId === req.requestId;
+                      const statusText =
+                        req.status === 'pending'
+                          ? t('cashierStatusPending')
+                          : req.status === 'confirmed'
+                          ? t('cashierStatusConfirmed')
+                          : t('cashierStatusRejected');
+                      return (
+                        <tr
+                          key={req.requestId}
+                          data-testid={`admin-deposit-row-${req.requestId}`}
+                          className="hover:bg-[#22170f]/70"
+                        >
+                          <td className="py-3 pr-3">
+                            <div className="font-semibold text-[#faf2e4]">
+                              {req.playerName}
+                            </div>
+                            <div className="text-[11px] text-[#8d7458] font-mono-tabular">
+                              {formatDateTime(
+                                extractAnyTimestampMs(req.createdAt, req.createdAtMs),
+                                intlLocale
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="uppercase text-[11px] font-bold text-[#e5b869]">
+                              {req.method} → {req.settlementRail}
+                            </div>
+                            {req.memo && (
+                              <div className="font-mono-tabular text-[11px] text-[#dfd1bc]">
+                                Memo: {req.memo}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular font-bold text-[#4ade80] whitespace-nowrap">
+                            +{formatCoins(req.amountCoins)}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular text-[#bfa98a] whitespace-nowrap">
+                            ${req.fiatChargeUsd.toFixed(2)} · {req.estimatedAssetAmount}{' '}
+                            {req.estimatedAssetSymbol}
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <span
+                              className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${
+                                req.status === 'confirmed'
+                                  ? 'text-[#4ade80] border-[#2d4e34] bg-[#142318]'
+                                  : req.status === 'rejected'
+                                  ? 'text-[#fca5a5] border-[#6b342e] bg-[#2d1513]'
+                                  : 'text-[#e5b869] border-[#5f4124] bg-[#241810]'
+                              }`}
+                            >
+                              {statusText}
+                            </span>
+                          </td>
+                          <td className="py-3 pl-3 text-right whitespace-nowrap">
+                            {req.status === 'pending' ? (
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void handleAdminDepositAction(
+                                      req.requestId,
+                                      'confirmed'
+                                    )
+                                  }
+                                  data-testid="admin-deposit-confirm-btn"
+                                  className="px-2.5 py-1.5 rounded-lg border border-[#2d4e34] bg-[#142318] hover:bg-[#1c3322] disabled:opacity-50 text-[11px] font-semibold text-[#86efac] cursor-pointer"
+                                >
+                                  {t('adminCashierConfirmDeposit')}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void handleAdminDepositAction(
+                                      req.requestId,
+                                      'rejected'
+                                    )
+                                  }
+                                  data-testid="admin-deposit-reject-btn"
+                                  className="px-2.5 py-1.5 rounded-lg border border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] disabled:opacity-50 text-[11px] font-semibold text-[#fca5a5] cursor-pointer"
+                                >
+                                  {t('adminCashierRejectDeposit')}
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-[#7c644c]">—</span>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1103,7 +1692,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 Настройки экономики платформы
               </h2>
               <p className="text-xs text-[#9c8467] mt-1">
-                Изменения сразу применяются к новым столам со ставками, стартовому бонусу и тестовому пополнению.
+                Рейк (%) применяется к новым платным столам. Стартовый баланс и пополнение работают только в локальном демо-режиме — реальные аккаунты Firebase стартуют с 0 🪙 без крана.
               </p>
             </div>
 
@@ -1134,7 +1723,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     htmlFor="econ-initial-balance-input"
                     className="block text-xs font-semibold text-[#b99f7d] mb-1.5"
                   >
-                    Стартовый баланс нового игрока
+                    Стартовый баланс в Демо-режиме
                   </label>
                   <input
                     id="econ-initial-balance-input"
@@ -1154,7 +1743,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     htmlFor="econ-threshold-input"
                     className="block text-xs font-semibold text-[#b99f7d] mb-1.5"
                   >
-                    Порог доступности пополнения (&lt; монет)
+                    Порог демо-пополнения (&lt; монет)
                   </label>
                   <input
                     id="econ-threshold-input"
@@ -1174,7 +1763,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     htmlFor="econ-faucet-amount-input"
                     className="block text-xs font-semibold text-[#b99f7d] mb-1.5"
                   >
-                    Сумма тестового пополнения (монет)
+                    Сумма демо-пополнения (монет)
                   </label>
                   <input
                     id="econ-faucet-amount-input"
@@ -1234,6 +1823,97 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             isFirebase={isFirebase}
             onThemeApplied={onBoardThemeUpdated}
           />
+        )}
+
+        {activeTab === 'audit' && (
+          <section
+            className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5 space-y-4"
+            data-testid="admin-audit-panel"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#342215]">
+              <div>
+                <h2 className="font-display text-xl font-bold text-[#faf2e4]">
+                  Журнал действий администратора
+                </h2>
+                <p className="text-xs text-[#9c8467] mt-0.5">
+                  Неизменяемый аудит всех операций: балансы, баны, закрытие столов, зары, экономика и дизайн
+                </p>
+              </div>
+
+              <select
+                value={auditActionFilter}
+                onChange={(e) =>
+                  setAuditActionFilter(e.target.value as 'all' | AdminAuditAction)
+                }
+                aria-label={t('adminTabAudit')}
+                data-testid="admin-audit-filter"
+                className="px-3 py-2 rounded-xl border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+              >
+                <option value="all">{t('adminCashierFilterAll')} ({auditLog.length})</option>
+                <option value="payout_approve">{t('adminAuditPayoutApprove')}</option>
+                <option value="payout_paid">{t('adminAuditPayoutPaid')}</option>
+                <option value="payout_reject">{t('adminAuditPayoutReject')}</option>
+                <option value="deposit_confirm">{t('adminAuditDepositConfirm')}</option>
+                <option value="deposit_reject">{t('adminAuditDepositReject')}</option>
+                <option value="balance_adjust">{t('adminAuditBalance')}</option>
+                <option value="player_ban">{t('adminAuditBan')}</option>
+                <option value="player_unban">{t('adminAuditUnban')}</option>
+                <option value="room_force_close">{t('adminAuditCloseRoom')}</option>
+                <option value="force_dice">{t('adminAuditForceDice')}</option>
+                <option value="economy_update">{t('adminAuditEconomy')}</option>
+                <option value="board_theme_update">{t('adminAuditDesign')}</option>
+              </select>
+            </div>
+
+            {filteredAuditLog.length === 0 ? (
+              <div className="py-10 text-center text-xs text-[#9c8467]">
+                Записей аудита пока нет.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[#342215] text-[11px] uppercase tracking-wider text-[#9c8467]">
+                      <th className="py-2.5 pr-3 font-semibold">Время</th>
+                      <th className="py-2.5 px-3 font-semibold">Действие</th>
+                      <th className="py-2.5 px-3 font-semibold">Администратор</th>
+                      <th className="py-2.5 px-3 font-semibold">Объект</th>
+                      <th className="py-2.5 pl-3 font-semibold">Детали</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#2a1c12]">
+                    {filteredAuditLog.map((entry) => {
+                      const ts = extractAnyTimestampMs(entry.createdAt, entry.createdAtMs);
+                      const meta = getAuditActionMeta(entry.action, t);
+                      return (
+                        <tr key={entry.logId} className="hover:bg-[#22170f]/70">
+                          <td className="py-3 pr-3 font-mono-tabular text-[#bfa98a] whitespace-nowrap">
+                            {formatDateTime(ts, intlLocale)}
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-semibold ${meta.className}`}
+                            >
+                              {meta.label}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-[#d8c7ae] whitespace-nowrap max-w-[180px] truncate">
+                            {entry.adminEmail || entry.adminUid}
+                          </td>
+                          <td className="py-3 px-3 font-mono-tabular text-[#e5b869] whitespace-nowrap">
+                            {entry.roomCode || entry.targetUid || '—'}
+                          </td>
+                          <td className="py-3 pl-3 text-[#faf2e4]">
+                            {entry.details}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         )}
       </div>
 

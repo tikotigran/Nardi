@@ -10,6 +10,7 @@ import { GameConfig } from '../game/types';
 import {
   applyAdminForcedDiceToBoard,
   assertAdminDiceAccess,
+  assertAdminDiceAllowedForStake,
   buildAdminDiceRollMeta,
   pickRandomDoubleDieValue,
   validateDieValue,
@@ -139,4 +140,19 @@ test('pickRandomDoubleDieValue and buildAdminDiceRollMeta return valid metadata'
   assert.equal(meta.byUid, 'admin_uid_1');
   assert.equal(meta.atMs, 1700000000000);
   assert.ok(meta.rollId.startsWith('adm_1700000000000_'));
+});
+
+test('Admin forced dice is strictly blocked on any paid table (stake > 0)', () => {
+  const board = createInitialGameState(BASE_CONFIG, { startingPlayer: 'white' });
+  assert.doesNotThrow(() => assertAdminDiceAllowedForStake(0));
+  assert.doesNotThrow(() => assertAdminDiceAllowedForStake(undefined));
+  assert.throws(
+    () => assertAdminDiceAllowedForStake(50),
+    /платных столах/i
+  );
+  assert.throws(
+    () => applyAdminForcedDiceToBoard(board, 6, 6, { isAdmin: true, stake: 100 }),
+    /платных столах/i
+  );
+  assert.equal(board.dice, null);
 });

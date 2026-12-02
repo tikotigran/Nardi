@@ -1,4 +1,5 @@
 import { PlayerAvatar, PlayerProfile, PresetAvatarId } from '../game/types';
+import { isSupportedLanguage } from '../i18n/i18nLogic';
 
 const PROFILE_STORAGE_KEY = 'narde_player_profile_v1';
 
@@ -54,6 +55,9 @@ export function loadPlayerProfile(): PlayerProfile {
         typeof parsed.country === 'string'
           ? parsed.country.trim().slice(0, 24)
           : '',
+      preferredLanguage: isSupportedLanguage(parsed.preferredLanguage)
+        ? parsed.preferredLanguage
+        : undefined,
       avatar: isValidAvatar(parsed.avatar) ? parsed.avatar : defaults.avatar,
       rating: typeof parsed.rating === 'number' ? parsed.rating : 1200,
       stats: {

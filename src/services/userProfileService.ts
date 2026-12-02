@@ -8,7 +8,8 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
-import { PlayerAvatar, PlayerProfile } from '../game/types';
+import { AppLanguage, PlayerAvatar, PlayerProfile } from '../game/types';
+import { isSupportedLanguage } from '../i18n/i18nLogic';
 import { PRESET_AVATARS, createDefaultProfile } from './profileService';
 
 interface FirestoreUserDoc {
@@ -16,6 +17,7 @@ interface FirestoreUserDoc {
   name: string;
   email?: string | null;
   country: string;
+  preferredLanguage?: AppLanguage | null;
   avatar: PlayerAvatar;
   rating: number;
   stats: PlayerProfile['stats'];
@@ -121,6 +123,9 @@ export async function fetchCloudUserProfile(
     name: data.name || 'Игрок',
     email: typeof data.email === 'string' ? data.email : undefined,
     country: data.country || '',
+    preferredLanguage: isSupportedLanguage(data.preferredLanguage)
+      ? data.preferredLanguage
+      : undefined,
     avatar: sanitizeAvatar(data.avatar),
     rating: typeof data.rating === 'number' ? data.rating : 1200,
     stats: sanitizeStats(
@@ -160,10 +165,31 @@ export async function saveCloudUserProfile(
     handleFirestoreError(error, OperationType.GET, path);
   }
 
+  const initialStats: PlayerProfile['stats'] = {
+    matchesPlayed: 0,
+    wins: 0,
+    losses: 0,
+    marsWins: 0,
+    currentStreak: 0,
+    bestStreak: 0,
+  };
+
+  const resolvedLanguage = isSupportedLanguage(profile.preferredLanguage)
+    ? profile.preferredLanguage
+    : isSupportedLanguage(existingData?.preferredLanguage)
+    ? existingData.preferredLanguage
+    : undefined;
+
   try {
     if (!exists) {
       await setDoc(ref, {
-        ...payload,
+        uid,
+        name: payload.name,
+        country: payload.country,
+        ...(resolvedLanguage ? { preferredLanguage: resolvedLanguage } : {}),
+        avatar: payload.avatar,
+        rating: 1200,
+        stats: initialStats,
         email: cleanEmail,
         isBanned: false,
         bannedReason: null,
@@ -177,10 +203,11 @@ export async function saveCloudUserProfile(
         name: payload.name,
         country: payload.country,
         avatar: payload.avatar,
-        rating: payload.rating,
-        stats: payload.stats,
         updatedAt: serverTimestamp(),
       };
+      if (resolvedLanguage) {
+        updatePayload.preferredLanguage = resolvedLanguage;
+      }
       if (!rawExisting?.uid) {
         updatePayload.uid = uid;
       }
@@ -209,15 +236,23 @@ export async function saveCloudUserProfile(
     );
   }
 
+  const resolvedRating =
+    exists && typeof existingData?.rating === 'number' ? existingData.rating : 1200;
+  const resolvedStats =
+    exists && existingData?.stats
+      ? sanitizeStats(existingData.stats)
+      : initialStats;
+
   return {
     ...profile,
     id: uid,
     email: cleanEmail ?? (typeof existingData?.email === 'string' ? existingData.email : undefined),
     name: payload.name,
     country: payload.country,
+    preferredLanguage: resolvedLanguage,
     avatar: payload.avatar,
-    rating: payload.rating,
-    stats: payload.stats,
+    rating: resolvedRating,
+    stats: resolvedStats,
     isBanned: existingData?.isBanned === true,
     bannedReason:
       typeof existingData?.bannedReason === 'string'

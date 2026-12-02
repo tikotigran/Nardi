@@ -1,4 +1,6 @@
 import {
+  AdminAuditAction,
+  AdminAuditLogEntry,
   AdminUserRecord,
   EconomyConfigDoc,
   PlatformLedgerEntry,
@@ -239,4 +241,46 @@ export function filterAndSortAdminPlayers(
     }
     return (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0);
   });
+}
+
+export function createAdminAuditLogPayload(params: {
+  action: AdminAuditAction;
+  adminUid: string;
+  adminEmail?: string | null;
+  targetUid?: string | null;
+  roomCode?: string | null;
+  details: string;
+  metadata?: Record<string, unknown> | null;
+  nowMs?: number;
+}): Omit<AdminAuditLogEntry, 'createdAt' | 'createdAtMs'> {
+  const nowMs = Math.round(params.nowMs ?? Date.now());
+  const rand = Math.random().toString(36).slice(2, 7);
+  const cleanAdminUid =
+    (params.adminUid || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) ||
+    'admin';
+  const cleanEmail = params.adminEmail
+    ? params.adminEmail.trim().slice(0, 128) || null
+    : null;
+  const cleanTargetUid = params.targetUid
+    ? params.targetUid.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || null
+    : null;
+  const cleanRoomCode = params.roomCode
+    ? params.roomCode
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9-]/g, '')
+        .slice(0, 16) || null
+    : null;
+  const cleanDetails = (params.details || params.action).trim().slice(0, 240) || params.action;
+
+  return {
+    logId: `adm_log_${nowMs}_${rand}`,
+    action: params.action,
+    adminUid: cleanAdminUid,
+    adminEmail: cleanEmail,
+    targetUid: cleanTargetUid,
+    roomCode: cleanRoomCode,
+    details: cleanDetails,
+    metadata: params.metadata ?? null,
+  };
 }

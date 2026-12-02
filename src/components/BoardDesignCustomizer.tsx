@@ -21,6 +21,7 @@ import {
   saveBoardThemeConfig,
 } from '../services/boardThemeService';
 import { BackgammonBoard } from './BackgammonBoard';
+import { useI18n } from '../i18n/I18nContext';
 
 interface BoardDesignCustomizerProps {
   currentTheme: BoardThemeConfig;
@@ -166,6 +167,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
   isFirebase,
   onThemeApplied,
 }) => {
+  const { t } = useI18n();
   const [draftTheme, setDraftTheme] = useState<BoardThemeConfig>(() =>
     sanitizeBoardThemeConfig(currentTheme)
   );
@@ -282,11 +284,11 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
           <div className="flex items-center gap-2">
             <Palette className="w-5 h-5 text-[#e5b869] shrink-0" />
             <h2 className="font-display text-xl font-bold text-[#faf2e4]">
-              Дизайн доски и посадка фишек
+              {t('designTitle')}
             </h2>
           </div>
           <p className="text-xs text-[#9c8467] mt-0.5">
-            Настройки применяются мгновенно в предпросмотре и синхронизируются через Firestore со всеми игроками
+            {t('designSubtitle')}
           </p>
         </div>
 
@@ -299,7 +301,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#4f3623] bg-[#241810] hover:bg-[#312116] disabled:opacity-50 text-xs font-semibold text-[#e6d7be] transition-colors whitespace-nowrap cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5 text-[#d4a359]" />
-            <span>Сбросить по умолчанию</span>
+            <span>{t('designResetDefault')}</span>
           </button>
           <button
             type="button"
@@ -310,7 +312,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
           >
             <Save className="w-4 h-4" />
             <span>
-              {saving ? 'Сохранение...' : 'Сохранить и применить для всех'}
+              {saving ? t('designSaving') : t('designSaveAll')}
             </span>
           </button>
         </div>
@@ -320,7 +322,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
       <div className="space-y-2">
         <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
           <Sparkles className="w-3.5 h-3.5 text-[#e5b869]" />
-          <span>Готовые пресеты в один клик</span>
+          <span>{t('designPresetsTitle')}</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           {BOARD_THEME_PRESETS.map((preset) => {
@@ -560,10 +562,10 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-[#faf2e4]">
-                Живой предпросмотр (включая стопку 15 фишек)
+                {t('designPreviewTitle')}
               </h3>
               <p className="text-[11px] text-[#9c8467]">
-                Пункт 24 содержит полную стопку из 15 шашек, остальные пункты — по 2–5 шашек
+                Пункт 24: 15 · Points: 2–5
               </p>
             </div>
 
@@ -577,7 +579,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     : 'text-[#9c8467] hover:text-[#faf2e4]'
                 }`}
               >
-                Снизу белые
+                {t('designPreviewBottomWhite')}
               </button>
               <button
                 type="button"
@@ -588,7 +590,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     : 'text-[#9c8467] hover:text-[#faf2e4]'
                 }`}
               >
-                Снизу чёрные
+                {t('designPreviewBottomBlack')}
               </button>
             </div>
           </div>
@@ -616,17 +618,15 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#bfa98a] font-mono-tabular">
             <span>
-              Шаг {draftTheme.checkerStepPercent}% · Потолок 15 фишек{' '}
-              {draftTheme.maxStackHeightPercent}% · Диаметр {draftTheme.checkerSizePercent}%
+              {draftTheme.checkerStepPercent}% · {draftTheme.maxStackHeightPercent}% ·{' '}
+              {draftTheme.checkerSizePercent}%
             </span>
             <span
               className={
                 hasUnsavedChanges ? 'text-[#f3d193] font-semibold' : 'text-[#86efac]'
               }
             >
-              {hasUnsavedChanges
-                ? 'Есть несохранённые изменения'
-                : 'Синхронизировано с Firestore'}
+              {hasUnsavedChanges ? t('designUnsaved') : t('designSynced')}
             </span>
           </div>
         </div>

@@ -7,6 +7,7 @@ export type ScoringMode = 'wins' | 'points';
 export type TableColorChoice = 'auto' | 'white' | 'black';
 export type LobbyModeFilter = 'all' | 'short' | 'long';
 export type LobbyTransportKind = 'firebase' | 'local-tabs';
+export type AppLanguage = 'hy' | 'ru' | 'fr' | 'en';
 
 export type PresetAvatarId =
   | 'crown'
@@ -37,6 +38,7 @@ export interface PlayerProfile {
   country: string;
   email?: string;
   preferredMode?: GameMode;
+  preferredLanguage?: AppLanguage;
   avatar: PlayerAvatar;
   rating: number;
   stats: PlayerStats;
@@ -175,7 +177,11 @@ export type WalletTransactionType =
   | 'win'
   | 'loss'
   | 'rake'
-  | 'admin_adjustment';
+  | 'admin_adjustment'
+  | 'deposit_confirm'
+  | 'withdraw_hold'
+  | 'withdraw_paid'
+  | 'withdraw_refund';
 
 export type WalletLastAction =
   | 'init'
@@ -185,13 +191,72 @@ export type WalletLastAction =
   | 'stake_refund'
   | 'settle_win'
   | 'settle_loss'
-  | 'admin_adjustment';
+  | 'admin_adjustment'
+  | 'deposit_confirm'
+  | 'withdraw_hold'
+  | 'withdraw_paid'
+  | 'withdraw_refund';
+
+export type CashierDepositMethod = 'card' | 'apple_pay' | 'google_pay' | 'ton_direct';
+export type CashierSettlementRail = 'ton' | 'usdt';
+export type PayoutDestinationType = 'card' | 'ton' | 'usdt';
+export type DepositRequestStatus = 'pending' | 'confirmed' | 'rejected';
+export type PayoutRequestStatus = 'pending' | 'approved' | 'paid' | 'rejected';
+
+export interface DepositRequestDoc {
+  requestId: string;
+  uid: string;
+  playerName: string;
+  playerEmail?: string | null;
+  method: CashierDepositMethod;
+  settlementRail: CashierSettlementRail;
+  amountCoins: number;
+  fiatCurrency: 'USD';
+  fiatChargeUsd: number;
+  gatewayFeeUsd: number;
+  estimatedAssetAmount: number;
+  estimatedAssetSymbol: 'TON' | 'USDT';
+  tonAddress?: string | null;
+  memo?: string | null;
+  mode: 'preparatory' | 'demo';
+  status: DepositRequestStatus;
+  adminNote?: string | null;
+  processedByUid?: string | null;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface PayoutRequestDoc {
+  requestId: string;
+  uid: string;
+  playerName: string;
+  playerEmail?: string | null;
+  method: PayoutDestinationType;
+  destination: string;
+  destinationMasked: string;
+  amountCoins: number;
+  feeCoins: number;
+  netCoins: number;
+  estimatedAssetAmount: number;
+  estimatedAssetSymbol: 'USD' | 'TON' | 'USDT';
+  mode: 'preparatory' | 'demo';
+  status: PayoutRequestStatus;
+  adminNote?: string | null;
+  processedByUid?: string | null;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
 
 export interface WalletDoc {
   uid: string;
   balance: number;
   frozen: number;
   lastRoomCode: string | null;
+  lastRequestId?: string | null;
   lastTxId: string | null;
   lastAction: WalletLastAction;
   createdAt?: unknown;
@@ -282,6 +347,33 @@ export interface AdminDiceRollMeta {
   isDouble: boolean;
   byUid: string;
   atMs: number;
+}
+
+export type AdminAuditAction =
+  | 'force_dice'
+  | 'balance_adjust'
+  | 'player_ban'
+  | 'player_unban'
+  | 'room_force_close'
+  | 'economy_update'
+  | 'board_theme_update'
+  | 'payout_approve'
+  | 'payout_paid'
+  | 'payout_reject'
+  | 'deposit_confirm'
+  | 'deposit_reject';
+
+export interface AdminAuditLogEntry {
+  logId: string;
+  action: AdminAuditAction;
+  adminUid: string;
+  adminEmail?: string | null;
+  targetUid?: string | null;
+  roomCode?: string | null;
+  details: string;
+  metadata?: Record<string, unknown> | null;
+  createdAt?: unknown;
+  createdAtMs?: number;
 }
 
 export interface AdminUserRecord {

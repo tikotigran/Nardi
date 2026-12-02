@@ -73,6 +73,7 @@
         "name": { "type": "string", "minLength": 1, "maxLength": 24 },
         "email": { "type": "string", "maxLength": 128 },
         "country": { "type": "string", "maxLength": 24 },
+        "preferredLanguage": { "type": "string", "enum": ["hy", "ru", "fr", "en"] },
         "avatar": { "type": "object" },
         "rating": { "type": "integer" },
         "stats": { "type": "object" },
@@ -87,25 +88,29 @@
     },
     "Wallet": {
       "title": "Wallet",
-      "description": "Virtual coin wallet balance and escrowed stake state for a registered player.",
+      "description": "Coin wallet balance and escrowed stake state for a registered player (initialized at 0 for real accounts).",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "balance": { "type": "integer" },
         "frozen": { "type": "integer" },
         "lastRoomCode": { "type": "string", "maxLength": 16 },
+        "lastRequestId": { "type": "string", "maxLength": 128 },
         "lastTxId": { "type": "string", "maxLength": 128 },
         "lastAction": {
           "type": "string",
           "enum": [
             "init",
-            "faucet",
             "stake_lock_host",
             "stake_lock_guest",
             "stake_refund",
             "settle_win",
             "settle_loss",
-            "admin_adjustment"
+            "admin_adjustment",
+            "deposit_confirm",
+            "withdraw_hold",
+            "withdraw_paid",
+            "withdraw_refund"
           ]
         },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -115,7 +120,7 @@
     },
     "WalletTransaction": {
       "title": "WalletTransaction",
-      "description": "Immutable ledger entry for virtual coin wallet operations.",
+      "description": "Immutable ledger entry for coin wallet operations on real accounts.",
       "type": "object",
       "properties": {
         "txId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -124,13 +129,16 @@
           "type": "string",
           "enum": [
             "initial_bonus",
-            "faucet",
             "stake_lock",
             "stake_refund",
             "win",
             "loss",
             "rake",
-            "admin_adjustment"
+            "admin_adjustment",
+            "deposit_confirm",
+            "withdraw_hold",
+            "withdraw_paid",
+            "withdraw_refund"
           ]
         },
         "amount": { "type": "integer" },
@@ -271,6 +279,103 @@
         "blackCheckerInnerColor",
         "updatedAt"
       ]
+    },
+    "AdminAuditLogEntry": {
+      "title": "AdminAuditLogEntry",
+      "description": "Append-only audit trail recording every administrative action on wallets, players, rooms, dice, economy, or board theme.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": {
+          "type": "string",
+          "enum": [
+            "force_dice",
+            "balance_adjust",
+            "player_ban",
+            "player_unban",
+            "room_force_close",
+            "economy_update",
+            "board_theme_update",
+            "payout_approve",
+            "payout_paid",
+            "payout_reject",
+            "deposit_confirm",
+            "deposit_reject"
+          ]
+        },
+        "adminUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminEmail": { "type": "string", "maxLength": 128 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "roomCode": { "type": "string", "maxLength": 16 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "metadata": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "action", "adminUid", "details", "createdAt"]
+    },
+    "DepositRequest": {
+      "title": "DepositRequest",
+      "description": "Hybrid cashier deposit intent created in preparatory mode (no direct user balance minting).",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "playerName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "playerEmail": { "type": "string", "maxLength": 128 },
+        "method": { "type": "string", "enum": ["card", "apple_pay", "google_pay", "ton_direct"] },
+        "settlementRail": { "type": "string", "enum": ["ton", "usdt"] },
+        "amountCoins": { "type": "integer" },
+        "fiatCurrency": { "type": "string", "enum": ["USD"] },
+        "fiatChargeUsd": { "type": "number" },
+        "gatewayFeeUsd": { "type": "number" },
+        "estimatedAssetAmount": { "type": "number" },
+        "estimatedAssetSymbol": { "type": "string", "enum": ["TON", "USDT"] },
+        "tonAddress": { "type": "string", "maxLength": 128 },
+        "memo": { "type": "string", "maxLength": 40 },
+        "mode": { "type": "string", "enum": ["preparatory"] },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 200 },
+        "processedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestId", "uid", "playerName", "method", "settlementRail",
+        "amountCoins", "fiatCurrency", "fiatChargeUsd", "gatewayFeeUsd",
+        "estimatedAssetAmount", "estimatedAssetSymbol", "mode", "status",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "PayoutRequest": {
+      "title": "PayoutRequest",
+      "description": "Withdrawal request with atomic coin escrow hold and admin approval/payout/refund lifecycle.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "playerName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "playerEmail": { "type": "string", "maxLength": 128 },
+        "method": { "type": "string", "enum": ["card", "ton", "usdt"] },
+        "destination": { "type": "string", "minLength": 6, "maxLength": 120 },
+        "destinationMasked": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "amountCoins": { "type": "integer" },
+        "feeCoins": { "type": "integer" },
+        "netCoins": { "type": "integer" },
+        "estimatedAssetAmount": { "type": "number" },
+        "estimatedAssetSymbol": { "type": "string", "enum": ["USD", "TON", "USDT"] },
+        "mode": { "type": "string", "enum": ["preparatory"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "paid", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 200 },
+        "processedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestId", "uid", "playerName", "method", "destination",
+        "destinationMasked", "amountCoins", "feeCoins", "netCoins",
+        "estimatedAssetAmount", "estimatedAssetSymbol", "mode", "status",
+        "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -309,6 +414,18 @@
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Per-UID administrator role documents for RBAC lookups."
+    },
+    "/adminAuditLog/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLogEntry" },
+      "description": "Append-only audit log of all admin actions readable only by admins."
+    },
+    "/depositRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/DepositRequest" },
+      "description": "Preparatory hybrid deposit requests (bank card / Apple Pay / Google Pay -> TON/USDT or direct TON)."
+    },
+    "/payoutRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PayoutRequest" },
+      "description": "Withdrawal requests holding available balance in escrow until paid or rejected by an admin."
     }
   }
 }

@@ -7,6 +7,7 @@ import {
   Dices,
   Eye,
   History,
+  Lock,
   ShieldCheck,
   Wallet,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ import { AdminDiceControlPanel } from './AdminDiceControlPanel';
 import { AvatarDisplay } from './AvatarDisplay';
 import { BackgammonBoard } from './BackgammonBoard';
 import { DraggableFloatingWindow } from './DraggableFloatingWindow';
+import { useI18n } from '../i18n/I18nContext';
 
 interface SpectatorBoardViewProps {
   roomCode: string;
@@ -44,9 +46,9 @@ const NOOP = () => {};
 const EMPTY_LEGAL_STEPS: never[] = [];
 const EMPTY_MOVE_OPTIONS: never[] = [];
 
-function formatEventTime(ms: number): string {
+function formatEventTime(ms: number, intlLocale = 'ru-RU'): string {
   try {
-    return new Date(ms).toLocaleTimeString('ru-RU', {
+    return new Date(ms).toLocaleTimeString(intlLocale, {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
@@ -125,6 +127,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
   adminUid = null,
   onBackToAdmin,
 }) => {
+  const { t, intlLocale } = useI18n();
   const [room, setRoom] = useState<FirestoreRoomDoc | null>(initialRoom);
   const [roomDeleted, setRoomDeleted] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
@@ -252,6 +255,10 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
     openingWinnerSide?: Player
   ) => {
     if (isAdmin !== true || !adminUid) return;
+    if ((room?.stake ?? 0) > 0) {
+      setAdminDiceError('Управление зарами запрещено на платных столах (ставка > 0).');
+      return;
+    }
     setAdminDiceBusy(true);
     setAdminDiceError(null);
     setAdminDiceNotice(null);
@@ -292,7 +299,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
 
   const renderPlayerCard = (info: SpectatorSideInfo) => {
     const isWhite = info.side === 'white';
-    const sideLabel = isWhite ? 'Белые' : 'Чёрные';
+    const sideLabel = isWhite ? t('white') : t('black');
     const turnLeft = telemetry?.timer.turnSecondsLeft;
     const reserveLeft = telemetry?.timer.reserveSecondsLeft[info.side] ?? 0;
     const showInReserve = info.isOnClock && telemetry?.timer.inReserve;
@@ -324,7 +331,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                   }`}
                 />
                 <span className="font-semibold text-sm text-[#faf2e4] truncate">
-                  {info.isJoined ? info.player.name : 'Ожидание игрока…'}
+                  {info.isJoined ? info.player.name : t('sideWaitOpp')}
                 </span>
               </div>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[#bfa98a]">
@@ -334,7 +341,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                 </span>
                 {(info.isOnClock || info.isActiveTurn) && (
                   <span className="text-[#86efac] font-semibold">
-                    Ходит сейчас
+                    {t('sideMoving')}
                   </span>
                 )}
               </div>
@@ -455,25 +462,27 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#d4a359]/60 bg-[#2a1b10] text-[#f3d193] font-semibold text-xs whitespace-nowrap">
               <Eye className="w-4 h-4 text-[#e5b869] shrink-0" />
               <ShieldCheck className="w-4 h-4 text-[#e5b869] shrink-0" />
-              <span>Режим наблюдателя (Администратор)</span>
+              <span>{t('spectatorModeBadge')}</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#bfa98a] min-w-0">
               <span className="font-mono-tabular font-bold text-[#faf2e4]">
-                Стол {roomCode}
+                {t('lobbyTableCode', { code: roomCode })}
               </span>
               {room && (
                 <>
                   <span>·</span>
                   <span>
-                    {room.mode === 'short' ? 'Короткие нарды' : 'Длинные нарды'}
+                    {room.mode === 'short' ? t('backgammonShort') : t('backgammonLong')}
                   </span>
                   <span>·</span>
                   <span>
-                    {room.targetScore === 1 ? '1 игра' : `До ${room.targetScore} побед`}
+                    {room.targetScore === 1
+                      ? t('lobbyFormat1Game')
+                      : t('lobbyFormatToN', { n: room.targetScore })}
                   </span>
                   <span>·</span>
-                  <span className="font-mono-tabular">Раунд {room.roundNumber}</span>
+                  <span className="font-mono-tabular">#{room.roundNumber}</span>
                   {statusMeta && (
                     <>
                       <span>·</span>
@@ -492,7 +501,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
             <div
               className="inline-flex items-center p-0.5 rounded-lg bg-[#120b07] border border-[#3d2818]"
               role="group"
-              aria-label="Ориентация доски"
+              aria-label={t('setupColorSide')}
             >
               <button
                 type="button"
@@ -504,7 +513,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                     : 'text-[#bfa98a] hover:text-[#faf2e4] border border-transparent'
                 }`}
               >
-                Вид от Белых
+                {t('spectatorViewWhite')}
               </button>
               <button
                 type="button"
@@ -516,7 +525,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                     : 'text-[#bfa98a] hover:text-[#faf2e4] border border-transparent'
                 }`}
               >
-                Вид от Чёрных
+                {t('spectatorViewBlack')}
               </button>
             </div>
 
@@ -527,7 +536,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[#5a3b22] bg-[#2a1b10] hover:bg-[#382416] text-xs font-semibold text-[#faf2e4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Вернуться в админ-панель</span>
+              <span>{t('spectatorBackAdmin')}</span>
             </button>
           </div>
         </div>
@@ -547,11 +556,11 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                 <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#342215]">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#d4a359]">
                     <Coins className="w-3.5 h-3.5" />
-                    <span>Экономика стола</span>
+                    <span>{t('spectatorEconomyTitle')}</span>
                   </span>
                   <span className="text-[11px] font-mono-tabular text-[#bfa98a]">
-                    Ход {telemetry.turnDurationSec}с
-                    {telemetry.stake > 0 ? ' + резерв 90с' : ''}
+                    {telemetry.turnDurationSec}s
+                    {telemetry.stake > 0 ? ' + 90s' : ''}
                   </span>
                 </div>
 
@@ -603,7 +612,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
             </>
           )}
 
-          {isAdmin === true && room && room.status === 'playing' && (
+          {isAdmin === true && room && room.status === 'playing' && (room.stake ?? 0) <= 0 && (
             <DraggableFloatingWindow
               isOpen={true}
               docked={true}
@@ -612,6 +621,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
               {({ dragHandleProps, isDragging, isFloating, onDockBack }) => (
                 <AdminDiceControlPanel
                   isAdmin={isAdmin}
+                  stake={room.stake ?? 0}
                   boardState={room.boardState}
                   roomStatus={room.status}
                   compact
@@ -628,6 +638,16 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
             </DraggableFloatingWindow>
           )}
 
+          {isAdmin === true && room && room.status === 'playing' && (room.stake ?? 0) > 0 && (
+            <div
+              className="rounded-xl border border-[#4a311e] bg-[#160f0a] px-3 py-2.5 flex items-center gap-2 text-xs text-[#bfa98a]"
+              data-testid="spectator-dice-locked-notice"
+            >
+              <Lock className="w-3.5 h-3.5 text-[#d4a359] shrink-0" />
+              <span>Платный стол — управление зарами заблокировано</span>
+            </div>
+          )}
+
           {/* Live Move Feed */}
           <section
             className="rounded-xl border border-[#4a311e] bg-[#1a110b] p-3 flex-1 min-h-[160px] flex flex-col overflow-hidden"
@@ -636,7 +656,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
             <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#342215] shrink-0">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#faf2e4]">
                 <History className="w-3.5 h-3.5 text-[#d4a359]" />
-                <span>Лента последних ходов</span>
+                <span>{t('spectatorFeedTitle')}</span>
               </span>
               <span className="font-mono-tabular text-[11px] text-[#8d7458]">
                 {feed.length}
@@ -645,7 +665,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
 
             {feed.length === 0 ? (
               <div className="flex-1 flex items-center justify-center text-xs text-[#8d7458] py-4">
-                Ожидание событий партии…
+                {t('spectatorFeedEmpty')}
               </div>
             ) : (
               <ul className="flex-1 overflow-y-auto space-y-1.5 pr-1 text-xs">
@@ -668,7 +688,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                       {ev.text}
                     </span>
                     <span className="font-mono-tabular text-[10px] text-[#7c644c] shrink-0">
-                      {formatEventTime(ev.timestampMs)}
+                      {formatEventTime(ev.timestampMs, intlLocale)}
                     </span>
                   </li>
                 ))}
@@ -728,9 +748,9 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                   </span>
                 </div>
                 <span className="text-[11px] text-[#9c8467] whitespace-nowrap">
-                  {isAdmin && room.status === 'playing'
-                    ? 'Наблюдение · управление зарами активно'
-                    : 'Только просмотр · вмешательство заблокировано'}
+                  {isAdmin && room.status === 'playing' && (room.stake ?? 0) <= 0
+                    ? t('adminDiceTitle')
+                    : t('spectatorReadOnlyNotice')}
                 </span>
               </div>
             </>

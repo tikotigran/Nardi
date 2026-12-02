@@ -78,7 +78,7 @@ export const BOARD_THEME_PRESETS: BoardThemePreset[] = [
   },
   {
     id: 'royal_emerald',
-    label: 'Краловский изумруд',
+    label: 'Королевский изумруд',
     subtitle: 'Изумрудное сукно, золото и эбен',
     theme: {
       ...DEFAULT_BOARD_THEME,

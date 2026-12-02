@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Coins, Copy, Loader2, LogOut, UserRoundSearch } from 'lucide-react';
 import { Player, RoomState } from '../game/types';
+import { useI18n } from '../i18n/I18nContext';
 import { formatCoins } from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
 
@@ -13,6 +14,7 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
   room,
   onCancelWaiting,
 }) => {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const localSide: Player = room.localSide ?? 'white';
   const oppSide: Player = localSide === 'white' ? 'black' : 'white';
@@ -20,9 +22,9 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
 
   const formatLabel =
     room.targetScore === 1
-      ? '1 игра'
-      : `До ${room.targetScore} (${
-          room.scoringMode === 'wins' ? 'по победам' : 'обычная / марс'
+      ? t('lobbyFormat1Game')
+      : `${t('lobbyFormatToN', { n: room.targetScore })} (${
+          room.scoringMode === 'wins' ? t('lobbyScoringWins') : t('lobbyScoringPoints')
         })`;
 
   const handleCopyCode = async () => {
@@ -47,13 +49,13 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
         <div className="space-y-1.5">
           <div className="inline-flex items-center justify-center gap-2 text-xs font-semibold text-[#e5b869]">
             <Loader2 className="w-4 h-4 animate-spin" />
-            <span>Стол открыт в лобби</span>
+            <span>{t('waitOpenInLobby')}</span>
           </div>
           <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#faf2e4]">
-            Ждём соперника...
+            {t('waitTitle')}
           </h2>
           <p className="text-xs sm:text-sm text-[#bfa98a]">
-            {room.mode === 'short' ? 'Короткие нарды' : 'Длинные нарды'} ·{' '}
+            {room.mode === 'short' ? t('backgammonShort') : t('backgammonLong')} ·{' '}
             {formatLabel}
           </p>
           {(room.stake ?? 0) > 0 && (
@@ -64,12 +66,14 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
               <div className="inline-flex items-center gap-1.5 font-bold text-[#e5b869]">
                 <Coins className="w-3.5 h-3.5" />
                 <span>
-                  Ставка: {formatCoins(room.stake!)} · Банк после входа:{' '}
-                  {formatCoins(room.stake! * 2)}
+                  {t('waitStakeAfterJoin', {
+                    stake: formatCoins(room.stake!),
+                    pot: formatCoins(room.stake! * 2),
+                  })}
                 </span>
               </div>
               <div className="text-[11px] text-[#bfa98a]">
-                Таймер 45с + 90с резерв · При отмене ставка вернётся на баланс
+                {t('waitTimerRefundHint')}
               </div>
             </div>
           )}
@@ -82,7 +86,7 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
           >
             <div className="text-left min-w-0">
               <div className="text-[11px] text-[#9c8467]">
-                Номер стола (референс)
+                {t('waitRoomCodeLabel')}
               </div>
               <div
                 className="font-mono-tabular text-base sm:text-lg font-bold tracking-wider text-[#f3ead8]"
@@ -100,12 +104,12 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
               {copied ? (
                 <>
                   <Check className="w-3.5 h-3.5 text-[#4ade80]" />
-                  <span>Скопировано</span>
+                  <span>{t('copied')}</span>
                 </>
               ) : (
                 <>
                   <Copy className="w-3.5 h-3.5 text-[#d4a359]" />
-                  <span>Копировать</span>
+                  <span>{t('copy')}</span>
                 </>
               )}
             </button>
@@ -114,7 +118,6 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
 
         {/* Two Seats Visual */}
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-xl border border-[#3a2618] bg-[#140d09] p-4">
-          {/* Creator Seat */}
           <div className="flex flex-col items-center gap-2 min-w-0">
             <AvatarDisplay
               avatar={me.avatar}
@@ -127,24 +130,23 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
                 {me.name}
               </div>
               <div className="text-[11px] text-[#bfa98a]">
-                {localSide === 'white' ? 'Белые' : 'Чёрные'} · {me.rating}
+                {localSide === 'white' ? t('white') : t('black')} · {me.rating}
               </div>
             </div>
           </div>
 
           <div className="text-xs font-bold text-[#9c8467] px-1">VS</div>
 
-          {/* Waiting Opponent Seat */}
           <div className="flex flex-col items-center gap-2 min-w-0">
             <div className="relative w-14 h-14 rounded-full border-2 border-dashed border-[#6d4b2d] bg-[#21150e] flex items-center justify-center">
               <UserRoundSearch className="w-6 h-6 text-[#d4a359] animate-pulse" />
             </div>
             <div className="min-w-0 w-full">
               <div className="text-sm font-semibold text-[#e5b869] truncate">
-                Ждём соперника...
+                {t('waitTitle')}
               </div>
               <div className="text-[11px] text-[#9c8467]">
-                {oppSide === 'white' ? 'Белые' : 'Чёрные'}
+                {oppSide === 'white' ? t('white') : t('black')}
               </div>
             </div>
           </div>
@@ -157,7 +159,7 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
           className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] text-sm font-semibold text-[#fca5a5] transition-colors whitespace-nowrap cursor-pointer"
         >
           <LogOut className="w-4 h-4" />
-          <span>Отменить / Выйти в лобби</span>
+          <span>{t('waitCancelExit')}</span>
         </button>
       </div>
     </div>

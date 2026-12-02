@@ -3,7 +3,7 @@ import {
   getDoc,
   onSnapshot,
   serverTimestamp,
-  setDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   OperationType,
@@ -18,6 +18,7 @@ import {
   serializeBoardThemeForFirestore,
 } from '../game/boardTheme';
 import { BoardThemeConfig } from '../game/types';
+import { createAdminAuditLogPayload } from './adminLogic';
 
 const LOCAL_BOARD_THEME_KEY = 'narde_board_theme_v1';
 
@@ -159,9 +160,23 @@ export async function saveBoardThemeConfig(params: {
   const ref = doc(db, 'config', 'boardTheme');
   const path = 'config/boardTheme';
   const payload = serializeBoardThemeForFirestore(sanitized, effectiveUid);
+  const audit = createAdminAuditLogPayload({
+    action: 'board_theme_update',
+    adminUid: effectiveUid,
+    adminEmail: auth.currentUser?.email ?? null,
+    details: `Обновлён дизайн доски (шаг ${sanitized.checkerStepPercent}%, высота ${sanitized.maxStackHeightPercent}%, размер ${sanitized.checkerSizePercent}%)`,
+    metadata: {
+      checkerStepPercent: sanitized.checkerStepPercent,
+      maxStackHeightPercent: sanitized.maxStackHeightPercent,
+      checkerSizePercent: sanitized.checkerSizePercent,
+      frameColor: sanitized.frameColor,
+      fieldColor: sanitized.fieldColor,
+    },
+  });
 
   try {
-    await setDoc(
+    const batch = writeBatch(db);
+    batch.set(
       ref,
       {
         ...payload,
@@ -170,6 +185,11 @@ export async function saveBoardThemeConfig(params: {
       },
       { merge: true }
     );
+    batch.set(doc(db, 'adminAuditLog', audit.logId), {
+      ...audit,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
     writeLocalBoardTheme(sanitized);
     return {
       ...sanitized,

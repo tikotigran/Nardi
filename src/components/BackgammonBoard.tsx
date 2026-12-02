@@ -13,6 +13,7 @@ import {
 } from '../game/stackLayout';
 import { CheckerPiece } from './CheckerPiece';
 import { DiceTray, DieFace } from './DiceTray';
+import { useI18n } from '../i18n/I18nContext';
 
 interface BackgammonBoardProps {
   state: GameState;
@@ -96,6 +97,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   onExecuteOption,
   onBoardRoll,
 }) => {
+  const { t } = useI18n();
   const resolvedTheme = theme ?? DEFAULT_BOARD_THEME;
   const boardCssVars = useMemo(
     () => deriveBoardSurfaceCssVars(resolvedTheme),
@@ -501,7 +503,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
       {/* Center Label */}
       <span className="text-[9px] font-semibold tracking-widest uppercase text-[#9b7a52] select-none [writing-mode:vertical-rl] rotate-180">
-        БАР
+        {t('boardBarLabel')}
       </span>
 
       {renderBarSlot(boardLayout.bottomBarSide)}
@@ -516,14 +518,13 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   const renderBearOffTray = (side: Player, position: 'top' | 'bottom') => {
     const canBearOffSide = Boolean(bearOffOption && currentPlayer === side);
     const count = borneOff[side];
-    const sideLabel = side === 'white' ? 'Белые' : 'Чёрн.';
+    const sideLabel = side === 'white' ? t('whiteShort') : t('blackShort');
     const countColor = side === 'white' ? 'text-[#f3ead8]' : 'text-[#c7b192]';
     const checkerBarClass =
       side === 'white'
         ? 'bg-gradient-to-r from-[#f8f2e4] via-[#e2d3b8] to-[#c4b08e] border border-[#9d8763]/60'
         : 'bg-gradient-to-r from-[#2e2320] via-[#171210] to-[#0c0908] border border-[#4f3d37]/60';
-    const ariaPrefix =
-      side === 'white' ? 'Сброшенные белые' : 'Сброшенные чёрные';
+    const ariaPrefix = side === 'white' ? t('white') : t('black');
 
     const countEl = (
       <span className={`font-mono-tabular text-[10px] sm:text-xs font-bold ${countColor}`}>
@@ -534,7 +535,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     const labelEl = (
       <span className="text-[9px] sm:text-[10px] font-semibold text-[#9a8265]">
         {canBearOffSide && bearOffOption
-          ? `Сброс +${bearOffOption.totalDieValue}`
+          ? t('boardBearOffN', { n: bearOffOption.totalDieValue })
           : sideLabel}
       </span>
     );
@@ -580,14 +581,13 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   ) => {
     const canBearOffSide = Boolean(bearOffOption && currentPlayer === side);
     const count = borneOff[side];
-    const sideLabel = side === 'white' ? 'Белые' : 'Чёрн.';
+    const sideLabel = side === 'white' ? t('whiteShort') : t('blackShort');
     const countColor = side === 'white' ? 'text-[#f3ead8]' : 'text-[#c7b192]';
     const checkerEdgeClass =
       side === 'white'
         ? 'bg-gradient-to-b from-[#f8f2e4] via-[#e2d3b8] to-[#c4b08e] border border-[#9d8763]/75'
         : 'bg-gradient-to-b from-[#3d302b] via-[#1c1513] to-[#0c0908] border border-[#655048]/75';
-    const ariaPrefix =
-      side === 'white' ? 'Сброшенные белые' : 'Сброшенные чёрные';
+    const ariaPrefix = side === 'white' ? t('white') : t('black');
 
     return (
       <button
@@ -598,9 +598,9 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         }
         data-testid={`bearoff-mobile-${side}`}
         data-tray-position={position}
-        aria-label={`${ariaPrefix}: ${count} из 15${
+        aria-label={`${ariaPrefix}: ${count}/15${
           canBearOffSide && bearOffOption
-            ? ` — нажмите, чтобы сбросить (+${bearOffOption.totalDieValue})`
+            ? ` (+${bearOffOption.totalDieValue})`
             : ''
         }`}
         className={`md:hidden w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2.5 shrink-0 transition-all ${
@@ -623,7 +623,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             }`}
           >
             {canBearOffSide && bearOffOption
-              ? `Сброс +${bearOffOption.totalDieValue}`
+              ? t('boardBearOffN', { n: bearOffOption.totalDieValue })
               : sideLabel}
           </span>
         </span>
@@ -686,7 +686,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-4"
           >
             <div className="px-5 py-3 rounded-xl bg-[#1b110b]/95 border border-[#d4a359] text-[#faf2e4] font-semibold text-sm sm:text-base shadow-2xl">
-              Нет доступных ходов — передача хода
+              {t('boardNoMovesBanner')}
             </div>
           </div>
         )}
@@ -713,8 +713,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   data-testid="board-roll-surface"
                   aria-label={
                     turnPhase === 'opening_roll'
-                      ? 'Нажмите на доску, чтобы бросить кубик для розыгрыша'
-                      : 'Нажмите на доску, чтобы бросить кубики'
+                      ? t('boardClickOpening')
+                      : t('boardClickRoll')
                   }
                   className="absolute inset-0 z-25 flex items-center justify-center bg-transparent hover:bg-black/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e5b869]"
                 >
@@ -722,8 +722,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                     <Dices className="w-4 h-4 text-[#e5b869]" />
                     <span>
                       {turnPhase === 'opening_roll'
-                        ? 'Нажмите на доску, чтобы разыграть ход'
-                        : 'Нажмите на доску, чтобы бросить кубики'}
+                        ? t('boardClickOpening')
+                        : t('boardClickRoll')}
                     </span>
                   </span>
                 </button>
@@ -779,7 +779,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                         />
                       )}
                       <span className="px-2 py-0.5 rounded bg-[#1b1008]/80 text-[10px] font-semibold text-[#ecdcc4] shadow">
-                        {topSide === 'white' ? 'Белые' : 'Чёрные'}
+                        {topSide === 'white' ? t('white') : t('black')}
                       </span>
                     </div>
                   );
@@ -856,7 +856,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                         />
                       )}
                       <span className="px-2 py-0.5 rounded bg-[#1b1008]/80 text-[10px] font-semibold text-[#ecdcc4] shadow">
-                        {bottomSide === 'white' ? 'Белые' : 'Чёрные'}
+                        {bottomSide === 'white' ? t('white') : t('black')}
                       </span>
                     </div>
                   );

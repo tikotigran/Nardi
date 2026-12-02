@@ -8,6 +8,7 @@ import { AdminDiceRollMeta, GameState, Player } from '../game/types';
 
 export interface AdminForcedDiceOptions {
   isAdmin: boolean;
+  stake?: number;
   openingWinnerSide?: Player;
 }
 
@@ -15,6 +16,16 @@ export function assertAdminDiceAccess(isAdmin: boolean): void {
   if (isAdmin !== true) {
     throw new Error(
       'Доступ запрещён: принудительный выбор кубиков доступен только администратору.'
+    );
+  }
+}
+
+export function assertAdminDiceAllowedForStake(stake?: number | null): void {
+  const normalized =
+    typeof stake === 'number' && Number.isFinite(stake) ? stake : 0;
+  if (normalized > 0) {
+    throw new Error(
+      'Управление зарами запрещено на платных столах (ставка > 0).'
     );
   }
 }
@@ -70,6 +81,7 @@ export function applyAdminForcedDiceToBoard(
   options: AdminForcedDiceOptions
 ): GameState {
   assertAdminDiceAccess(options?.isAdmin === true);
+  assertAdminDiceAllowedForStake(options?.stake);
 
   const d1 = validateDieValue(die1);
   const d2 = validateDieValue(die2);

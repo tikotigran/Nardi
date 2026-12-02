@@ -6,13 +6,15 @@ import {
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
   setDoc,
-  updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
+  AdminAuditLogEntry,
   AdminDiceRollMeta,
   AdminUserRecord,
   EconomyConfigDoc,
@@ -22,15 +24,17 @@ import {
   WalletDoc,
   WalletTransactionDoc,
 } from '../game/types';
-import { OperationType, db, handleFirestoreError } from '../firebase';
+import { OperationType, auth, db, handleFirestoreError } from '../firebase';
 import {
   applyAdminForcedDiceToBoard,
   assertAdminDiceAccess,
+  assertAdminDiceAllowedForStake,
   buildAdminDiceRollMeta,
   validateDieValue,
 } from './adminDiceLogic';
 import {
   DEFAULT_ECONOMY_CONFIG,
+  createAdminAuditLogPayload,
   extractAnyTimestampMs,
   isOwnerAdminEmail,
   sanitizeEconomyConfig,
@@ -137,21 +141,40 @@ export async function saveEconomyConfig(params: {
   adminUid: string;
 }): Promise<EconomyConfigDoc> {
   const sanitized = sanitizeEconomyConfig(params.config);
+  const effectiveAdminUid = auth.currentUser?.uid || params.adminUid;
   const ref = doc(db, 'config', 'economy');
   const path = 'config/economy';
-
-  try {
-    await setDoc(ref, {
+  const audit = createAdminAuditLogPayload({
+    action: 'economy_update',
+    adminUid: effectiveAdminUid,
+    adminEmail: auth.currentUser?.email ?? null,
+    details: `Обновлены настройки экономики: рейк ${sanitized.rakePercent}%, демо-старт ${sanitized.initialBalance}, демо-кран +${sanitized.faucetAmount} (<${sanitized.faucetThreshold})`,
+    metadata: {
       rakePercent: sanitized.rakePercent,
       initialBalance: sanitized.initialBalance,
       faucetThreshold: sanitized.faucetThreshold,
       faucetAmount: sanitized.faucetAmount,
-      updatedByUid: params.adminUid,
+    },
+  });
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(ref, {
+      rakePercent: sanitized.rakePercent,
+      initialBalance: sanitized.initialBalance,
+      faucetThreshold: sanitized.faucetThreshold,
+      faucetAmount: sanitized.faucetAmount,
+      updatedByUid: effectiveAdminUid,
       updatedAt: serverTimestamp(),
     });
+    batch.set(doc(db, 'adminAuditLog', audit.logId), {
+      ...audit,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
     return {
       ...sanitized,
-      updatedByUid: params.adminUid,
+      updatedByUid: effectiveAdminUid,
       updatedAtMs: Date.now(),
     };
   } catch (error) {
@@ -164,7 +187,7 @@ export function subscribeToPlatformLedger(
   onError?: (err: Error) => void
 ): () => void {
   const path = 'platformLedger';
-  const q = query(collection(db, path), limit(250));
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(250));
   return onSnapshot(
     q,
     (snap) => {
@@ -187,12 +210,46 @@ export function subscribeToPlatformLedger(
   );
 }
 
+export function subscribeToAdminAuditLog(
+  onUpdate: (entries: AdminAuditLogEntry[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'adminAuditLog';
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs
+        .map((d) => {
+          const data = d.data() as AdminAuditLogEntry;
+          return {
+            ...data,
+            createdAtMs: extractAnyTimestampMs(data.createdAt, data.createdAtMs),
+          };
+        })
+        .sort(
+          (a, b) =>
+            extractAnyTimestampMs(b.createdAt, b.createdAtMs) -
+            extractAnyTimestampMs(a.createdAt, a.createdAtMs)
+        );
+      onUpdate(rows);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
 export function subscribeToAllUsersAdmin(
   onUpdate: (users: AdminUserRecord[]) => void,
   onError?: (err: Error) => void
 ): () => void {
   const path = 'users';
-  const q = query(collection(db, path), limit(300));
+  const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(300));
   return onSnapshot(
     q,
     (snap) => {
@@ -242,7 +299,7 @@ export function subscribeToAllWalletsAdmin(
   onError?: (err: Error) => void
 ): () => void {
   const path = 'wallets';
-  const q = query(collection(db, path), limit(300));
+  const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(300));
   return onSnapshot(
     q,
     (snap) => {
@@ -264,7 +321,7 @@ export function subscribeToAllRoomsAdmin(
   onError?: (err: Error) => void
 ): () => void {
   const path = 'rooms';
-  const q = query(collection(db, path), limit(250));
+  const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(250));
   return onSnapshot(
     q,
     (snap) => {
@@ -292,7 +349,13 @@ export async function fetchPlayerTransactionsAdmin(
 ): Promise<WalletTransactionDoc[]> {
   const path = `wallets/${uid}/transactions`;
   try {
-    const snap = await getDocs(query(collection(db, 'wallets', uid, 'transactions'), limit(100)));
+    const snap = await getDocs(
+      query(
+        collection(db, 'wallets', uid, 'transactions'),
+        orderBy('createdAt', 'desc'),
+        limit(100)
+      )
+    );
     return snap.docs
       .map((d) => d.data() as WalletTransactionDoc)
       .sort(
@@ -321,6 +384,8 @@ export async function adminAdjustPlayerBalance(params: {
 
   const walletPath = `wallets/${params.targetUid}`;
   const walletRef = doc(db, 'wallets', params.targetUid);
+  const adminUid = auth.currentUser?.uid || 'admin';
+  const adminEmail = auth.currentUser?.email ?? null;
 
   try {
     return await runTransaction(db, async (tx) => {
@@ -337,6 +402,19 @@ export async function adminAdjustPlayerBalance(params: {
       }
       const txId = `adm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const txRef = doc(db, 'wallets', params.targetUid, 'transactions', txId);
+      const audit = createAdminAuditLogPayload({
+        action: 'balance_adjust',
+        adminUid,
+        adminEmail,
+        targetUid: params.targetUid,
+        details: `Баланс ${delta > 0 ? `+${delta}` : delta} 🪙 (было ${wallet.balance}, стало ${nextBalance}): ${cleanComment}`,
+        metadata: {
+          delta,
+          previousBalance: wallet.balance,
+          nextBalance,
+          txId,
+        },
+      });
 
       tx.update(walletRef, {
         balance: nextBalance,
@@ -358,6 +436,11 @@ export async function adminAdjustPlayerBalance(params: {
         rakeAmount: 0,
         balanceAfter: nextBalance,
         description: cleanComment,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'adminAuditLog', audit.logId), {
+        ...audit,
         createdAt: serverTimestamp(),
       });
 
@@ -393,14 +476,35 @@ export async function adminSetPlayerBan(params: {
   const cleanReason = params.isBanned
     ? (params.reason ?? '').trim().slice(0, 200) || 'Нарушение правил платформы'
     : null;
+  const adminUid = auth.currentUser?.uid || 'admin';
+  const adminEmail = auth.currentUser?.email ?? null;
+  const audit = createAdminAuditLogPayload({
+    action: params.isBanned ? 'player_ban' : 'player_unban',
+    adminUid,
+    adminEmail,
+    targetUid: params.targetUid,
+    details: params.isBanned
+      ? `Игрок заблокирован: ${cleanReason}`
+      : 'Блокировка игрока снята',
+    metadata: {
+      isBanned: params.isBanned,
+      reason: cleanReason,
+    },
+  });
 
   try {
-    await updateDoc(ref, {
+    const batch = writeBatch(db);
+    batch.update(ref, {
       isBanned: params.isBanned,
       bannedReason: cleanReason,
       bannedAt: params.isBanned ? serverTimestamp() : null,
       updatedAt: serverTimestamp(),
     });
+    batch.set(doc(db, 'adminAuditLog', audit.logId), {
+      ...audit,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -412,43 +516,10 @@ export async function adminForceCloseRoom(roomCode: string): Promise<{
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
+  const adminUid = auth.currentUser?.uid || 'admin';
+  const adminEmail = auth.currentUser?.email ?? null;
 
   try {
-    const initialSnap = await getDoc(roomRef);
-    if (!initialSnap.exists()) {
-      throw new Error('Комната не найдена или уже удалена.');
-    }
-
-    const initialData = initialSnap.data() as FirestoreRoomDoc;
-    if (
-      initialData.status === 'abandoned' ||
-      initialData.status === 'cancelled' ||
-      initialData.status === 'match_over'
-    ) {
-      return { refundedStake: false };
-    }
-
-    const initialStake =
-      typeof initialData.stake === 'number' && Number.isFinite(initialData.stake)
-        ? Math.max(0, Math.floor(initialData.stake))
-        : 0;
-
-    // Free tables: skip wallet transactions completely and close room directly
-    if (initialStake <= 0) {
-      await updateDoc(roomRef, {
-        status: 'cancelled',
-        closedByAdmin: true,
-        payoutSettled: false,
-        turnDeadline: null,
-        turnStartedAt: null,
-        turnStartedAtMs: null,
-        endedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      return { refundedStake: false };
-    }
-
-    // Paid tables: atomically refund frozen stakes (where locked) and close room
     let refundedAny = false;
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(roomRef);
@@ -569,6 +640,23 @@ export async function adminForceCloseRoom(roomCode: string): Promise<{
           createdAt: serverTimestamp(),
         });
       }
+
+      const audit = createAdminAuditLogPayload({
+        action: 'room_force_close',
+        adminUid,
+        adminEmail,
+        roomCode: cleanCode,
+        details: `Принудительное закрытие стола ${cleanCode} (ставка ${stake} 🪙, возврат: ${refundedAny ? 'да' : 'нет'})`,
+        metadata: {
+          previousStatus: existing.status,
+          stake,
+          refundedStake: refundedAny,
+        },
+      });
+      tx.set(doc(db, 'adminAuditLog', audit.logId), {
+        ...audit,
+        createdAt: serverTimestamp(),
+      });
     });
 
     return { refundedStake: refundedAny };
@@ -621,6 +709,8 @@ export async function adminForceRoomDice(params: {
   const cleanCode = normalizeRoomCode(params.roomCode);
   const roomPath = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
+  const effectiveAdminUid = auth.currentUser?.uid || params.adminUid;
+  const adminEmail = auth.currentUser?.email ?? null;
 
   try {
     return await runTransaction(db, async (tx) => {
@@ -636,13 +726,16 @@ export async function adminForceRoomDice(params: {
         );
       }
 
+      assertAdminDiceAllowedForStake(existing.stake ?? 0);
+
       const nextBoard = applyAdminForcedDiceToBoard(existing.boardState, d1, d2, {
         isAdmin: params.isAdmin,
+        stake: existing.stake ?? 0,
         openingWinnerSide: params.openingWinnerSide,
       });
 
       const nowMs = Date.now();
-      const meta = buildAdminDiceRollMeta(d1, d2, params.adminUid, nowMs);
+      const meta = buildAdminDiceRollMeta(d1, d2, effectiveAdminUid, nowMs);
       const turnDurationSec =
         typeof existing.turnDurationSec === 'number' &&
         Number.isFinite(existing.turnDurationSec) &&
@@ -660,7 +753,27 @@ export async function adminForceRoomDice(params: {
         updatedAt: serverTimestamp(),
       };
 
+      const audit = createAdminAuditLogPayload({
+        action: 'force_dice',
+        adminUid: effectiveAdminUid,
+        adminEmail,
+        roomCode: cleanCode,
+        details: `Выставлены кубики [${d1}, ${d2}] за бесплатным столом ${cleanCode} (${nextBoard.currentPlayer})`,
+        metadata: {
+          dice: [d1, d2],
+          isDouble: d1 === d2,
+          activePlayer: nextBoard.currentPlayer,
+          turnNumber: nextBoard.turnNumber,
+        },
+        nowMs,
+      });
+
       tx.update(roomRef, payload);
+      tx.set(doc(db, 'adminAuditLog', audit.logId), {
+        ...audit,
+        createdAt: serverTimestamp(),
+      });
+
       return {
         boardState: nextBoard,
         adminDiceRoll: meta,
@@ -670,6 +783,7 @@ export async function adminForceRoomDice(params: {
     if (
       error instanceof Error &&
       (error.message.includes('Доступ запрещён') ||
+        error.message.includes('платных столах') ||
         error.message.includes('Комната') ||
         error.message.includes('активного матча') ||
         error.message.includes('Раунд уже завершён') ||

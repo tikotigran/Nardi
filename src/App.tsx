@@ -43,7 +43,11 @@ import {
 } from './game/rules';
 import {
   AIDifficulty,
+  AppLanguage,
   BoardThemeConfig,
+  CashierDepositMethod,
+  CashierSettlementRail,
+  DepositRequestDoc,
   EconomyConfigDoc,
   GameConfig,
   GameMode,
@@ -51,6 +55,8 @@ import {
   LobbyTransportKind,
   MoveOption,
   MoveStep,
+  PayoutDestinationType,
+  PayoutRequestDoc,
   Player,
   PlayerProfile,
   RoomState,
@@ -108,6 +114,7 @@ import {
 import {
   applyAdminForcedDiceToBoard,
   assertAdminDiceAccess,
+  assertAdminDiceAllowedForStake,
 } from './services/adminDiceLogic';
 import { DEFAULT_ECONOMY_CONFIG } from './services/adminLogic';
 import {
@@ -120,6 +127,13 @@ import {
   subscribeToBoardTheme,
 } from './services/boardThemeService';
 import { computePaidTimerDisplay } from './services/walletLogic';
+import { useI18n } from './i18n/I18nContext';
+import {
+  submitDepositRequest,
+  submitWithdrawalRequest,
+  subscribeToUserDeposits,
+  subscribeToUserPayouts,
+} from './services/cashierService';
 import {
   claimTestFaucet,
   createInitialWalletDoc,
@@ -141,6 +155,7 @@ function getInitialRoomParam(): string {
 }
 
 export default function App() {
+  const { t, syncProfileLanguage } = useI18n();
   const initialRoomParam = useMemo(() => getInitialRoomParam(), []);
 
   const [profile, setProfile] = useState<PlayerProfile>(() =>
@@ -222,6 +237,8 @@ export default function App() {
     createInitialWalletDoc(currentActorId)
   );
   const [walletTxs, setWalletTxs] = useState<WalletTransactionDoc[]>([]);
+  const [depositRequests, setDepositRequests] = useState<DepositRequestDoc[]>([]);
+  const [payoutRequests, setPayoutRequests] = useState<PayoutRequestDoc[]>([]);
 
   const timersRef = useRef<number[]>([]);
   const aiRunningTurnRef = useRef<number | null>(null);
@@ -316,6 +333,7 @@ export default function App() {
           if (cloudProfile) {
             savePlayerProfile(cloudProfile);
             setProfile(cloudProfile);
+            syncProfileLanguage(cloudProfile.preferredLanguage);
             void saveCloudUserProfile(user.uid, cloudProfile, {
               email: user.email,
               touchLogin: true,
@@ -332,6 +350,7 @@ export default function App() {
             if (!active) return;
             savePlayerProfile(saved);
             setProfile(saved);
+            syncProfileLanguage(saved.preferredLanguage);
           }
         })
         .catch((err) => {
@@ -349,7 +368,7 @@ export default function App() {
       window.clearTimeout(fallbackTimer);
       unsub();
     };
-  }, []);
+  }, [syncProfileLanguage]);
 
   // Subscribe to global platform economy config (rake %, initial bonus, faucet)
   useEffect(() => {
@@ -400,10 +419,34 @@ export default function App() {
       }
     );
 
+    const unsubDeposits = subscribeToUserDeposits(
+      lobbyTransport,
+      currentActorId,
+      (rows) => {
+        if (active) setDepositRequests(rows);
+      },
+      (err) => {
+        console.error('Deposit requests error:', err);
+      }
+    );
+
+    const unsubPayouts = subscribeToUserPayouts(
+      lobbyTransport,
+      currentActorId,
+      (rows) => {
+        if (active) setPayoutRequests(rows);
+      },
+      (err) => {
+        console.error('Payout requests error:', err);
+      }
+    );
+
     return () => {
       active = false;
       unsubWallet();
       unsubTxs();
+      unsubDeposits();
+      unsubPayouts();
     };
   }, [authLoading, currentActorId, economyConfig, lobbyTransport]);
 
@@ -822,18 +865,12 @@ export default function App() {
       const myWonMatch = room.scores[mySide] >= room.scores[oppSide];
       const wonByMars =
         myWonMatch && room.lastRoundResult.rank === 'mars';
-      setProfile((prev) => {
-        const updated = recordMatchOutcome(prev, {
+      setProfile((prev) =>
+        recordMatchOutcome(prev, {
           won: myWonMatch,
           wonByMars,
-        });
-        if (authUser) {
-          void saveCloudUserProfile(authUser.uid, updated).catch((err) => {
-            console.error('Failed to sync match stats to cloud profile:', err);
-          });
-        }
-        return updated;
-      });
+        })
+      );
     }
   }, [
     authUser,
@@ -990,6 +1027,7 @@ export default function App() {
       if (existingCloud) {
         savePlayerProfile(existingCloud);
         setProfile(existingCloud);
+        syncProfileLanguage(existingCloud.preferredLanguage);
         void saveCloudUserProfile(user.uid, existingCloud, {
           email: user.email,
           touchLogin: true,
@@ -1005,6 +1043,7 @@ export default function App() {
         });
         savePlayerProfile(saved);
         setProfile(saved);
+        syncProfileLanguage(saved.preferredLanguage);
       }
       setCloudProfileLoaded(true);
       setGuestEntered(false);
@@ -1020,7 +1059,7 @@ export default function App() {
       isSigningInRef.current = false;
       setRegBusy(false);
     }
-  }, []);
+  }, [syncProfileLanguage]);
 
   const handleSignInGoogle = useCallback(async () => {
     await authenticateWithGoogle(false);
@@ -1108,6 +1147,44 @@ export default function App() {
     );
     setWallet(updated);
   }, [currentActorId, economyConfig, lobbyTransport]);
+
+  const handleSubmitDeposit = useCallback(
+    async (params: {
+      amountCoins: number;
+      method: CashierDepositMethod;
+      settlementRail: CashierSettlementRail;
+    }) => {
+      return submitDepositRequest({
+        transport: lobbyTransport,
+        uid: currentActorId,
+        playerName: profileRef.current.name,
+        playerEmail: authUser?.email ?? profileRef.current.email ?? null,
+        amountCoins: params.amountCoins,
+        method: params.method,
+        settlementRail: params.settlementRail,
+      });
+    },
+    [authUser?.email, currentActorId, lobbyTransport]
+  );
+
+  const handleSubmitWithdraw = useCallback(
+    async (params: {
+      amountCoins: number;
+      destinationType: PayoutDestinationType;
+      destination: string;
+    }) => {
+      return submitWithdrawalRequest({
+        transport: lobbyTransport,
+        uid: currentActorId,
+        playerName: profileRef.current.name,
+        playerEmail: authUser?.email ?? profileRef.current.email ?? null,
+        amountCoins: params.amountCoins,
+        destinationType: params.destinationType,
+        destination: params.destination,
+      });
+    },
+    [authUser?.email, currentActorId, lobbyTransport]
+  );
 
   const handleCreateLobbyTable = useCallback(
     async (params: {
@@ -1447,6 +1524,25 @@ export default function App() {
     [authUser]
   );
 
+  const handleLanguageChange = useCallback(
+    (nextLang: AppLanguage) => {
+      const nextProfile: PlayerProfile = {
+        ...profileRef.current,
+        preferredLanguage: nextLang,
+      };
+      savePlayerProfile(nextProfile);
+      setProfile(nextProfile);
+      if (authUser) {
+        void saveCloudUserProfile(authUser.uid, nextProfile, {
+          email: authUser.email,
+        }).catch((err) => {
+          console.error('Failed to sync preferred language:', err);
+        });
+      }
+    },
+    [authUser]
+  );
+
   const playSoundForOption = useCallback(
     (option: MoveOption, nextWin: boolean) => {
       if (nextWin) {
@@ -1539,14 +1635,19 @@ export default function App() {
     scheduleTimer,
   ]);
 
-  // Close admin dice popover whenever admin status or active match state changes
+  // Close admin dice popover whenever admin status, paid-table state, or active match state changes
   useEffect(() => {
-    if (!isAdmin || screen !== 'playing' || room.status !== 'playing') {
+    if (
+      !isAdmin ||
+      screen !== 'playing' ||
+      room.status !== 'playing' ||
+      (room.stake ?? 0) > 0
+    ) {
       setAdminDiceOpen(false);
       setAdminDiceError(null);
       setAdminDiceNotice(null);
     }
-  }, [isAdmin, room.status, screen]);
+  }, [isAdmin, room.stake, room.status, screen]);
 
   const handleAdminForceDice = useCallback(
     async (die1: number, die2: number, openingWinnerSide?: Player) => {
@@ -1562,6 +1663,7 @@ export default function App() {
 
       try {
         assertAdminDiceAccess(isAdmin);
+        assertAdminDiceAllowedForStake(currentRoom.stake ?? 0);
       } catch (err) {
         setAdminDiceError(
           err instanceof Error ? err.message : 'Доступ запрещён.'
@@ -1613,7 +1715,7 @@ export default function App() {
           currentRoom.boardState,
           die1,
           die2,
-          { isAdmin, openingWinnerSide }
+          { isAdmin, stake: currentRoom.stake ?? 0, openingWinnerSide }
         );
         setDiceRolling(true);
         playDiceRollSound(mutedRef.current);
@@ -1948,20 +2050,23 @@ export default function App() {
 
   const turnStatusMessage = useMemo(() => {
     if (room.status === 'lobby') {
-      return 'Ожидание соперника за столом…';
+      return t('turnWaitOpp');
     }
     if (room.status === 'abandoned' || room.status === 'cancelled') {
       return room.status === 'cancelled'
-        ? 'Стол закрыт администратором'
-        : 'Соперник покинул игру';
+        ? t('turnAdminClosed')
+        : t('turnOppLeft');
     }
     if (room.status === 'round_over' || room.status === 'match_over') {
-      return 'Партия завершена';
+      return t('turnMatchDone');
     }
     if (gameState.turnPhase === 'opening_roll') {
       const opening = gameState.openingRoll;
       if (opening?.isTie) {
-        return `Ничья (${opening.whiteDie} : ${opening.blackDie}) — повторный переброс…`;
+        return t('turnTie', {
+          w: opening.whiteDie ?? '—',
+          b: opening.blackDie ?? '—',
+        });
       }
       if (room.opponent === 'online') {
         const myDie =
@@ -1969,15 +2074,13 @@ export default function App() {
             ? opening?.whiteDie ?? null
             : opening?.blackDie ?? null;
         if (myDie !== null) {
-          return `Ваш кубик: ${myDie} · Ждём бросок соперника…`;
+          return t('turnOpeningYourDie', { die: myDie });
         }
-        return 'Розыгрыш права первого хода — бросьте 1 кубик';
+        return t('turnOpeningSingle');
       }
-      return autoRoll
-        ? 'Авторозыгрыш первого хода…'
-        : 'Розыгрыш права первого хода — бросьте по 1 кубику';
+      return autoRoll ? t('turnOpeningAuto') : t('turnOpeningPair');
     }
-    if (gameState.turnPhase === 'no_moves') return 'Нет доступных ходов';
+    if (gameState.turnPhase === 'no_moves') return t('turnNoMoves');
     if (isAITurn) {
       if (gameState.turnNumber === 1 && gameState.openingRoll) {
         const aiDie =
@@ -1988,38 +2091,40 @@ export default function App() {
           aiSide === 'black'
             ? gameState.openingRoll.whiteDie
             : gameState.openingRoll.blackDie;
-        return `Соперник выиграл розыгрыш (${aiDie} > ${humanDie}) — ходит…`;
+        return t('turnAiWonOpening', {
+          ai: aiDie ?? '—',
+          human: humanDie ?? '—',
+        });
       }
-      return 'Соперник думает…';
+      return t('turnAiThinking');
     }
     if (isOnlineOpponentTurn) {
       if (gameState.turnNumber === 1 && gameState.openingRoll) {
-        return 'Соперник выиграл розыгрыш — его ход…';
+        return t('turnOppWonOpening');
       }
-      return 'Ход соперника…';
+      return t('turnOppTurn');
     }
     if (gameState.turnPhase === 'waiting_roll') {
-      return autoRoll
-        ? 'Автобросок кубиков…'
-        : 'Бросьте кубики или нажмите на доску';
+      return autoRoll ? t('turnAutoRoll') : t('turnRollOrClick');
     }
     if (gameState.bar[gameState.currentPlayer] > 0) {
-      return 'Выведите шашку с центрального бара';
+      return t('turnBarFirst');
     }
     if (selectedSource !== null) {
-      return 'Выберите подсвеченный пункт назначения';
+      return t('turnPickDest');
     }
     if (
       gameState.turnNumber === 1 &&
       gameState.openingRoll &&
       gameState.undoStack.length === 0
     ) {
-      const w = gameState.openingRoll.whiteDie;
-      const b = gameState.openingRoll.blackDie;
-      const winnerLabel = gameState.currentPlayer === 'white' ? 'Белые' : 'Чёрные';
-      return `Розыгрыш ${w} : ${b} — начинают ${winnerLabel}. Выберите шашку`;
+      const w = gameState.openingRoll.whiteDie ?? '—';
+      const b = gameState.openingRoll.blackDie ?? '—';
+      const winnerLabel =
+        gameState.currentPlayer === 'white' ? t('white') : t('black');
+      return t('turnOpeningResultPick', { w, b, winner: winnerLabel });
     }
-    return 'Выберите подсвеченную шашку для хода';
+    return t('turnPickChecker');
   }, [
     aiSide,
     autoRoll,
@@ -2030,6 +2135,7 @@ export default function App() {
     room.opponent,
     room.status,
     selectedSource,
+    t,
   ]);
 
   return (
@@ -2046,6 +2152,7 @@ export default function App() {
           authError={authError}
           busy={regBusy}
           inviteRoomCode={initialRoomParam || undefined}
+          onLanguageChange={handleLanguageChange}
           onRegisterGoogle={handleRegisterGoogle}
           onSignInGoogle={handleSignInGoogle}
           onContinueAsGuest={handleContinueAsGuest}
@@ -2057,24 +2164,32 @@ export default function App() {
           economyConfig={economyConfig}
           boardTheme={boardTheme}
           isFirebase={firebaseEnabled}
+          onLanguageChange={handleLanguageChange}
           onBoardThemeUpdated={setBoardTheme}
           onBackToLobby={() => setScreen('lobby')}
         />
       ) : screen === 'account' ? (
         <AccountPage
+          uid={currentActorId}
           profile={profile}
           wallet={wallet}
           transactions={walletTxs}
+          depositRequests={depositRequests}
+          payoutRequests={payoutRequests}
           initialTab={accountInitialTab}
           authUser={authUser}
           authError={authError}
           isAdmin={isAdmin}
+          isRealAccount={lobbyTransport === 'firebase'}
           economyConfig={economyConfig}
           busy={regBusy}
           onBack={() => setScreen('lobby')}
           onOpenAdmin={() => setScreen('admin')}
           onSaveProfile={handleSaveProfile}
+          onLanguageChange={handleLanguageChange}
           onClaimFaucet={handleClaimFaucet}
+          onSubmitDeposit={handleSubmitDeposit}
+          onSubmitWithdraw={handleSubmitWithdraw}
           onRegisterGoogle={handleRegisterGoogle}
           onSignInGoogle={handleSignInGoogle}
           onSignOutGoogle={handleSignOutGoogle}
@@ -2095,6 +2210,7 @@ export default function App() {
           error={onlineError}
           nowMs={nowMs}
           defaultConfig={lobbyConfig}
+          onLanguageChange={handleLanguageChange}
           onOpenAccount={() => {
             setAccountInitialTab('profile');
             setScreen('account');
@@ -2177,10 +2293,11 @@ export default function App() {
                   className="lg:hidden inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#4a311f] bg-[#261911] hover:bg-[#332217] disabled:opacity-40 text-[#ebdec9] font-semibold text-xs transition-colors whitespace-nowrap"
                 >
                   <Undo2 className="w-3.5 h-3.5" />
-                  <span>Отменить</span>
+                  <span>{t('boardUndoShort')}</span>
                 </button>
 
                 {isAdmin === true &&
+                  (room.stake ?? 0) <= 0 &&
                   room.status === 'playing' &&
                   gameState.turnPhase !== 'game_over' &&
                   !gameState.winInfo && (
@@ -2197,7 +2314,7 @@ export default function App() {
                       }`}
                     >
                       <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                      <span>Зары (Админ)</span>
+                      <span>{t('boardAdminDiceBtn')}</span>
                     </button>
                   )}
 
@@ -2211,8 +2328,8 @@ export default function App() {
                   <Dices className="w-4 h-4" />
                   <span>
                     {gameState.turnPhase === 'opening_roll'
-                      ? 'Бросить кубик'
-                      : 'Бросить кубики'}
+                      ? t('boardRollBtnOpening')
+                      : t('boardRollBtnNormal')}
                   </span>
                 </button>
               </div>
@@ -2221,6 +2338,7 @@ export default function App() {
             <DraggableFloatingWindow
               isOpen={
                 isAdmin === true &&
+                (room.stake ?? 0) <= 0 &&
                 adminDiceOpen &&
                 room.status === 'playing' &&
                 gameState.turnPhase !== 'game_over' &&
@@ -2234,6 +2352,7 @@ export default function App() {
               {({ dragHandleProps, isDragging, isFloating }) => (
                 <AdminDiceControlPanel
                   isAdmin={isAdmin}
+                  stake={room.stake ?? 0}
                   boardState={gameState}
                   roomStatus={room.status}
                   compact
@@ -2268,6 +2387,7 @@ export default function App() {
       <ProfileModal
         open={profileOpen}
         profile={profile}
+        onLanguageChange={handleLanguageChange}
         onSave={handleSaveProfile}
         onClose={() => setProfileOpen(false)}
       />

@@ -9,6 +9,7 @@ import {
   OWNER_ADMIN_EMAIL,
   STALE_ROOM_INACTIVITY_MS,
   computePlatformKpis,
+  createAdminAuditLogPayload,
   filterAndSortAdminPlayers,
   isAdminRoomStale,
   isOwnerAdminEmail,
@@ -244,4 +245,27 @@ test('isAdminRoomStale flags waiting/playing rooms inactive >30 min and excludes
   assert.equal(kpis.activePlayingTablesCount, 1);
   assert.equal(kpis.staleTablesCount, 2);
   assert.equal(kpis.activePlayersCount, 2);
+});
+
+test('createAdminAuditLogPayload builds sanitized audit record matching Firestore rules constraints', () => {
+  const longDetails = 'x'.repeat(300);
+  const entry = createAdminAuditLogPayload({
+    action: 'balance_adjust',
+    adminUid: 'admin_123',
+    adminEmail: 'garagerennes35@gmail.com',
+    targetUid: 'player_456',
+    roomCode: ' nrd-abc1 ',
+    details: longDetails,
+    metadata: { delta: 500 },
+    nowMs: 1_700_000_000_000,
+  });
+
+  assert.ok(entry.logId.startsWith('adm_log_1700000000000_'));
+  assert.equal(entry.action, 'balance_adjust');
+  assert.equal(entry.adminUid, 'admin_123');
+  assert.equal(entry.adminEmail, 'garagerennes35@gmail.com');
+  assert.equal(entry.targetUid, 'player_456');
+  assert.equal(entry.roomCode, 'NRD-ABC1');
+  assert.equal(entry.details.length, 240);
+  assert.deepEqual(entry.metadata, { delta: 500 });
 });

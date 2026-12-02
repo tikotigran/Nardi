@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   BookOpen,
+  ChevronDown,
   Coins,
   Cpu,
   Globe,
@@ -11,13 +12,14 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
-  UserCog,
+  User as UserIcon,
   Users,
   Wallet,
   X,
 } from 'lucide-react';
 import {
   AIDifficulty,
+  AppLanguage,
   EconomyConfigDoc,
   GameConfig,
   GameMode,
@@ -29,6 +31,7 @@ import {
   TargetScore,
   WalletDoc,
 } from '../game/types';
+import { useI18n } from '../i18n/I18nContext';
 import { OnlineTableDoc, filterOpenTablesByMode } from '../services/lobbyService';
 import {
   DEFAULT_RAKE_PERCENT,
@@ -38,6 +41,7 @@ import {
   normalizeStake,
 } from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface OnlineLobbyScreenProps {
   profile: PlayerProfile;
@@ -54,6 +58,7 @@ interface OnlineLobbyScreenProps {
   error: string | null;
   nowMs?: number;
   defaultConfig: GameConfig;
+  onLanguageChange?: (lang: AppLanguage) => void;
   onOpenAccount: () => void;
   onOpenWallet: () => void;
   onOpenAdmin?: () => void;
@@ -78,29 +83,6 @@ interface OnlineLobbyScreenProps {
   onJoinTable: (tableId: string) => Promise<void>;
 }
 
-const TARGET_OPTIONS: { value: TargetScore; label: string }[] = [
-  { value: 1, label: '1 игра' },
-  { value: 3, label: 'До 3' },
-  { value: 5, label: 'До 5' },
-];
-
-const COLOR_OPTIONS: { value: TableColorChoice; label: string }[] = [
-  { value: 'auto', label: 'Авто' },
-  { value: 'white', label: 'Белые' },
-  { value: 'black', label: 'Чёрные' },
-];
-
-const AI_DIFFICULTY_OPTIONS: { value: AIDifficulty; label: string }[] = [
-  { value: 'easy', label: 'Лёгкий' },
-  { value: 'medium', label: 'Средний' },
-  { value: 'hard', label: 'Высокий' },
-];
-
-function getFormatLabel(targetScore: TargetScore): string {
-  if (targetScore === 1) return '1 игра';
-  return `До ${targetScore}`;
-}
-
 export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   profile,
   wallet,
@@ -116,6 +98,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   error,
   nowMs,
   defaultConfig,
+  onLanguageChange,
   onOpenAccount,
   onOpenWallet,
   onOpenAdmin,
@@ -127,10 +110,39 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   onStartBotMatch,
   onJoinTable,
 }) => {
+  const { t } = useI18n();
   const [filter, setFilter] = useState<LobbyModeFilter>('all');
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const [setupTargetKind, setSetupTargetKind] = useState<'online' | 'ai' | null>(
     null
   );
+
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (
+        profileMenuRef.current &&
+        !profileMenuRef.current.contains(e.target as Node)
+      ) {
+        setProfileMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setProfileMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [profileMenuOpen]);
 
   const [newMode, setNewMode] = useState<GameMode>(defaultConfig.mode);
   const [newTarget, setNewTarget] = useState<TargetScore>(
@@ -144,6 +156,29 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     defaultConfig.aiDifficulty
   );
   const [newStake, setNewStake] = useState<number>(0);
+
+  const targetOptions: { value: TargetScore; label: string }[] = [
+    { value: 1, label: t('lobbyFormat1Game') },
+    { value: 3, label: t('lobbyFormatToN', { n: 3 }) },
+    { value: 5, label: t('lobbyFormatToN', { n: 5 }) },
+  ];
+
+  const colorOptions: { value: TableColorChoice; label: string }[] = [
+    { value: 'auto', label: t('colorAuto') },
+    { value: 'white', label: t('white') },
+    { value: 'black', label: t('black') },
+  ];
+
+  const aiDifficultyOptions: { value: AIDifficulty; label: string }[] = [
+    { value: 'easy', label: t('aiEasy') },
+    { value: 'medium', label: t('aiMedium') },
+    { value: 'hard', label: t('aiHard') },
+  ];
+
+  const getFormatLabel = (targetScore: TargetScore): string =>
+    targetScore === 1
+      ? t('lobbyFormat1Game')
+      : t('lobbyFormatToN', { n: targetScore });
 
   const visibleTables = useMemo(
     () => filterOpenTablesByMode(tables, filter, nowMs ?? Date.now()),
@@ -200,16 +235,16 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
 
   return (
     <main
-      className="min-h-screen w-full wood-table-bg px-4 py-5 sm:px-8 sm:py-7 flex flex-col"
+      className="min-h-screen w-full wood-table-bg px-3 py-4 sm:px-8 sm:py-7 flex flex-col"
       data-testid="online-lobby-screen"
     >
-      <div className="max-w-5xl w-full mx-auto flex-1 flex flex-col gap-5">
-        {/* Top Bar (3 zones: Brand — Nav/Cabinet — Primary CTA) */}
-        <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 px-4 py-3 sm:px-5 shadow-lg">
-          <div className="flex items-center gap-3 min-w-0 shrink-0">
+      <div className="max-w-6xl w-full mx-auto flex-1 flex flex-col gap-4 sm:gap-5">
+        {/* Minimalist Single-Row Top Bar: Brand left, Balance + Profile Menu right */}
+        <header className="flex items-center justify-between gap-2 sm:gap-4 rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 px-2.5 py-2 sm:px-5 sm:py-3 shadow-lg">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             <svg
               viewBox="0 0 56 56"
-              className="w-9 h-9 shrink-0"
+              className="w-7 h-7 sm:w-9 sm:h-9 shrink-0"
               aria-hidden="true"
             >
               <rect
@@ -241,181 +276,270 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 strokeWidth="1.2"
               />
             </svg>
-            <h1 className="font-display text-xl sm:text-2xl font-bold text-[#faf2e4] whitespace-nowrap">
-              НАРДЫ
+            <h1 className="font-display text-sm sm:text-xl font-bold text-[#faf2e4] whitespace-nowrap truncate">
+              {t('nardeUpper')}
             </h1>
           </div>
 
-          <nav className="flex items-center gap-2 sm:gap-3 flex-wrap">
-            <button
-              type="button"
-              onClick={onOpenRules}
-              data-testid="lobby-rules-btn"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#4b3320] bg-[#22170f] hover:bg-[#2d1e13] text-xs font-semibold text-[#ecdcc4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <BookOpen className="w-3.5 h-3.5 text-[#d4a359]" />
-              <span>Правила</span>
-            </button>
-
+          <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onOpenWallet}
               data-testid="lobby-wallet-btn"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#5f4124] bg-[#261a10] hover:bg-[#332215] text-xs font-bold text-[#f3d48c] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label={t('lobbyMenuCashier')}
+              title={t('lobbyMenuCashier')}
+              className="inline-flex items-center gap-1.5 sm:gap-2 h-9 sm:h-10 pl-2.5 pr-1.5 sm:pl-3 sm:pr-2 rounded-xl border border-[#5f4124] bg-[#261a10] hover:bg-[#332215] text-[11px] sm:text-sm font-bold text-[#f3d48c] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Wallet className="w-3.5 h-3.5 text-[#e5b869]" />
               <span className="font-mono-tabular" data-testid="lobby-wallet-balance">
                 {formatCoins(wallet.balance)}
               </span>
-              <span className="hidden lg:inline text-[11px] font-semibold text-[#bfa98a]">
-                · Кошелёк
+              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-[#d4a359]/20 text-[#e5b869]">
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               </span>
             </button>
 
-            <button
-              type="button"
-              onClick={onOpenAccount}
-              data-testid="lobby-account-shortcut-btn"
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[#4b3320] bg-[#22170f] hover:bg-[#2d1e13] text-xs font-semibold text-[#ecdcc4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <AvatarDisplay
-                avatar={profile.avatar}
-                name={profile.name}
-                size="sm"
-              />
-              <span className="max-w-[110px] truncate">{profile.name}</span>
-              <span className="hidden sm:inline text-[#bfa98a] font-mono-tabular">
-                · {profile.rating}
-              </span>
-              <UserCog className="w-3.5 h-3.5 text-[#d4a359]" />
-              <span className="hidden md:inline text-[#e5b869]">Кабинет</span>
-            </button>
-
-            {isAdmin && onOpenAdmin && (
+            <div className="relative" ref={profileMenuRef}>
               <button
                 type="button"
-                onClick={onOpenAdmin}
-                data-testid="admin-panel-btn"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#72512f] bg-[#2c1d11] hover:bg-[#3a2617] text-xs font-bold text-[#e5b869] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => setProfileMenuOpen((open) => !open)}
+                data-testid="lobby-profile-menu-btn"
+                aria-haspopup="menu"
+                aria-expanded={profileMenuOpen}
+                className={`inline-flex items-center gap-1.5 sm:gap-2 h-9 sm:h-10 pl-1 pr-2 sm:pl-1.5 sm:pr-3 rounded-xl border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  profileMenuOpen
+                    ? 'border-[#d4a359] bg-[#2e1f14] text-[#faf2e4]'
+                    : 'border-[#4b3320] bg-[#22170f] hover:bg-[#2d1e13] text-[#ecdcc4]'
+                }`}
               >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Админ-панель</span>
+                <AvatarDisplay
+                  avatar={profile.avatar}
+                  name={profile.name}
+                  size="sm"
+                  className="!w-7 !h-7 sm:!w-8 sm:!h-8"
+                />
+                <span className="max-w-[60px] sm:max-w-[140px] truncate text-xs sm:text-sm font-semibold">
+                  {profile.name}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-[#bfa98a] shrink-0 transition-transform duration-150 ${
+                    profileMenuOpen ? 'rotate-180 text-[#e5b869]' : ''
+                  }`}
+                  aria-hidden="true"
+                />
               </button>
-            )}
 
-            {authUser ? (
-              <button
-                type="button"
-                onClick={() => void onSignOutGoogle()}
-                data-testid="lobby-logout-btn"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] text-xs font-semibold text-[#fca5a5] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Выйти</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onOpenAuth}
-                data-testid="lobby-google-signin-btn"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#72512f] bg-[#2e1f14] hover:bg-[#3c291b] text-xs font-semibold text-[#f5d597] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>Войти</span>
-              </button>
-            )}
-          </nav>
+              {profileMenuOpen && (
+                <div
+                  role="menu"
+                  data-testid="lobby-profile-menu"
+                  aria-label={profile.name}
+                  className="absolute right-0 top-[calc(100%+8px)] z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-[#563a23] bg-[#1a110b] shadow-[0_18px_48px_rgba(0,0,0,0.7)] py-1.5"
+                >
+                  {/* 1. Account / Profile */}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      onOpenAccount();
+                    }}
+                    data-testid="lobby-account-shortcut-btn"
+                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-[#faf2e4] hover:bg-[#2a1c12] transition-colors cursor-pointer"
+                  >
+                    <UserIcon className="w-4 h-4 text-[#d4a359] shrink-0" />
+                    <span className="truncate">{t('lobbyMenuProfile')}</span>
+                  </button>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => openSetupModal('ai')}
-              data-testid="open-bot-match-btn"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#624328] bg-[#2b1c12] hover:bg-[#3a2618] disabled:opacity-50 text-xs sm:text-sm font-semibold text-[#faf2e4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Cpu className="w-4 h-4 text-[#d4a359]" />
-              <span>Играть с ботом</span>
-            </button>
+                  {/* 2. Cashier */}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      onOpenWallet();
+                    }}
+                    data-testid="lobby-menu-cashier-btn"
+                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-[#faf2e4] hover:bg-[#2a1c12] transition-colors cursor-pointer"
+                  >
+                    <Wallet className="w-4 h-4 text-[#4ade80] shrink-0" />
+                    <span className="truncate">{t('lobbyMenuCashier')}</span>
+                  </button>
 
-            <button
-              type="button"
-              disabled={busy || isBanned}
-              onClick={() => openSetupModal('online')}
-              data-testid="open-create-table-btn"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs sm:text-sm font-bold text-[#1a1008] shadow-[0_8px_22px_rgba(212,163,89,0.24)] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Создать стол</span>
-            </button>
+                  {/* 3. Language Switcher */}
+                  <div className="my-1 px-3.5 py-2.5 border-y border-[#2d1e13] flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0 text-xs font-semibold text-[#cbb699]">
+                      <Globe className="w-3.5 h-3.5 text-[#d4a359] shrink-0" />
+                      <span className="truncate">{t('lobbyMenuLanguage')}</span>
+                    </div>
+                    <LanguageSwitcher
+                      compact
+                      onLanguageChange={onLanguageChange}
+                      testId="lobby-language-switcher"
+                    />
+                  </div>
+
+                  {/* 4. Game Rules */}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      onOpenRules();
+                    }}
+                    data-testid="lobby-rules-btn"
+                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-[#faf2e4] hover:bg-[#2a1c12] transition-colors cursor-pointer"
+                  >
+                    <BookOpen className="w-4 h-4 text-[#d4a359] shrink-0" />
+                    <span className="truncate">{t('lobbyMenuRules')}</span>
+                  </button>
+
+                  {/* 5. Admin Panel (if isAdmin) */}
+                  {isAdmin && onOpenAdmin && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        onOpenAdmin();
+                      }}
+                      data-testid="admin-panel-btn"
+                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-bold text-[#e5b869] bg-[#25190f]/75 hover:bg-[#342214] transition-colors cursor-pointer"
+                    >
+                      <ShieldCheck className="w-4 h-4 text-[#e5b869] shrink-0" />
+                      <span className="truncate">{t('lobbyAdminPanel')}</span>
+                    </button>
+                  )}
+
+                  {/* 6. Divider + Sign Out / Sign In */}
+                  <div className="mt-1 pt-1 border-t border-[#342215]">
+                    {authUser ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          void onSignOutGoogle();
+                        }}
+                        data-testid="lobby-logout-btn"
+                        className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-[#f87171] hover:bg-[#2d1513] transition-colors cursor-pointer"
+                      >
+                        <LogOut className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{t('lobbySignOut')}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          onOpenAuth();
+                        }}
+                        data-testid="lobby-google-signin-btn"
+                        className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-[#f5d597] hover:bg-[#2a1c12] transition-colors cursor-pointer"
+                      >
+                        <LogIn className="w-4 h-4 text-[#e5b869] shrink-0" />
+                        <span className="truncate">{t('authSignInGoogle')}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
-        {/* Lobby Workspace: Open Tables + Mode Filter */}
-        <section className="rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 p-4 sm:p-5 space-y-4 shadow-xl flex-1 flex flex-col">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[#342215]">
-            <div className="flex flex-wrap items-center gap-3">
+        {/* Lobby Workspace: Title + Actions, Mode Filter + Refresh, Open Tables */}
+        <section className="rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 p-4 sm:p-5 space-y-3.5 shadow-xl flex-1 flex flex-col">
+          {/* Panel Header Row 1: Title + Meta on left, Bot & Create Table buttons on right */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <h2 className="font-display text-lg sm:text-xl font-bold text-[#faf2e4] whitespace-nowrap">
-                Онлайн-лобби
+                {t('lobbyOnlineTitle')}
               </h2>
-
-              {/* Mode Filters */}
-              <div
-                className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#120b07] border border-[#3a2618]"
-                role="group"
-                aria-label="Фильтр столов по режиму"
-              >
-                {(
-                  [
-                    { id: 'all', label: 'Все столы' },
-                    { id: 'short', label: 'Короткие' },
-                    { id: 'long', label: 'Длинные' },
-                  ] as { id: LobbyModeFilter; label: string }[]
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setFilter(item.id)}
-                    data-lobby-filter={item.id}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      filter === item.id
-                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
+              <div className="flex items-center gap-2 text-xs text-[#bfa98a]">
+                <span className="tabular-nums">
+                  {t('lobbyOpenTablesCount', { count: visibleTables.length })}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {transport === 'firebase'
+                    ? t('lobbyCloudTransport')
+                    : t('lobbyLocalTransport')}
+                </span>
               </div>
             </div>
 
-            {/* Clean Metadata & Refresh */}
-            <div className="flex flex-wrap items-center gap-3 text-xs text-[#bfa98a]">
-              <span className="tabular-nums">
-                Открыто столов: {visibleTables.length}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {transport === 'firebase'
-                  ? 'Облачное лобби'
-                  : 'Локальные вкладки'}
-              </span>
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => openSetupModal('ai')}
+                data-testid="open-bot-match-btn"
+                className="inline-flex items-center justify-center gap-1.5 h-10 px-3 sm:px-4 rounded-xl border border-[#624328] bg-[#2b1c12] hover:bg-[#3a2618] disabled:opacity-50 text-xs sm:text-sm font-semibold text-[#faf2e4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Cpu className="w-4 h-4 text-[#d4a359] shrink-0" />
+                <span className="truncate">{t('lobbyPlayBot')}</span>
+              </button>
 
               <button
                 type="button"
-                onClick={() => void onRefreshTables()}
-                disabled={loadingTables}
-                data-testid="lobby-refresh-btn"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#4c3320] bg-[#241810] hover:bg-[#312016] text-xs font-semibold text-[#f3ead8] transition-colors whitespace-nowrap cursor-pointer"
+                disabled={busy || isBanned}
+                onClick={() => openSetupModal('online')}
+                data-testid="open-create-table-btn"
+                className="inline-flex items-center justify-center gap-1.5 h-10 px-3 sm:px-4 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs sm:text-sm font-bold text-[#1a1008] shadow-[0_6px_18px_rgba(212,163,89,0.2)] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
               >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 text-[#d4a359] ${
-                    loadingTables ? 'animate-spin' : ''
-                  }`}
-                />
-                <span>Обновить</span>
+                <Plus className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t('lobbyCreateTable')}</span>
               </button>
             </div>
+          </div>
+
+          {/* Panel Header Row 2: Mode Filter + Refresh */}
+          <div className="flex items-center justify-between gap-2.5 pb-3.5 border-b border-[#342215]">
+            <div
+              className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#120b07] border border-[#3a2618] overflow-x-auto"
+              role="group"
+              aria-label={t('lobbyOnlineTitle')}
+            >
+              {(
+                [
+                  { id: 'all', label: t('lobbyFilterAll') },
+                  { id: 'short', label: t('lobbyFilterShort') },
+                  { id: 'long', label: t('lobbyFilterLong') },
+                ] as { id: LobbyModeFilter; label: string }[]
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setFilter(item.id)}
+                  data-lobby-filter={item.id}
+                  className={`px-3 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    filter === item.id
+                      ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
+                      : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void onRefreshTables()}
+              disabled={loadingTables}
+              data-testid="lobby-refresh-btn"
+              aria-label={t('lobbyRefresh')}
+              title={t('lobbyRefresh')}
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-[#4c3320] bg-[#241810] hover:bg-[#312016] text-xs font-semibold text-[#f3ead8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[#d4a359] ${
+                  loadingTables ? 'animate-spin' : ''
+                }`}
+              />
+              <span className="hidden sm:inline">{t('lobbyRefresh')}</span>
+            </button>
           </div>
 
           {isBanned && (
@@ -423,8 +547,11 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               className="rounded-xl border border-[#6b342e] bg-[#2a1513] px-4 py-3 text-xs text-[#fca5a5]"
               data-testid="lobby-banned-banner"
             >
-              Ваш аккаунт заблокирован для участия в онлайн-матчах.
-              {profile.bannedReason ? ` Причина: ${profile.bannedReason}` : ''}
+              {t('lobbyBannedBanner', {
+                reason: profile.bannedReason
+                  ? t('lobbyBanReasonPrefix', { reason: profile.bannedReason })
+                  : '',
+              })}
             </div>
           )}
 
@@ -447,12 +574,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 <Users className="w-7 h-7 text-[#d4a359]" />
               </div>
               <h3 className="font-display text-2xl font-bold text-[#faf2e4]">
-                {filter === 'all'
-                  ? 'Свободных столов пока нет'
-                  : 'Нет столов в этом режиме'}
+                {filter === 'all' ? t('lobbyEmptyAll') : t('lobbyEmptyFiltered')}
               </h3>
               <p className="mt-1.5 text-sm text-[#bfa98a] max-w-md">
-                Создайте онлайн-стол для игры с соперником или запустите партию против ИИ прямо сейчас.
+                {t('lobbyEmptyDesc')}
               </p>
               <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
                 <button
@@ -463,7 +588,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Создать стол</span>
+                  <span>{t('lobbyCreateTable')}</span>
                 </button>
                 <button
                   type="button"
@@ -473,7 +598,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-[#5d4024] bg-[#261910] hover:bg-[#332216] text-sm font-semibold text-[#faf2e4] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <Cpu className="w-4 h-4 text-[#d4a359]" />
-                  <span>Играть с ботом</span>
+                  <span>{t('lobbyPlayBot')}</span>
                 </button>
               </div>
             </div>
@@ -511,7 +636,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                             {creator.name}
                           </h3>
                           <div className="text-xs text-[#bfa98a] tabular-nums truncate mt-0.5">
-                            Рейтинг {creator.rating}
+                            {t('lobbyRating', { rating: creator.rating })}
                             {creator.country ? ` · ${creator.country}` : ''}
                           </div>
                         </div>
@@ -520,14 +645,14 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       <div className="text-right shrink-0 whitespace-nowrap">
                         <div className="text-xs text-[#d4a359] font-semibold">
                           {hostSide === 'white'
-                            ? 'Играет белыми'
-                            : 'Играет чёрными'}
+                            ? t('lobbyPlaysWhite')
+                            : t('lobbyPlaysBlack')}
                         </div>
                         <div
                           className="mt-1 font-mono-tabular text-[11px] font-semibold tracking-wider text-[#bfa98a]"
                           data-testid="table-room-code"
                         >
-                          Стол {table.roomCode}
+                          {t('lobbyTableCode', { code: table.roomCode })}
                         </div>
                       </div>
                     </div>
@@ -551,17 +676,17 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                           }
                         >
                           {tableStake > 0
-                            ? `Ставка: ${formatCoins(tableStake)}`
-                            : 'Бесплатный стол'}
+                            ? t('lobbyStakeValue', { stake: formatCoins(tableStake) })
+                            : t('lobbyFreeTable')}
                         </span>
                       </div>
                       {tableStake > 0 ? (
                         <div className="text-[11px] text-[#bfa98a] font-mono-tabular">
-                          Банк: {formatCoins(tableStake * 2)} · 45с + 90с
+                          {t('lobbyPotTimer', { pot: formatCoins(tableStake * 2) })}
                         </div>
                       ) : (
                         <div className="text-[11px] text-[#8e7456]">
-                          Без списания монет
+                          {t('lobbyNoCoinDeduction')}
                         </div>
                       )}
                     </div>
@@ -570,8 +695,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       <div className="flex flex-wrap items-center gap-2 text-xs text-[#dfd1bc]">
                         <span className="font-semibold text-[#faf2e4]">
                           {table.mode === 'short'
-                            ? 'Короткие нарды'
-                            : 'Длинные нарды'}
+                            ? t('backgammonShort')
+                            : t('backgammonLong')}
                         </span>
                         <span aria-hidden="true" className="text-[#8e7456]">
                           ·
@@ -586,8 +711,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                             </span>
                             <span className="text-[#bfa98a]">
                               {table.scoringMode === 'wins'
-                                ? 'по победам'
-                                : 'обычная / марс'}
+                                ? t('lobbyScoringWins')
+                                : t('lobbyScoringPoints')}
                             </span>
                           </>
                         )}
@@ -605,12 +730,12 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         <Globe className="w-3.5 h-3.5" />
                         <span>
                           {isOwnTable
-                            ? 'Ваш стол'
+                            ? t('lobbyYourTable')
                             : insufficientJoinBalance
-                            ? `Нужно ${formatCoins(tableStake)}`
+                            ? t('lobbyNeedCoins', { stake: formatCoins(tableStake) })
                             : tableStake > 0
-                            ? `Войти за ${formatCoins(tableStake)}`
-                            : 'Войти за стол'}
+                            ? t('lobbyJoinFor', { stake: formatCoins(tableStake) })
+                            : t('lobbyJoinTable')}
                         </span>
                       </button>
                     </div>
@@ -622,7 +747,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
         </section>
       </div>
 
-      {/* Unified Match Setup Modal (Create Online Table or Play vs Bot) */}
+      {/* Unified Match Setup Modal */}
       {setupTargetKind !== null && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75"
@@ -643,20 +768,21 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   id="create-table-title"
                   className="font-display text-2xl font-bold text-[#faf2e4]"
                 >
-                  {setupTargetKind === 'ai' ? 'Игра с ботом' : 'Создать стол'}
+                  {setupTargetKind === 'ai'
+                    ? t('setupTitleBot')
+                    : t('setupTitleOnline')}
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setSetupTargetKind(null)}
-                aria-label="Закрыть"
+                aria-label={t('close')}
                 className="p-1.5 rounded-lg border border-[#3e2919] bg-[#261910] hover:bg-[#332216] text-[#cbb699] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Switch between Online Table and Bot Match inside the modal */}
             <div className="grid grid-cols-2 gap-1.5 mt-4 p-1 rounded-xl bg-[#120b07] border border-[#3a2618]">
               <button
                 type="button"
@@ -669,7 +795,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 }`}
               >
                 <Globe className="w-3.5 h-3.5 text-[#d4a359]" />
-                <span>Онлайн-стол</span>
+                <span>{t('setupOnlineTab')}</span>
               </button>
               <button
                 type="button"
@@ -682,7 +808,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 }`}
               >
                 <Cpu className="w-3.5 h-3.5 text-[#d4a359]" />
-                <span>Против ИИ</span>
+                <span>{t('setupAiTab')}</span>
               </button>
             </div>
 
@@ -693,7 +819,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               {/* Game Mode */}
               <div>
                 <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5">
-                  Режим игры
+                  {t('setupGameMode')}
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
@@ -706,7 +832,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4]'
                     }`}
                   >
-                    Короткие нарды
+                    {t('backgammonShort')}
                   </button>
                   <button
                     type="button"
@@ -718,7 +844,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4]'
                     }`}
                   >
-                    Длинные нарды
+                    {t('backgammonLong')}
                   </button>
                 </div>
               </div>
@@ -726,10 +852,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               {/* Match Format */}
               <div>
                 <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5">
-                  Формат матча
+                  {t('setupMatchFormat')}
                 </div>
                 <div className="grid grid-cols-3 gap-2">
-                  {TARGET_OPTIONS.map((opt) => (
+                  {targetOptions.map((opt) => (
                     <button
                       key={opt.value}
                       type="button"
@@ -750,7 +876,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               {/* Scoring Mode */}
               <div>
                 <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5">
-                  Подсчёт очков
+                  {t('setupScoringMode')}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
@@ -766,7 +892,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4] cursor-pointer'
                     }`}
                   >
-                    По победам (1 очко)
+                    {t('setupScoringWinsFull')}
                   </button>
                   <button
                     type="button"
@@ -781,19 +907,19 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4] cursor-pointer'
                     }`}
                   >
-                    Обычная / Марс (1 / 2 очка)
+                    {t('setupScoringPointsFull')}
                   </button>
                 </div>
               </div>
 
-              {/* AI Difficulty (for Bot match) */}
+              {/* AI Difficulty */}
               {setupTargetKind === 'ai' && (
                 <div>
                   <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5">
-                    Сложность ИИ
+                    {t('setupAiDifficulty')}
                   </div>
                   <div className="grid grid-cols-3 gap-2">
-                    {AI_DIFFICULTY_OPTIONS.map((opt) => (
+                    {aiDifficultyOptions.map((opt) => (
                       <button
                         key={opt.value}
                         type="button"
@@ -812,15 +938,17 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 </div>
               )}
 
-              {/* Stake Selection (for Online Table) */}
+              {/* Stake Selection */}
               {setupTargetKind === 'online' && (
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold tracking-wider text-[#b99f7d]">
-                      Ставка на матч
+                      {t('setupStakeTitle')}
                     </span>
                     <span className="text-xs font-mono-tabular text-[#e5b869]">
-                      Доступно: {formatCoins(wallet.balance)}
+                      {t('setupAvailableCoins', {
+                        balance: formatCoins(wallet.balance),
+                      })}
                     </span>
                   </div>
 
@@ -837,7 +965,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                             : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4]'
                         }`}
                       >
-                        {preset === 0 ? 'Без ставки' : formatCoins(preset)}
+                        {preset === 0 ? t('setupStakeFree') : formatCoins(preset)}
                       </button>
                     ))}
                   </div>
@@ -847,7 +975,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       htmlFor="stake-custom-input"
                       className="block text-[11px] font-medium text-[#9c8467] mb-1"
                     >
-                      Или введите свою ставку (монет)
+                      {t('setupStakeCustom')}
                     </label>
                     <input
                       id="stake-custom-input"
@@ -873,8 +1001,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       className="text-xs font-semibold text-[#f87171]"
                       data-testid="stake-balance-error"
                     >
-                      Недостаточно монет на балансе (доступно{' '}
-                      {formatCoins(wallet.balance)}).
+                      {t('setupInsufficientCoins', {
+                        balance: formatCoins(wallet.balance),
+                      })}
                     </p>
                   )}
 
@@ -884,25 +1013,27 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       data-testid="stake-preview-box"
                     >
                       <div className="flex items-center justify-between text-[#dfd1bc]">
-                        <span>Общий банк (x2):</span>
+                        <span>{t('setupPotX2')}</span>
                         <span className="font-mono-tabular font-bold text-[#faf2e4]">
                           {formatCoins(stakeSettlementPreview.pot)}
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-[#bfa98a]">
-                        <span>Комиссия платформы ({activeRakePercent}%):</span>
+                        <span>
+                          {t('setupPlatformFee', { percent: activeRakePercent })}
+                        </span>
                         <span className="font-mono-tabular">
                           {formatCoins(stakeSettlementPreview.rake)}
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-[#86efac] font-semibold">
-                        <span>Выигрыш победителя:</span>
+                        <span>{t('setupWinnerPayout')}</span>
                         <span className="font-mono-tabular">
                           {formatCoins(stakeSettlementPreview.winAmount)}
                         </span>
                       </div>
                       <div className="pt-1 border-t border-[#2d1e13] text-[11px] text-[#9c8467]">
-                        Таймер: 45с на ход + 90с резервный банк на матч
+                        {t('setupTimerRule')}
                       </div>
                     </div>
                   )}
@@ -912,10 +1043,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               {/* Color Choice */}
               <div>
                 <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5">
-                  Сторона / цвет
+                  {t('setupColorSide')}
                 </div>
                 <div className="grid grid-cols-3 gap-2">
-                  {COLOR_OPTIONS.map((opt) => (
+                  {colorOptions.map((opt) => (
                     <button
                       key={opt.value}
                       type="button"
@@ -939,7 +1070,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   onClick={() => setSetupTargetKind(null)}
                   className="px-4 py-2.5 rounded-xl border border-[#4a311f] bg-[#241810] hover:bg-[#312016] text-xs sm:text-sm font-semibold text-[#dfcfae] transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  Отмена
+                  {t('cancel')}
                 </button>
                 <button
                   type="submit"
@@ -950,15 +1081,17 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   {setupTargetKind === 'ai' ? (
                     <>
                       <Cpu className="w-4 h-4" />
-                      <span>Начать игру</span>
+                      <span>{t('setupStartGame')}</span>
                     </>
                   ) : (
                     <>
                       <Plus className="w-4 h-4" />
                       <span>
                         {normalizedStake > 0
-                          ? `Создать за ${formatCoins(normalizedStake)}`
-                          : 'Создать и войти'}
+                          ? t('setupCreateFor', {
+                              stake: formatCoins(normalizedStake),
+                            })
+                          : t('setupCreateEnter')}
                       </span>
                     </>
                   )}

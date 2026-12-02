@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { GameMode } from '../game/types';
+import { useI18n } from '../i18n/I18nContext';
 
 interface RulesModalProps {
   open: boolean;
@@ -13,6 +14,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
   initialMode,
   onClose,
 }) => {
+  const { t } = useI18n();
   const [tab, setTab] = useState<GameMode>(initialMode);
 
   React.useEffect(() => {
@@ -31,13 +33,13 @@ export const RulesModal: React.FC<RulesModalProps> = ({
       <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-xl border border-[#5c3c24] bg-[#1e140e] text-[#f3ead8] shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#3f2919]">
           <h2 id="rules-modal-title" className="font-display text-2xl font-bold tracking-tight text-[#f7eedc]">
-            Правила игры
+            {t('rulesTitle')}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Закрыть правила"
-            className="p-2 rounded-lg text-[#bfa98a] hover:text-[#f7eedc] hover:bg-[#2d1e15] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5b869]"
+            aria-label={t('close')}
+            className="p-2 rounded-lg text-[#bfa98a] hover:text-[#f7eedc] hover:bg-[#2d1e15] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5b869] cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -48,24 +50,24 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             <button
               type="button"
               onClick={() => setTab('short')}
-              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'short'
                   ? 'bg-[#d4a359] text-[#1a1008]'
                   : 'text-[#c9b496] hover:text-[#f3ead8]'
               }`}
             >
-              Короткие нарды
+              {t('backgammonShort')}
             </button>
             <button
               type="button"
               onClick={() => setTab('long')}
-              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'long'
                   ? 'bg-[#d4a359] text-[#1a1008]'
                   : 'text-[#c9b496] hover:text-[#f3ead8]'
               }`}
             >
-              Длинные нарды
+              {t('backgammonLong')}
             </button>
           </div>
         </div>
@@ -75,70 +77,54 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             <>
               <div>
                 <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
-                  Цель и направление движения
+                  {t('rulesShort1Title')}
                 </h3>
-                <p>
-                  У каждого игрока по 15 шашек. Белые двигаются от пункта 24 к пункту 1 (в свой Дом 1–6), а Чёрные двигаются навстречу — от пункта 1 к пункту 24 (в свой Дом 19–24). Победителем становится тот, кто первым выведет все 15 шашек за пределы доски.
-                </p>
+                <p>{t('rulesShort1Body')}</p>
               </div>
               <div>
                 <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
-                  Выбивание (Блот) и Бар
+                  {t('rulesShort2Title')}
                 </h3>
-                <p>
-                  Пункт с двумя и более шашками соперника закрыт. Если на пункте стоит одна одинокая шашка соперника (блот), на неё можно встать и сбить её на центральный Бар. Пока у игрока есть шашки на Баре, он обязан сначала ввести их в игру в Доме соперника.
-                </p>
+                <p>{t('rulesShort2Body')}</p>
               </div>
               <div>
                 <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
-                  Дубли и обязательность ходов
+                  {t('rulesShort3Title')}
                 </h3>
-                <p>
-                  При выпадении дубля игрок делает 4 хода вместо 2. Необходимо использовать оба кубика, если это возможно. Если можно сыграть только одним из двух кубиков — обязательно использовать большее значение.
-                </p>
+                <p>{t('rulesShort3Body')}</p>
               </div>
               <div>
                 <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
-                  Выброс и типы побед
+                  {t('rulesShort4Title')}
                 </h3>
-                <p>
-                  Выброс шашек начинается, когда все 15 шашек собраны в Доме. Обычная победа (1 очко) — проигравший успел выбросить хотя бы 1 шашку; Марс (2 очка) — проигравший не выбросил ни одной шашки.
-                </p>
+                <p>{t('rulesShort4Body')}</p>
               </div>
             </>
           ) : (
             <>
               <div>
                 <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
-                  Начальная позиция и движение
+                  {t('rulesLong1Title')}
                 </h3>
-                <p>
-                  Все 15 шашек каждого игрока выставляются на крайний пункт («Голову»): у Белых — пункт 24, у Чёрных — пункт 12. Оба игрока двигаются в одном направлении — против часовой стрелки, проходя полный круг до своего Дома (1–6 для Белых, 13–18 для Чёрных).
-                </p>
+                <p>{t('rulesLong1Body')}</p>
               </div>
               <div>
                 <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
-                  Запрет на выбивание
+                  {t('rulesLong2Title')}
                 </h3>
-                <p>
-                  В длинных нардах сбивать шашки соперника запрещено. Любой пункт, занятый хотя бы одной шашкой противника, считается полностью закрытым.
-                </p>
+                <p>{t('rulesLong2Body')}</p>
               </div>
               <div>
                 <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
-                  Правило «Головы»
+                  {t('rulesLong3Title')}
                 </h3>
-                <p>
-                  За один ход с Головы можно снять только одну шашку. Исключение: на самом первом ходу игры при выпадении дублей 6-6, 4-4 или 3-3 разрешается снять с Головы две шашки.
-                </p>
+                <p>{t('rulesLong3Body')}</p>
               </div>
               <div>
                 <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
-                  Запрет на сплошной блок из 6 шашек
+                  {t('rulesLong4Title')}
                 </h3>
-                <p>
-                  Нельзя выстраивать непрерывный ряд из 6 своих шашек подряд перед шашками противника, если впереди этого забора нет ни одной шашки соперника. Выброс начинается после заведения всех 15 шашек в свой Дом.
-                </p>
+                <p>{t('rulesLong4Body')}</p>
               </div>
             </>
           )}
@@ -148,9 +134,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] text-[#1a1008] font-semibold text-sm transition-colors whitespace-nowrap shrink-0"
+            className="px-5 py-2 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] text-[#1a1008] font-semibold text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Понятно
+            {t('rulesUnderstand')}
           </button>
         </div>
       </div>

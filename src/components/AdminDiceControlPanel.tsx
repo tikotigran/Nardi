@@ -9,11 +9,13 @@ import {
   X,
 } from 'lucide-react';
 import { GameState, Player } from '../game/types';
+import { useI18n } from '../i18n/I18nContext';
 import { pickRandomDoubleDieValue } from '../services/adminDiceLogic';
 import { DieFace } from './DiceTray';
 
 export interface AdminDiceControlPanelProps {
   isAdmin: boolean;
+  stake?: number;
   boardState: GameState;
   roomStatus: string;
   compact?: boolean;
@@ -38,6 +40,7 @@ const DIE_VALUES = [1, 2, 3, 4, 5, 6] as const;
 
 export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
   isAdmin,
+  stake = 0,
   boardState,
   roomStatus,
   compact = false,
@@ -51,6 +54,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
   onClose,
   onApplyDice,
 }) => {
+  const { t } = useI18n();
   const [die1, setDie1] = useState<number>(() => boardState.dice?.[0] ?? 6);
   const [die2, setDie2] = useState<number>(() => boardState.dice?.[1] ?? 5);
   const [openingWinnerSide, setOpeningWinnerSide] = useState<Player>('white');
@@ -62,8 +66,8 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
     }
   }, [boardState.dice]);
 
-  // Security & visibility guard: never render anything for non-admin users
-  if (isAdmin !== true) {
+  // Security & visibility guard: never render for non-admins or on paid tables (stake > 0)
+  if (isAdmin !== true || stake > 0) {
     return null;
   }
 
@@ -75,7 +79,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
 
   const isOpeningRoll = boardState.turnPhase === 'opening_roll';
   const activeSideLabel =
-    boardState.currentPlayer === 'white' ? 'Белые' : 'Чёрные';
+    boardState.currentPlayer === 'white' ? t('white') : t('black');
   const isDoubleSelected = die1 === die2;
 
   const handleApplySelected = () => {
@@ -116,7 +120,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
         compact ? 'p-3 space-y-2.5' : 'p-3.5 space-y-3'
       }`}
       data-testid="admin-dice-control-panel"
-      aria-label="Управление зарами для администратора"
+      aria-label={t('adminDiceTitle')}
     >
       {/* Header / Drag Handle */}
       <div
@@ -128,7 +132,6 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
               : 'cursor-grab select-none touch-none'
             : ''
         }`}
-        title={dragHandleProps ? 'Перетащите окно в любое место экрана' : undefined}
       >
         <div className="flex items-center gap-1.5 min-w-0">
           {dragHandleProps && (
@@ -139,13 +142,15 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
           )}
           <ShieldCheck className="w-4 h-4 text-[#e5b869] shrink-0" />
           <span className="text-xs font-bold text-[#faf2e4] truncate">
-            Управление зарами
+            {t('adminDiceTitle')}
           </span>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
           <span className="text-[11px] font-semibold text-[#e5b869] whitespace-nowrap">
-            {isOpeningRoll ? 'Жребий 1-го хода' : `Ход: ${activeSideLabel}`}
+            {isOpeningRoll
+              ? t('adminDiceOpeningLabel')
+              : t('adminDiceTurnLabel', { side: activeSideLabel })}
           </span>
           {isFloating && onDockBack && (
             <button
@@ -153,8 +158,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
               onPointerDown={(e) => e.stopPropagation()}
               onClick={onDockBack}
               data-testid="admin-dice-dock-btn"
-              aria-label="Закрепить окно обратно в панели"
-              title="Закрепить обратно в боковой панели"
+              aria-label="Dock"
               className="p-1 rounded-md text-[#bfa98a] hover:text-[#faf2e4] hover:bg-[#2a1b10] cursor-pointer"
             >
               <Pin className="w-3.5 h-3.5" />
@@ -166,7 +170,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
               onPointerDown={(e) => e.stopPropagation()}
               onClick={onClose}
               data-testid="admin-dice-close-btn"
-              aria-label="Закрыть панель управления зарами"
+              aria-label={t('close')}
               className="p-1 rounded-md text-[#bfa98a] hover:text-[#faf2e4] hover:bg-[#2a1b10] cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
@@ -175,10 +179,10 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
         </div>
       </div>
 
-      {/* Opening roll winner side helper (for forced doubles on turn 0) */}
+      {/* Opening roll winner side helper */}
       {isOpeningRoll && (
         <div className="flex items-center justify-between gap-2 text-[11px]">
-          <span className="text-[#bfa98a]">При дубле ходит:</span>
+          <span className="text-[#bfa98a]">{t('adminDiceOpeningLabel')}:</span>
           <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#120b07] border border-[#3a2618]">
             <button
               type="button"
@@ -190,7 +194,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
                   : 'text-[#bfa98a] border border-transparent'
               }`}
             >
-              Белые
+              {t('white')}
             </button>
             <button
               type="button"
@@ -202,13 +206,13 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
                   : 'text-[#bfa98a] border border-transparent'
               }`}
             >
-              Чёрные
+              {t('black')}
             </button>
           </div>
         </div>
       )}
 
-      {/* Visual preview + selected label */}
+      {/* Visual preview */}
       <div className="flex items-center justify-between gap-2 rounded-lg border border-[#3a2618] bg-[#140d09] px-2.5 py-2">
         <div className="flex items-center gap-2">
           <DieFace value={die1} compact />
@@ -222,15 +226,15 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
             {die1} – {die2}
           </div>
           <div className="text-[10px] font-semibold text-[#bfa98a]">
-            {isDoubleSelected ? 'Дубль · 4 хода' : 'Обычный бросок · 2 хода'}
+            {isDoubleSelected ? t('adminDiceDoubleInfo') : t('adminDiceNormalInfo')}
           </div>
         </div>
       </div>
 
-      {/* Die 1 Selector (1-6) */}
+      {/* Die 1 Selector */}
       <div className="space-y-1">
         <div className="text-[11px] font-semibold text-[#bfa98a]">
-          Первый зар (1–6)
+          {t('adminDiceDie1')}
         </div>
         <div className="grid grid-cols-6 gap-1">
           {DIE_VALUES.map((val) => {
@@ -256,10 +260,10 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
         </div>
       </div>
 
-      {/* Die 2 Selector (1-6) */}
+      {/* Die 2 Selector */}
       <div className="space-y-1">
         <div className="text-[11px] font-semibold text-[#bfa98a]">
-          Второй зар (1–6)
+          {t('adminDiceDie2')}
         </div>
         <div className="grid grid-cols-6 gap-1">
           {DIE_VALUES.map((val) => {
@@ -298,14 +302,14 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
         ) : (
           <Dices className="w-3.5 h-3.5" />
         )}
-        <span>Бросить выбранные зары</span>
+        <span>{t('adminDiceRollSelected')}</span>
       </button>
 
-      {/* Quick Doubles ("Близнецы") */}
+      {/* Quick Doubles */}
       <div className="pt-2 border-t border-[#342215] space-y-1.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold text-[#e5b869]">
-            Быстрые дубли («Близнецы»)
+            {t('adminDiceQuickDoubles')}
           </span>
         </div>
 
@@ -318,7 +322,6 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
               data-testid={`admin-double-${val}`}
               onClick={() => handleApplySpecificDouble(val)}
               className="h-7 rounded-md border border-[#5a3b22] bg-[#2a1b10] hover:bg-[#3b2617] hover:border-[#d4a359] disabled:opacity-45 font-mono-tabular text-[11px] font-bold text-[#f3d193] transition-colors cursor-pointer disabled:cursor-not-allowed"
-              title={`Бросить дубль ${val}-${val} (4 хода)`}
             >
               {val}-{val}
             </button>
@@ -333,7 +336,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
           className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg border border-[#d4a359]/60 bg-[#2a1b10] hover:bg-[#382416] disabled:opacity-45 text-xs font-bold text-[#f3d193] transition-colors cursor-pointer disabled:cursor-not-allowed"
         >
           <Sparkles className="w-3.5 h-3.5 text-[#e5b869]" />
-          <span>Дубль (Близнецы)</span>
+          <span>{t('adminDiceRandomDouble')}</span>
         </button>
       </div>
 

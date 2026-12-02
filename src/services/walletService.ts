@@ -4,10 +4,10 @@ import {
   getDoc,
   limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
-  where,
 } from 'firebase/firestore';
 import {
   EconomyConfigDoc,
@@ -22,6 +22,7 @@ import {
   FAUCET_AMOUNT,
   FAUCET_THRESHOLD,
   INITIAL_WALLET_BALANCE,
+  REAL_INITIAL_WALLET_BALANCE,
   calculateMatchSettlement,
   formatCoins,
 } from './walletLogic';
@@ -487,12 +488,13 @@ export async function ensureWalletInitialized(
   uid: string,
   economyConfig?: EconomyConfigDoc
 ): Promise<WalletDoc> {
-  const resolvedConfig = await resolveEconomyConfigForWallet(transport, economyConfig);
   if (transport !== 'firebase') {
+    const resolvedConfig = await resolveEconomyConfigForWallet(transport, economyConfig);
     return ensureLocalWalletInStorage(uid, Date.now(), resolvedConfig.initialBalance);
   }
 
-  const startBalance = resolvedConfig.initialBalance;
+  // Real Firebase accounts always initialize with 0 coins (no auto-minted test bonus).
+  const startBalance = REAL_INITIAL_WALLET_BALANCE;
   const walletPath = `wallets/${uid}`;
   const walletRef = doc(db, 'wallets', uid);
   const initTxId = `init_${uid}`;
@@ -527,7 +529,7 @@ export async function ensureWalletInitialized(
         pot: 0,
         rakeAmount: 0,
         balanceAfter: startBalance,
-        description: 'Стартовый баланс игрока',
+        description: 'Кошелёк создан (реальный баланс)',
       });
 
       tx.set(walletRef, walletPayload);
@@ -665,8 +667,8 @@ export function subscribeToWalletTransactions(
   const txPath = `wallets/${uid}/transactions`;
   const q = query(
     collection(db, 'wallets', uid, 'transactions'),
-    where('uid', '==', uid),
-    limit(100)
+    orderBy('createdAt', 'desc'),
+    limit(50)
   );
 
   const getTxMs = (tx: WalletTransactionDoc): number => {
@@ -706,106 +708,50 @@ export async function claimTestFaucet(
   uid: string,
   economyConfig?: EconomyConfigDoc
 ): Promise<WalletDoc> {
+  if (transport === 'firebase') {
+    throw new Error(
+      'Тестовый кран отключён для реальных счетов (Firebase). Пополнение возможно через администратора или в локальном демо-режиме.'
+    );
+  }
+
   const cfg = await resolveEconomyConfigForWallet(transport, economyConfig);
   const threshold = cfg.faucetThreshold;
   const amount = cfg.faucetAmount;
 
-  if (transport !== 'firebase') {
-    const nowMs = Date.now();
-    const current = ensureLocalWalletInStorage(uid, nowMs, cfg.initialBalance);
-    if (current.balance >= threshold) {
-      throw new Error(
-        `Тестовое пополнение доступно только при балансе ниже ${threshold} монет.`
-      );
-    }
-    const txId = `faucet_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
-    const nextWallet: WalletDoc = {
-      ...current,
-      balance: current.balance + amount,
-      lastRoomCode: null,
-      lastTxId: txId,
-      lastAction: 'faucet',
-      updatedAtMs: nowMs,
-    };
-    const wallets = readLocalWalletMap();
-    writeLocalWalletMap({ ...wallets, [uid]: nextWallet });
-    const txs = readLocalTxMap();
-    writeLocalTxMap(
-      appendLocalTx(txs, uid, {
-        txId,
-        uid,
-        type: 'faucet',
-        amount,
-        signedDelta: amount,
-        roomCode: null,
-        stake: 0,
-        pot: 0,
-        rakeAmount: 0,
-        balanceAfter: nextWallet.balance,
-        description: `Тестовое пополнение баланса (+${amount})`,
-        createdAtMs: nowMs,
-      })
+  const nowMs = Date.now();
+  const current = ensureLocalWalletInStorage(uid, nowMs, cfg.initialBalance);
+  if (current.balance >= threshold) {
+    throw new Error(
+      `Тестовое пополнение доступно только при балансе ниже ${threshold} монет.`
     );
-    return nextWallet;
   }
-
-  const walletPath = `wallets/${uid}`;
-  const walletRef = doc(db, 'wallets', uid);
-
-  try {
-    return await runTransaction(db, async (tx) => {
-      const snap = await tx.get(walletRef);
-      if (!snap.exists()) {
-        throw new Error('Кошелёк ещё не создан.');
-      }
-      const current = snap.data() as WalletDoc;
-      if (current.balance >= threshold) {
-        throw new Error(
-          `Тестовое пополнение доступно только при балансе ниже ${threshold} монет.`
-        );
-      }
-      const nextBalance = current.balance + amount;
-      const txId = `faucet_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      const txRef = doc(db, 'wallets', uid, 'transactions', txId);
-
-      tx.update(walletRef, {
-        balance: nextBalance,
-        lastRoomCode: null,
-        lastTxId: txId,
-        lastAction: 'faucet',
-        updatedAt: serverTimestamp(),
-      });
-
-      tx.set(
-        txRef,
-        buildFirebaseTxPayload({
-          txId,
-          uid,
-          type: 'faucet',
-          amount,
-          signedDelta: amount,
-          roomCode: null,
-          stake: 0,
-          pot: 0,
-          rakeAmount: 0,
-          balanceAfter: nextBalance,
-          description: `Тестовое пополнение баланса (+${amount})`,
-        })
-      );
-
-      return {
-        ...current,
-        balance: nextBalance,
-        lastRoomCode: null,
-        lastTxId: txId,
-        lastAction: 'faucet',
-        updatedAtMs: Date.now(),
-      };
-    });
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('Тестовое пополнение')) {
-      throw error;
-    }
-    handleFirestoreError(error, OperationType.UPDATE, walletPath);
-  }
+  const txId = `faucet_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+  const nextWallet: WalletDoc = {
+    ...current,
+    balance: current.balance + amount,
+    lastRoomCode: null,
+    lastTxId: txId,
+    lastAction: 'faucet',
+    updatedAtMs: nowMs,
+  };
+  const wallets = readLocalWalletMap();
+  writeLocalWalletMap({ ...wallets, [uid]: nextWallet });
+  const txs = readLocalTxMap();
+  writeLocalTxMap(
+    appendLocalTx(txs, uid, {
+      txId,
+      uid,
+      type: 'faucet',
+      amount,
+      signedDelta: amount,
+      roomCode: null,
+      stake: 0,
+      pot: 0,
+      rakeAmount: 0,
+      balanceAfter: nextWallet.balance,
+      description: `Демо-пополнение баланса (+${amount})`,
+      createdAtMs: nowMs,
+    })
+  );
+  return nextWallet;
 }

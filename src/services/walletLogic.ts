@@ -1,6 +1,7 @@
 import { GameState, Player } from '../game/types';
 
 export const INITIAL_WALLET_BALANCE = 1000;
+export const REAL_INITIAL_WALLET_BALANCE = 0;
 export const FAUCET_THRESHOLD = 100;
 export const FAUCET_AMOUNT = 500;
 export const DEFAULT_RAKE_PERCENT = 5;

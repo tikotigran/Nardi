@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  SUPPORTED_LANGUAGES,
+  normalizeLanguage,
+  resolveTranslation,
+} from './i18nLogic.ts';
+
+test('normalizeLanguage maps locale tags and defaults safely to ru', () => {
+  assert.equal(normalizeLanguage('hy'), 'hy');
+  assert.equal(normalizeLanguage('hy-AM'), 'hy');
+  assert.equal(normalizeLanguage('FR_fr'), 'fr');
+  assert.equal(normalizeLanguage('en-US'), 'en');
+  assert.equal(normalizeLanguage('ru-RU'), 'ru');
+  assert.equal(normalizeLanguage('unknown'), 'ru');
+  assert.equal(normalizeLanguage(null), 'ru');
+  assert.equal(SUPPORTED_LANGUAGES.length, 4);
+});
+
+test('resolveTranslation falls back to Russian then English then key, and interpolates vars', () => {
+  type TestKey = 'greeting' | 'fallbackOnlyRu' | 'fallbackOnlyEn';
+  const dict: Record<'hy' | 'ru' | 'fr' | 'en', Partial<Record<TestKey, string>>> = {
+    hy: { greeting: 'Բարև, {{name}}!' },
+    ru: { greeting: 'Привет, {{name}}!', fallbackOnlyRu: 'Только RU' },
+    fr: {},
+    en: {
+      greeting: 'Hello, {{name}}!',
+      fallbackOnlyEn: 'Only EN {{count}}',
+    },
+  };
+
+  assert.equal(resolveTranslation(dict, 'hy', 'greeting', { name: 'Арам' }), 'Բարև, Арам!');
+  assert.equal(resolveTranslation(dict, 'fr', 'fallbackOnlyRu'), 'Только RU');
+  assert.equal(
+    resolveTranslation(dict, 'fr', 'fallbackOnlyEn', { count: 5 }),
+    'Only EN 5'
+  );
+  assert.equal(resolveTranslation(dict, 'hy', 'missingKey' as TestKey), 'missingKey');
+});

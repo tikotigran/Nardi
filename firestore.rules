@@ -30,21 +30,18 @@ service cloud.firestore {
     }
 
     function isValidAdminDiceRoll(meta) {
-      return meta == null
-        || (
-          meta is map
-          && meta.keys().hasAll(['rollId', 'dice', 'isDouble', 'byUid', 'atMs'])
-          && meta.keys().hasOnly(['rollId', 'dice', 'isDouble', 'byUid', 'atMs'])
-          && isValidId(meta.rollId)
-          && meta.dice is list
-          && meta.dice.size() == 2
-          && meta.dice[0] is int && meta.dice[0] >= 1 && meta.dice[0] <= 6
-          && meta.dice[1] is int && meta.dice[1] >= 1 && meta.dice[1] <= 6
-          && meta.isDouble is bool
-          && meta.isDouble == (meta.dice[0] == meta.dice[1])
-          && isValidId(meta.byUid)
-          && meta.atMs is int
-        );
+      return meta is map
+        && meta.keys().hasAll(['rollId', 'dice', 'isDouble', 'byUid', 'atMs'])
+        && meta.keys().hasOnly(['rollId', 'dice', 'isDouble', 'byUid', 'atMs'])
+        && isValidId(meta.rollId)
+        && meta.dice is list
+        && meta.dice.size() == 2
+        && meta.dice[0] is int && meta.dice[0] >= 1 && meta.dice[0] <= 6
+        && meta.dice[1] is int && meta.dice[1] >= 1 && meta.dice[1] <= 6
+        && meta.isDouble is bool
+        && meta.isDouble == (meta.dice[0] == meta.dice[1])
+        && isValidId(meta.byUid)
+        && meta.atMs is int;
     }
 
     function incoming() {
@@ -61,28 +58,10 @@ service cloud.firestore {
         || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBanned != true;
     }
 
-    function expectedInitialBalance() {
-      return exists(/databases/$(database)/documents/config/economy)
-        ? get(/databases/$(database)/documents/config/economy).data.initialBalance
-        : 1000;
-    }
-
     function expectedRakePercent() {
       return exists(/databases/$(database)/documents/config/economy)
         ? get(/databases/$(database)/documents/config/economy).data.rakePercent
         : 5;
-    }
-
-    function expectedFaucetThreshold() {
-      return exists(/databases/$(database)/documents/config/economy)
-        ? get(/databases/$(database)/documents/config/economy).data.faucetThreshold
-        : 100;
-    }
-
-    function expectedFaucetAmount() {
-      return exists(/databases/$(database)/documents/config/economy)
-        ? get(/databases/$(database)/documents/config/economy).data.faucetAmount
-        : 500;
     }
 
     function isValidEconomyConfig(data) {
@@ -148,12 +127,25 @@ service cloud.firestore {
         && (!('updatedByUid' in data) || data.updatedByUid == null || isValidId(data.updatedByUid));
     }
 
+    function isValidInitialStats(stats) {
+      return stats is map
+        && stats.keys().hasAll(['matchesPlayed', 'wins', 'losses', 'marsWins', 'currentStreak', 'bestStreak'])
+        && stats.keys().hasOnly(['matchesPlayed', 'wins', 'losses', 'marsWins', 'currentStreak', 'bestStreak'])
+        && stats.matchesPlayed == 0
+        && stats.wins == 0
+        && stats.losses == 0
+        && stats.marsWins == 0
+        && stats.currentStreak == 0
+        && stats.bestStreak == 0;
+    }
+
     function isValidUserProfileDoc(data, userId) {
       return data.keys().hasAll(['uid', 'name', 'country', 'avatar', 'rating', 'stats', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'name', 'email', 'country', 'avatar', 'rating', 'stats', 'isBanned', 'bannedReason', 'bannedAt', 'lastLoginAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar', 'rating', 'stats', 'isBanned', 'bannedReason', 'bannedAt', 'lastLoginAt', 'createdAt', 'updatedAt'])
         && data.uid == userId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 24
         && data.country is string && data.country.size() <= 24
+        && (!('preferredLanguage' in data) || data.preferredLanguage == null || data.preferredLanguage in ['hy', 'ru', 'fr', 'en'])
         && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 128))
         && data.avatar is map
         && data.rating is int && data.rating >= 0 && data.rating <= 10000
@@ -164,14 +156,19 @@ service cloud.firestore {
 
     function isValidWalletDoc(data, userId) {
       return data.keys().hasAll(['uid', 'balance', 'frozen', 'lastAction', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'balance', 'frozen', 'lastRoomCode', 'lastTxId', 'lastAction', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'balance', 'frozen', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'createdAt', 'updatedAt'])
         && data.uid == userId
         && data.balance is int
         && data.balance >= 0
         && data.frozen is int
         && data.frozen >= 0
-        && data.lastAction in ['init', 'faucet', 'stake_lock_host', 'stake_lock_guest', 'stake_refund', 'settle_win', 'settle_loss', 'admin_adjustment']
+        && data.lastAction in [
+          'init', 'stake_lock_host', 'stake_lock_guest', 'stake_refund',
+          'settle_win', 'settle_loss', 'admin_adjustment',
+          'deposit_confirm', 'withdraw_hold', 'withdraw_paid', 'withdraw_refund'
+        ]
         && (!('lastRoomCode' in data) || data.lastRoomCode == null || isValidRoomCode(data.lastRoomCode))
+        && (!('lastRequestId' in data) || data.lastRequestId == null || isValidId(data.lastRequestId))
         && (!('lastTxId' in data) || data.lastTxId == null || isValidId(data.lastTxId));
     }
 
@@ -180,7 +177,10 @@ service cloud.firestore {
         && data.keys().hasOnly(['txId', 'uid', 'type', 'amount', 'signedDelta', 'roomCode', 'stake', 'pot', 'rakeAmount', 'balanceAfter', 'description', 'createdAt'])
         && data.txId == txId
         && data.uid == userId
-        && data.type in ['initial_bonus', 'faucet', 'stake_lock', 'stake_refund', 'win', 'loss', 'rake', 'admin_adjustment']
+        && data.type in [
+          'initial_bonus', 'stake_lock', 'stake_refund', 'win', 'loss', 'rake',
+          'admin_adjustment', 'deposit_confirm', 'withdraw_hold', 'withdraw_paid', 'withdraw_refund'
+        ]
         && data.amount is int
         && data.amount >= 0
         && data.signedDelta is int
@@ -195,6 +195,92 @@ service cloud.firestore {
         && data.description is string
         && data.description.size() >= 1
         && data.description.size() <= 140;
+    }
+
+    function isValidAdminAuditLog(data, logId) {
+      return data.keys().hasAll(['logId', 'action', 'adminUid', 'details', 'createdAt'])
+        && data.keys().hasOnly(['logId', 'action', 'adminUid', 'adminEmail', 'targetUid', 'roomCode', 'details', 'metadata', 'createdAt'])
+        && data.logId == logId
+        && data.action in [
+          'force_dice', 'balance_adjust', 'player_ban', 'player_unban',
+          'room_force_close', 'economy_update', 'board_theme_update',
+          'payout_approve', 'payout_paid', 'payout_reject',
+          'deposit_confirm', 'deposit_reject'
+        ]
+        && data.adminUid == request.auth.uid
+        && isValidId(data.adminUid)
+        && (!('adminEmail' in data) || data.adminEmail == null || (data.adminEmail is string && data.adminEmail.size() <= 128))
+        && (!('targetUid' in data) || data.targetUid == null || isValidId(data.targetUid))
+        && (!('roomCode' in data) || data.roomCode == null || isValidRoomCode(data.roomCode))
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 240
+        && (!('metadata' in data) || data.metadata == null || data.metadata is map)
+        && data.createdAt == request.time;
+    }
+
+    function isValidDepositRequestDoc(data, requestId) {
+      return data.keys().hasAll([
+          'requestId', 'uid', 'playerName', 'method', 'settlementRail',
+          'amountCoins', 'fiatCurrency', 'fiatChargeUsd', 'gatewayFeeUsd',
+          'estimatedAssetAmount', 'estimatedAssetSymbol', 'mode', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestId', 'uid', 'playerName', 'playerEmail', 'method', 'settlementRail',
+          'amountCoins', 'fiatCurrency', 'fiatChargeUsd', 'gatewayFeeUsd',
+          'estimatedAssetAmount', 'estimatedAssetSymbol', 'tonAddress', 'memo',
+          'mode', 'status', 'adminNote', 'processedByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(requestId)
+        && data.requestId == requestId
+        && isValidId(data.uid)
+        && data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 32
+        && (!('playerEmail' in data) || data.playerEmail == null || (data.playerEmail is string && data.playerEmail.size() <= 128))
+        && data.method in ['card', 'apple_pay', 'google_pay', 'ton_direct']
+        && data.settlementRail in ['ton', 'usdt']
+        && data.amountCoins is int && data.amountCoins >= 5 && data.amountCoins <= 100000
+        && data.fiatCurrency == 'USD'
+        && (data.fiatChargeUsd is int || data.fiatChargeUsd is float) && data.fiatChargeUsd >= 0
+        && (data.gatewayFeeUsd is int || data.gatewayFeeUsd is float) && data.gatewayFeeUsd >= 0
+        && (data.estimatedAssetAmount is int || data.estimatedAssetAmount is float) && data.estimatedAssetAmount > 0
+        && data.estimatedAssetSymbol in ['TON', 'USDT']
+        && (!('tonAddress' in data) || data.tonAddress == null || (data.tonAddress is string && data.tonAddress.size() <= 128))
+        && (!('memo' in data) || data.memo == null || (data.memo is string && data.memo.size() <= 40))
+        && data.mode == 'preparatory'
+        && data.status in ['pending', 'confirmed', 'rejected']
+        && (!('adminNote' in data) || data.adminNote == null || (data.adminNote is string && data.adminNote.size() <= 200))
+        && (!('processedByUid' in data) || data.processedByUid == null || isValidId(data.processedByUid));
+    }
+
+    function isValidPayoutRequestDoc(data, requestId) {
+      return data.keys().hasAll([
+          'requestId', 'uid', 'playerName', 'method', 'destination',
+          'destinationMasked', 'amountCoins', 'feeCoins', 'netCoins',
+          'estimatedAssetAmount', 'estimatedAssetSymbol', 'mode', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestId', 'uid', 'playerName', 'playerEmail', 'method', 'destination',
+          'destinationMasked', 'amountCoins', 'feeCoins', 'netCoins',
+          'estimatedAssetAmount', 'estimatedAssetSymbol', 'mode', 'status',
+          'adminNote', 'processedByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(requestId)
+        && data.requestId == requestId
+        && isValidId(data.uid)
+        && data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 32
+        && (!('playerEmail' in data) || data.playerEmail == null || (data.playerEmail is string && data.playerEmail.size() <= 128))
+        && data.method in ['card', 'ton', 'usdt']
+        && data.destination is string && data.destination.size() >= 6 && data.destination.size() <= 120
+        && data.destinationMasked is string && data.destinationMasked.size() >= 4 && data.destinationMasked.size() <= 64
+        && data.amountCoins is int && data.amountCoins >= 10 && data.amountCoins <= 100000
+        && data.feeCoins is int && data.feeCoins >= 2 && data.feeCoins < data.amountCoins
+        && data.netCoins is int && data.netCoins == data.amountCoins - data.feeCoins
+        && (data.estimatedAssetAmount is int || data.estimatedAssetAmount is float) && data.estimatedAssetAmount > 0
+        && data.estimatedAssetSymbol in ['USD', 'TON', 'USDT']
+        && data.mode == 'preparatory'
+        && data.status in ['pending', 'approved', 'paid', 'rejected']
+        && (!('adminNote' in data) || data.adminNote == null || (data.adminNote is string && data.adminNote.size() <= 200))
+        && (!('processedByUid' in data) || data.processedByUid == null || isValidId(data.processedByUid));
     }
 
     function isValidPlatformLedgerEntry(data, entryId) {
@@ -218,20 +304,6 @@ service cloud.firestore {
         && data.winReason in ['board_win', 'surrender', 'timeout'];
     }
 
-    function isValidWalletFaucetUpdate(userId) {
-      let threshold = expectedFaucetThreshold();
-      let amount = expectedFaucetAmount();
-      return request.auth.uid == userId
-        && existing().balance < threshold
-        && incoming().balance == existing().balance + amount
-        && incoming().frozen == existing().frozen
-        && incoming().lastAction == 'faucet'
-        && incoming().lastRoomCode == null
-        && incoming().lastTxId is string
-        && isValidId(incoming().lastTxId)
-        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
-    }
-
     function isValidWalletAdminAdjustmentUpdate(userId) {
       return isAdmin()
         && incoming().lastAction == 'admin_adjustment'
@@ -240,6 +312,75 @@ service cloud.firestore {
         && incoming().balance >= 0
         && incoming().lastTxId is string
         && isValidId(incoming().lastTxId)
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletDepositConfirmUpdate(userId) {
+      let reqId = incoming().lastRequestId;
+      let depBefore = get(/databases/$(database)/documents/depositRequests/$(reqId)).data;
+      let depAfter = getAfter(/databases/$(database)/documents/depositRequests/$(reqId)).data;
+      return isAdmin()
+        && isValidId(reqId)
+        && incoming().lastAction == 'deposit_confirm'
+        && incoming().lastRoomCode == null
+        && incoming().lastTxId == (reqId + '_dep')
+        && depBefore.uid == userId
+        && depBefore.status == 'pending'
+        && depAfter.status == 'confirmed'
+        && incoming().balance == existing().balance + depBefore.amountCoins
+        && incoming().frozen == existing().frozen
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletWithdrawHoldUpdate(userId) {
+      let reqId = incoming().lastRequestId;
+      let reqAfter = getAfter(/databases/$(database)/documents/payoutRequests/$(reqId)).data;
+      return request.auth.uid == userId
+        && isValidId(reqId)
+        && incoming().lastAction == 'withdraw_hold'
+        && incoming().lastRoomCode == null
+        && incoming().lastTxId == (reqId + '_hold')
+        && !exists(/databases/$(database)/documents/payoutRequests/$(reqId))
+        && reqAfter.uid == userId
+        && reqAfter.status == 'pending'
+        && reqAfter.amountCoins is int
+        && reqAfter.amountCoins >= 10
+        && incoming().balance == existing().balance - reqAfter.amountCoins
+        && incoming().frozen == existing().frozen + reqAfter.amountCoins
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletWithdrawPaidUpdate(userId) {
+      let reqId = incoming().lastRequestId;
+      let reqBefore = get(/databases/$(database)/documents/payoutRequests/$(reqId)).data;
+      let reqAfter = getAfter(/databases/$(database)/documents/payoutRequests/$(reqId)).data;
+      return isAdmin()
+        && isValidId(reqId)
+        && incoming().lastAction == 'withdraw_paid'
+        && incoming().lastRoomCode == null
+        && incoming().lastTxId == (reqId + '_paid')
+        && reqBefore.uid == userId
+        && reqBefore.status in ['pending', 'approved']
+        && reqAfter.status == 'paid'
+        && incoming().balance == existing().balance
+        && incoming().frozen == existing().frozen - reqBefore.amountCoins
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletWithdrawRefundUpdate(userId) {
+      let reqId = incoming().lastRequestId;
+      let reqBefore = get(/databases/$(database)/documents/payoutRequests/$(reqId)).data;
+      let reqAfter = getAfter(/databases/$(database)/documents/payoutRequests/$(reqId)).data;
+      return isAdmin()
+        && isValidId(reqId)
+        && incoming().lastAction == 'withdraw_refund'
+        && incoming().lastRoomCode == null
+        && incoming().lastTxId == (reqId + '_refund')
+        && reqBefore.uid == userId
+        && reqBefore.status in ['pending', 'approved']
+        && reqAfter.status == 'rejected'
+        && incoming().balance == existing().balance + reqBefore.amountCoins
+        && incoming().frozen == existing().frozen - reqBefore.amountCoins
         && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
     }
 
@@ -270,6 +411,7 @@ service cloud.firestore {
         && incoming().lastAction == 'stake_lock_guest'
         && incoming().lastTxId == (roomCode + '_lock_guest')
         && roomBefore.status == 'waiting'
+        && roomBefore.isPublic == true
         && roomBefore.guestUid == null
         && roomBefore.hostUid != userId
         && roomBefore.stake is int
@@ -366,6 +508,209 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
     }
 
+    function isValidWalletTxRoomSettlement(userId, txId) {
+      let roomCode = incoming().roomCode;
+      let roomBefore = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      let roomAfter = getAfter(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      return roomCode is string
+        && isValidRoomCode(roomCode)
+        && (request.auth.uid == roomBefore.hostUid || request.auth.uid == roomBefore.guestUid)
+        && (userId == roomBefore.hostUid || userId == roomBefore.guestUid)
+        && roomBefore.status in ['playing', 'round_over']
+        && roomBefore.payoutSettled == false
+        && roomAfter.status == 'match_over'
+        && roomAfter.payoutSettled == true
+        && roomAfter.stake is int && roomAfter.stake > 0
+        && incoming().stake == roomAfter.stake
+        && incoming().pot == roomAfter.pot
+        && walletAfter.lastRoomCode == roomCode
+        && (
+          (
+            incoming().type == 'win'
+            && txId == (roomCode + '_win')
+            && userId == roomAfter.payoutWinnerUid
+            && walletAfter.lastAction == 'settle_win'
+            && walletAfter.lastTxId == txId
+            && incoming().amount == roomAfter.winAmount
+            && incoming().signedDelta == roomAfter.winAmount
+            && incoming().rakeAmount == roomAfter.rakeAmount
+          )
+          || (
+            incoming().type == 'rake'
+            && txId == (roomCode + '_rake')
+            && userId == roomAfter.payoutWinnerUid
+            && walletAfter.lastAction == 'settle_win'
+            && roomAfter.rakeAmount > 0
+            && incoming().amount == roomAfter.rakeAmount
+            && incoming().signedDelta == 0
+            && incoming().rakeAmount == roomAfter.rakeAmount
+          )
+          || (
+            incoming().type == 'loss'
+            && txId == (roomCode + '_loss')
+            && userId != roomAfter.payoutWinnerUid
+            && walletAfter.lastAction == 'settle_loss'
+            && walletAfter.lastTxId == txId
+            && incoming().amount == roomAfter.stake
+            && incoming().signedDelta == -roomAfter.stake
+            && incoming().rakeAmount == 0
+          )
+        );
+    }
+
+    function isValidWalletTxRefund(userId, txId) {
+      let roomCode = incoming().roomCode;
+      let roomBefore = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      return roomCode is string
+        && isValidRoomCode(roomCode)
+        && incoming().type == 'stake_refund'
+        && walletAfter.lastAction == 'stake_refund'
+        && walletAfter.lastRoomCode == roomCode
+        && walletAfter.lastTxId == txId
+        && roomBefore.stake is int && roomBefore.stake > 0
+        && incoming().stake == roomBefore.stake
+        && incoming().amount == roomBefore.stake
+        && incoming().signedDelta == roomBefore.stake
+        && incoming().rakeAmount == 0
+        && (
+          (
+            txId == (roomCode + '_refund')
+            && roomBefore.status == 'waiting'
+            && roomBefore.guestUid == null
+            && roomBefore.hostUid == userId
+            && (
+              request.auth.uid == userId
+              || request.time > roomBefore.updatedAt + duration.value(90, 's')
+            )
+            && !existsAfter(/databases/$(database)/documents/rooms/$(roomCode))
+          )
+          || (
+            isAdmin()
+            && (txId == (roomCode + '_refund_host') || txId == (roomCode + '_refund_guest'))
+            && (userId == roomBefore.hostUid || userId == roomBefore.guestUid)
+            && getAfter(/databases/$(database)/documents/rooms/$(roomCode)).data.status in ['abandoned', 'cancelled']
+          )
+        );
+    }
+
+    function isValidWalletTxCashier(userId, txId) {
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      let reqId = walletAfter.lastRequestId;
+      return reqId is string
+        && isValidId(reqId)
+        && walletAfter.lastTxId == txId
+        && incoming().roomCode == null
+        && incoming().stake == 0
+        && incoming().pot == 0
+        && incoming().rakeAmount == 0
+        && incoming().balanceAfter == walletAfter.balance
+        && (
+          (
+            request.auth.uid == userId
+            && incoming().type == 'withdraw_hold'
+            && txId == (reqId + '_hold')
+            && walletAfter.lastAction == 'withdraw_hold'
+            && incoming().amount == getAfter(/databases/$(database)/documents/payoutRequests/$(reqId)).data.amountCoins
+            && incoming().signedDelta == -incoming().amount
+          )
+          || (
+            isAdmin()
+            && incoming().type == 'withdraw_paid'
+            && txId == (reqId + '_paid')
+            && walletAfter.lastAction == 'withdraw_paid'
+            && getAfter(/databases/$(database)/documents/payoutRequests/$(reqId)).data.status == 'paid'
+            && incoming().amount == getAfter(/databases/$(database)/documents/payoutRequests/$(reqId)).data.amountCoins
+            && incoming().signedDelta == 0
+          )
+          || (
+            isAdmin()
+            && incoming().type == 'withdraw_refund'
+            && txId == (reqId + '_refund')
+            && walletAfter.lastAction == 'withdraw_refund'
+            && getAfter(/databases/$(database)/documents/payoutRequests/$(reqId)).data.status == 'rejected'
+            && incoming().amount == getAfter(/databases/$(database)/documents/payoutRequests/$(reqId)).data.amountCoins
+            && incoming().signedDelta == incoming().amount
+          )
+          || (
+            isAdmin()
+            && incoming().type == 'deposit_confirm'
+            && txId == (reqId + '_dep')
+            && walletAfter.lastAction == 'deposit_confirm'
+            && getAfter(/databases/$(database)/documents/depositRequests/$(reqId)).data.status == 'confirmed'
+            && incoming().amount == getAfter(/databases/$(database)/documents/depositRequests/$(reqId)).data.amountCoins
+            && incoming().signedDelta == incoming().amount
+          )
+        );
+    }
+
+    function isValidWalletTxCreate(userId, txId) {
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      return isSignedIn()
+        && isValidId(userId)
+        && isValidId(txId)
+        && isValidWalletTxDoc(incoming(), userId, txId)
+        && incoming().createdAt == request.time
+        && walletAfter.updatedAt == request.time
+        && (
+          (
+            request.auth.uid == userId
+            && incoming().type == 'initial_bonus'
+            && txId == ('init_' + userId)
+            && !exists(/databases/$(database)/documents/wallets/$(userId))
+            && walletAfter.lastAction == 'init'
+            && walletAfter.lastTxId == txId
+            && incoming().roomCode == null
+            && incoming().amount == 0
+            && incoming().signedDelta == 0
+            && incoming().balanceAfter == 0
+            && incoming().stake == 0
+            && incoming().pot == 0
+            && incoming().rakeAmount == 0
+          )
+          || (
+            request.auth.uid == userId
+            && incoming().type == 'stake_lock'
+            && incoming().roomCode is string
+            && isValidRoomCode(incoming().roomCode)
+            && walletAfter.lastRoomCode == incoming().roomCode
+            && walletAfter.lastTxId == txId
+            && (
+              (walletAfter.lastAction == 'stake_lock_host' && txId == (incoming().roomCode + '_lock_host'))
+              || (walletAfter.lastAction == 'stake_lock_guest' && txId == (incoming().roomCode + '_lock_guest'))
+            )
+            && incoming().stake == getAfter(/databases/$(database)/documents/rooms/$(incoming().roomCode)).data.stake
+            && incoming().amount == incoming().stake
+            && incoming().signedDelta == -incoming().stake
+            && incoming().rakeAmount == 0
+          )
+          || (
+            incoming().type in ['win', 'rake', 'loss']
+            && isValidWalletTxRoomSettlement(userId, txId)
+          )
+          || (
+            incoming().type == 'stake_refund'
+            && isValidWalletTxRefund(userId, txId)
+          )
+          || (
+            incoming().type in ['withdraw_hold', 'withdraw_paid', 'withdraw_refund', 'deposit_confirm']
+            && isValidWalletTxCashier(userId, txId)
+          )
+          || (
+            isAdmin()
+            && incoming().type == 'admin_adjustment'
+            && walletAfter.lastAction == 'admin_adjustment'
+            && walletAfter.lastTxId == txId
+            && incoming().roomCode == null
+            && incoming().stake == 0
+            && incoming().pot == 0
+            && incoming().rakeAmount == 0
+            && incoming().balanceAfter == walletAfter.balance
+          )
+        );
+    }
+
     function isRoomClockTimedOut(winnerUid) {
       let stallingSide = winnerUid == existing().hostUid
         ? (existing().hostSide == 'white' ? 'black' : 'white')
@@ -405,6 +750,15 @@ service cloud.firestore {
       allow create, update, delete: if isOwnerAdmin() && isValidId(userId);
     }
 
+    match /adminAuditLog/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidAdminAuditLog(incoming(), logId);
+      allow update, delete: if false;
+    }
+
     match /config/boardTheme {
       allow get: if true;
       allow list: if false;
@@ -434,12 +788,14 @@ service cloud.firestore {
         && isValidId(userId)
         && (request.auth.uid == userId || isAdmin());
 
-      allow list: if isOwnerAdmin();
+      allow list: if isAdmin();
 
       allow create: if isSignedIn()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidUserProfileDoc(incoming(), userId)
+        && incoming().rating == 1200
+        && isValidInitialStats(incoming().stats)
         && (!('isBanned' in incoming()) || incoming().isBanned == false)
         && (!('bannedReason' in incoming()) || incoming().bannedReason == null)
         && (!('bannedAt' in incoming()) || incoming().bannedAt == null)
@@ -459,7 +815,9 @@ service cloud.firestore {
         && (
           (
             request.auth.uid == userId
-            && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'name', 'email', 'country', 'avatar', 'rating', 'stats', 'lastLoginAt', 'createdAt', 'updatedAt', 'preferredMode', 'id'])
+            && incoming().rating == existing().rating
+            && incoming().stats == existing().stats
+            && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar', 'lastLoginAt', 'createdAt', 'updatedAt', 'preferredMode', 'id'])
             && !('preferredMode' in incoming())
             && !('id' in incoming())
           )
@@ -477,13 +835,13 @@ service cloud.firestore {
         && isValidId(userId)
         && (request.auth.uid == userId || isAdmin());
 
-      allow list: if isOwnerAdmin();
+      allow list: if isAdmin();
 
       allow create: if isSignedIn()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidWalletDoc(incoming(), userId)
-        && incoming().balance == expectedInitialBalance()
+        && incoming().balance == 0
         && incoming().frozen == 0
         && incoming().lastAction == 'init'
         && incoming().lastRoomCode == null
@@ -498,15 +856,18 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'lastRoomCode', 'lastTxId', 'lastAction', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
         && (
-          isValidWalletFaucetUpdate(userId)
-          || isValidWalletAdminAdjustmentUpdate(userId)
-          || isValidWalletHostLockUpdate(userId)
+          isValidWalletHostLockUpdate(userId)
           || isValidWalletGuestLockUpdate(userId)
           || isValidWalletRefundUpdate(userId)
           || isValidWalletSettleWinUpdate(userId)
           || isValidWalletSettleLossUpdate(userId)
+          || isValidWalletAdminAdjustmentUpdate(userId)
+          || isValidWalletDepositConfirmUpdate(userId)
+          || isValidWalletWithdrawHoldUpdate(userId)
+          || isValidWalletWithdrawPaidUpdate(userId)
+          || isValidWalletWithdrawRefundUpdate(userId)
         );
 
       allow delete: if false;
@@ -519,30 +880,122 @@ service cloud.firestore {
 
         allow list: if isSignedIn()
           && isValidId(userId)
-          && (
-            (request.auth.uid == userId && resource.data.uid == request.auth.uid)
-            || isOwnerAdmin()
-          );
+          && (request.auth.uid == userId || isAdmin());
 
-        allow create: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(txId)
-          && isValidWalletTxDoc(incoming(), userId, txId)
-          && incoming().createdAt == request.time
-          && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.updatedAt == request.time
-          && (
-            (request.auth.uid == userId && incoming().type != 'admin_adjustment')
-            || incoming().type in ['stake_refund', 'win', 'loss', 'rake']
-            || (isAdmin() && incoming().type in ['admin_adjustment', 'stake_refund'])
-          );
+        allow create: if isValidWalletTxCreate(userId, txId);
 
         allow update, delete: if false;
       }
     }
 
+    match /depositRequests/{requestId} {
+      allow get: if isSignedIn()
+        && isValidId(requestId)
+        && (isAdmin() || (resource != null && resource.data.uid == request.auth.uid));
+
+      allow list: if isSignedIn()
+        && (isAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidId(requestId)
+        && isCallerNotBanned()
+        && isValidDepositRequestDoc(incoming(), requestId)
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().mode == 'preparatory'
+        && (!('adminNote' in incoming()) || incoming().adminNote == null)
+        && (!('processedByUid' in incoming()) || incoming().processedByUid == null)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(requestId)
+        && isValidDepositRequestDoc(incoming(), requestId)
+        && existing().status == 'pending'
+        && incoming().status in ['confirmed', 'rejected']
+        && incoming().requestId == existing().requestId
+        && incoming().uid == existing().uid
+        && incoming().amountCoins == existing().amountCoins
+        && incoming().method == existing().method
+        && incoming().mode == existing().mode
+        && incoming().createdAt == existing().createdAt
+        && incoming().processedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          incoming().status == 'rejected'
+          || (
+            incoming().status == 'confirmed'
+            && getAfter(/databases/$(database)/documents/wallets/$(existing().uid)).data.lastAction == 'deposit_confirm'
+            && getAfter(/databases/$(database)/documents/wallets/$(existing().uid)).data.lastRequestId == requestId
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /payoutRequests/{requestId} {
+      allow get: if isSignedIn()
+        && isValidId(requestId)
+        && (isAdmin() || (resource != null && resource.data.uid == request.auth.uid));
+
+      allow list: if isSignedIn()
+        && (isAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidId(requestId)
+        && isCallerNotBanned()
+        && isValidPayoutRequestDoc(incoming(), requestId)
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().mode == 'preparatory'
+        && (!('adminNote' in incoming()) || incoming().adminNote == null)
+        && (!('processedByUid' in incoming()) || incoming().processedByUid == null)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastAction == 'withdraw_hold'
+        && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastRequestId == requestId
+        && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastTxId == (requestId + '_hold');
+
+      allow update: if isAdmin()
+        && isValidId(requestId)
+        && isValidPayoutRequestDoc(incoming(), requestId)
+        && incoming().requestId == existing().requestId
+        && incoming().uid == existing().uid
+        && incoming().method == existing().method
+        && incoming().destination == existing().destination
+        && incoming().destinationMasked == existing().destinationMasked
+        && incoming().amountCoins == existing().amountCoins
+        && incoming().feeCoins == existing().feeCoins
+        && incoming().netCoins == existing().netCoins
+        && incoming().mode == existing().mode
+        && incoming().createdAt == existing().createdAt
+        && incoming().processedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().status == 'pending'
+            && incoming().status == 'approved'
+          )
+          || (
+            existing().status in ['pending', 'approved']
+            && incoming().status == 'paid'
+            && getAfter(/databases/$(database)/documents/wallets/$(existing().uid)).data.lastAction == 'withdraw_paid'
+            && getAfter(/databases/$(database)/documents/wallets/$(existing().uid)).data.lastRequestId == requestId
+          )
+          || (
+            existing().status in ['pending', 'approved']
+            && incoming().status == 'rejected'
+            && getAfter(/databases/$(database)/documents/wallets/$(existing().uid)).data.lastAction == 'withdraw_refund'
+            && getAfter(/databases/$(database)/documents/wallets/$(existing().uid)).data.lastRequestId == requestId
+          )
+        );
+
+      allow delete: if false;
+    }
+
     match /platformLedger/{entryId} {
       allow get: if isAdmin() && isValidRoomCode(entryId);
-      allow list: if isOwnerAdmin();
+      allow list: if isAdmin();
       allow create: if isSignedIn()
         && isValidRoomCode(entryId)
         && isValidPlatformLedgerEntry(incoming(), entryId)
@@ -556,11 +1009,23 @@ service cloud.firestore {
     }
 
     match /rooms/{roomCode} {
-      allow get: if isValidRoomCode(roomCode) && (isAdmin() || isSignedIn());
+      allow get: if isValidRoomCode(roomCode)
+        && isSignedIn()
+        && (
+          isAdmin()
+          || (
+            resource != null
+            && (
+              resource.data.isPublic == true
+              || resource.data.hostUid == request.auth.uid
+              || resource.data.guestUid == request.auth.uid
+            )
+          )
+        );
 
       allow list: if isSignedIn()
         && (
-          isOwnerAdmin()
+          isAdmin()
           || (resource.data.isPublic == true && resource.data.status == 'waiting')
           || resource.data.hostUid == request.auth.uid
           || resource.data.guestUid == request.auth.uid
@@ -594,10 +1059,6 @@ service cloud.firestore {
         && isValidRoomCode(roomCode)
         && (
           (
-            isAdmin()
-            && (!('adminDiceRoll' in incoming()) || isValidAdminDiceRoll(incoming().adminDiceRoll))
-          )
-          || (
             !incoming().diff(existing()).affectedKeys().hasAny(['adminDiceRoll', 'closedByAdmin'])
             && existing().status != 'abandoned'
             && existing().status != 'cancelled'
@@ -605,6 +1066,7 @@ service cloud.firestore {
             && incoming().roomId == existing().roomId
             && incoming().roomCode == existing().roomCode
             && incoming().hostUid == existing().hostUid
+            && incoming().isPublic == existing().isPublic
             && (!('stake' in existing()) || incoming().stake == existing().stake)
             && (!('rakePercent' in existing()) || incoming().rakePercent == existing().rakePercent)
             && (
@@ -618,6 +1080,7 @@ service cloud.firestore {
               || (
                 isCallerNotBanned()
                 && existing().status == 'waiting'
+                && existing().isPublic == true
                 && existing().guestUid == null
                 && incoming().guestUid == request.auth.uid
                 && request.auth.uid != existing().hostUid
@@ -643,6 +1106,38 @@ service cloud.firestore {
                 && (!('stake' in existing()) || existing().stake == 0 || incoming().status != 'match_over')
               )
             )
+          )
+          || (
+            isAdmin()
+            && (!('stake' in existing()) || existing().stake == 0)
+            && existing().status == 'playing'
+            && incoming().roomId == existing().roomId
+            && incoming().roomCode == existing().roomCode
+            && incoming().hostUid == existing().hostUid
+            && incoming().stake == existing().stake
+            && incoming().pot == existing().pot
+            && incoming().status == 'playing'
+            && incoming().isPublic == existing().isPublic
+            && isValidAdminDiceRoll(incoming().adminDiceRoll)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'boardState', 'adminDiceRoll', 'turnDeadline', 'turnStartedAt', 'turnStartedAtMs', 'lastMoveAt', 'updatedAt'
+            ])
+            && incoming().updatedAt == request.time
+          )
+          || (
+            isAdmin()
+            && existing().status in ['waiting', 'playing', 'round_over']
+            && incoming().status in ['cancelled', 'abandoned']
+            && incoming().closedByAdmin == true
+            && incoming().roomId == existing().roomId
+            && incoming().roomCode == existing().roomCode
+            && incoming().hostUid == existing().hostUid
+            && incoming().isPublic == existing().isPublic
+            && !incoming().diff(existing()).affectedKeys().hasAny(['adminDiceRoll'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'closedByAdmin', 'payoutSettled', 'turnDeadline', 'turnStartedAt', 'turnStartedAtMs', 'endedAt', 'updatedAt'
+            ])
+            && incoming().updatedAt == request.time
           )
         );
 

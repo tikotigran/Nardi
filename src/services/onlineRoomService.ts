@@ -701,6 +701,14 @@ export async function joinOnlineRoomByCode(params: {
   try {
     snap = await getDoc(roomRef);
   } catch (error) {
+    const codeStr =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    const msgStr = error instanceof Error ? error.message.toLowerCase() : '';
+    if (codeStr.includes('permission-denied') || msgStr.includes('permission')) {
+      throw new Error('Этот стол приватный, уже закрыт или не найден.');
+    }
     handleFirestoreError(error, OperationType.GET, roomPath);
   }
 
@@ -862,6 +870,7 @@ export async function joinOnlineRoomByCode(params: {
       error instanceof Error &&
       (error.message.includes('Недостаточно монет') ||
         error.message.includes('уже') ||
+        error.message.includes('приватный') ||
         error.message.includes('Нельзя') ||
         error.message.includes('вышел из сети'))
     ) {
