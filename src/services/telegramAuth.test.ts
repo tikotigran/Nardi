@@ -5,7 +5,10 @@ import {
   detectTelegramEnvironment,
   getTelegramActorId,
   getTelegramUserContext,
+  initializeTelegramWebApp,
+  normalizeTelegramHexColor,
   parseTelegramUserFromInitData,
+  type TelegramWebAppLike,
 } from './telegramAuth';
 
 test('detectTelegramEnvironment returns false for regular browsers and empty WebApp stubs', () => {
@@ -112,4 +115,41 @@ test('getTelegramUserContext and buildTelegramProfileSeed build valid constraine
     type: 'custom',
     dataUrl: 'https://t.me/i/userpic/320/narde_pro.jpg',
   });
+});
+
+test('initializeTelegramWebApp invokes ready, expand, disableVerticalSwipes, colors, and requestFullscreen safely', () => {
+  const calls: string[] = [];
+  const webApp: TelegramWebAppLike = {
+    ready: () => calls.push('ready'),
+    expand: () => calls.push('expand'),
+    disableVerticalSwipes: () => calls.push('disableVerticalSwipes'),
+    setHeaderColor: (c) => calls.push(`header:${c}`),
+    setBackgroundColor: (c) => calls.push(`bg:${c}`),
+    requestFullscreen: () => {
+      calls.push('requestFullscreen');
+      return Promise.reject(new Error('unsupported'));
+    },
+  };
+
+  initializeTelegramWebApp(webApp, { backgroundColor: '#1E140D' });
+  assert.deepEqual(calls, [
+    'ready',
+    'expand',
+    'disableVerticalSwipes',
+    'header:#1e140d',
+    'bg:#1e140d',
+    'requestFullscreen',
+  ]);
+
+  // Older clients without 8.0+ methods and throwing bridges must not throw
+  const legacyCalls: string[] = [];
+  initializeTelegramWebApp({
+    ready: () => legacyCalls.push('ready'),
+    expand: () => {
+      throw new Error('bridge error');
+    },
+  });
+  assert.deepEqual(legacyCalls, ['ready']);
+  assert.equal(normalizeTelegramHexColor('#abc'), '#aabbcc');
+  assert.equal(normalizeTelegramHexColor('invalid'), '#140f0b');
 });

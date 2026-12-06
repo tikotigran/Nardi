@@ -11,13 +11,36 @@ export interface TelegramWebAppUser {
   photo_url?: string;
 }
 
+export interface TelegramSafeAreaInsets {
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
+}
+
 export interface TelegramWebAppLike {
   initData?: string;
   initDataUnsafe?: {
     user?: TelegramWebAppUser;
   };
+  version?: string;
+  isExpanded?: boolean;
+  isFullscreen?: boolean;
+  safeAreaInset?: TelegramSafeAreaInsets;
+  contentSafeAreaInset?: TelegramSafeAreaInsets;
   ready?: () => void;
   expand?: () => void;
+  requestFullscreen?: () => unknown;
+  disableVerticalSwipes?: () => unknown;
+  setHeaderColor?: (color: string) => unknown;
+  setBackgroundColor?: (color: string) => unknown;
+  onEvent?: (eventType: string, callback: () => void) => void;
+  offEvent?: (eventType: string, callback: () => void) => void;
+}
+
+export interface TelegramWebAppInitOptions {
+  backgroundColor?: string;
+  requestFullscreen?: boolean;
 }
 
 export interface TelegramEnvironmentSource {
@@ -186,15 +209,207 @@ export function getTelegramUserContext(
   };
 }
 
-export function notifyTelegramWebAppReady(): void {
+const DEFAULT_TELEGRAM_BG_COLOR = '#140f0b';
+let hasRequestedFullscreen = false;
+let hasSubscribedSafeAreaEvents = false;
+let pendingScriptLoadListener = false;
+let latestBgColor = DEFAULT_TELEGRAM_BG_COLOR;
+
+export function normalizeTelegramHexColor(color?: string | null): string {
+  if (typeof color !== 'string') return DEFAULT_TELEGRAM_BG_COLOR;
+  const trimmed = color.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    const [, r, g, b] = trimmed;
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return DEFAULT_TELEGRAM_BG_COLOR;
+}
+
+export function syncTelegramSafeAreaCssVars(
+  webApp: TelegramWebAppLike | null | undefined
+): void {
+  if (typeof document === 'undefined' || !webApp) return;
+  try {
+    const rootStyle = document.documentElement.style;
+    const safeTop = webApp.safeAreaInset?.top;
+    const safeBottom = webApp.safeAreaInset?.bottom;
+    const contentTop = webApp.contentSafeAreaInset?.top;
+    const contentBottom = webApp.contentSafeAreaInset?.bottom;
+
+    if (typeof safeTop === 'number' && Number.isFinite(safeTop) && safeTop >= 0) {
+      rootStyle.setProperty(
+        '--tg-js-safe-area-inset-top',
+        `${Math.round(safeTop)}px`
+      );
+    }
+    if (
+      typeof safeBottom === 'number' &&
+      Number.isFinite(safeBottom) &&
+      safeBottom >= 0
+    ) {
+      rootStyle.setProperty(
+        '--tg-js-safe-area-inset-bottom',
+        `${Math.round(safeBottom)}px`
+      );
+    }
+    if (
+      typeof contentTop === 'number' &&
+      Number.isFinite(contentTop) &&
+      contentTop >= 0
+    ) {
+      rootStyle.setProperty(
+        '--tg-js-content-safe-area-inset-top',
+        `${Math.round(contentTop)}px`
+      );
+    }
+    if (
+      typeof contentBottom === 'number' &&
+      Number.isFinite(contentBottom) &&
+      contentBottom >= 0
+    ) {
+      rootStyle.setProperty(
+        '--tg-js-content-safe-area-inset-bottom',
+        `${Math.round(contentBottom)}px`
+      );
+    }
+  } catch {
+    // Ignore DOM styling errors
+  }
+}
+
+export function initializeTelegramWebApp(
+  webApp: TelegramWebAppLike | null | undefined,
+  options: TelegramWebAppInitOptions = {}
+): void {
+  if (!webApp) return;
+  const bgColor = normalizeTelegramHexColor(options.backgroundColor);
+
+  try {
+    webApp.ready?.();
+  } catch {
+    // Ignore WebView bridge errors
+  }
+
+  try {
+    webApp.expand?.();
+  } catch {
+    // Ignore WebView bridge errors
+  }
+
+  try {
+    if (typeof webApp.disableVerticalSwipes === 'function') {
+      webApp.disableVerticalSwipes();
+    }
+  } catch {
+    // Ignore WebView bridge errors
+  }
+
+  try {
+    if (typeof webApp.setHeaderColor === 'function') {
+      webApp.setHeaderColor(bgColor);
+    }
+  } catch {
+    // Ignore WebView bridge errors
+  }
+
+  try {
+    if (typeof webApp.setBackgroundColor === 'function') {
+      webApp.setBackgroundColor(bgColor);
+    }
+  } catch {
+    // Ignore WebView bridge errors
+  }
+
+  if (options.requestFullscreen !== false) {
+    try {
+      if (typeof webApp.requestFullscreen === 'function') {
+        const result = webApp.requestFullscreen();
+        if (
+          result &&
+          typeof (result as Promise<unknown>).catch === 'function'
+        ) {
+          void (result as Promise<unknown>).catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore WebView bridge errors
+    }
+  }
+}
+
+export function applyTelegramThemeColors(backgroundColor?: string): void {
+  latestBgColor = normalizeTelegramHexColor(backgroundColor);
   if (typeof window === 'undefined') return;
   try {
     const { isMiniApp, webApp } = detectTelegramEnvironment(
       window as unknown as TelegramEnvironmentSource
     );
     if (!isMiniApp || !webApp) return;
-    webApp.ready?.();
-    webApp.expand?.();
+    if (typeof webApp.setHeaderColor === 'function') {
+      webApp.setHeaderColor(latestBgColor);
+    }
+    if (typeof webApp.setBackgroundColor === 'function') {
+      webApp.setBackgroundColor(latestBgColor);
+    }
+  } catch {
+    // Ignore WebView bridge errors
+  }
+}
+
+export function notifyTelegramWebAppReady(backgroundColor?: string): void {
+  if (backgroundColor) {
+    latestBgColor = normalizeTelegramHexColor(backgroundColor);
+  }
+  if (typeof window === 'undefined') return;
+  try {
+    const { isMiniApp, webApp } = detectTelegramEnvironment(
+      window as unknown as TelegramEnvironmentSource
+    );
+    if (!isMiniApp) return;
+
+    if (!webApp) {
+      if (!pendingScriptLoadListener && typeof document !== 'undefined') {
+        const tgScript = document.querySelector(
+          'script[src*="telegram-web-app.js"]'
+        );
+        if (tgScript) {
+          pendingScriptLoadListener = true;
+          tgScript.addEventListener(
+            'load',
+            () => {
+              notifyTelegramWebAppReady(latestBgColor);
+            },
+            { once: true }
+          );
+        }
+      }
+      return;
+    }
+
+    const shouldRequestFullscreen = !hasRequestedFullscreen;
+    hasRequestedFullscreen = true;
+    initializeTelegramWebApp(webApp, {
+      backgroundColor: latestBgColor,
+      requestFullscreen: shouldRequestFullscreen,
+    });
+    syncTelegramSafeAreaCssVars(webApp);
+
+    if (
+      !hasSubscribedSafeAreaEvents &&
+      typeof webApp.onEvent === 'function'
+    ) {
+      hasSubscribedSafeAreaEvents = true;
+      const handleSafeAreaUpdate = () => {
+        syncTelegramSafeAreaCssVars(webApp);
+      };
+      webApp.onEvent('safeAreaChanged', handleSafeAreaUpdate);
+      webApp.onEvent('contentSafeAreaChanged', handleSafeAreaUpdate);
+      webApp.onEvent('fullscreenChanged', handleSafeAreaUpdate);
+      webApp.onEvent('viewportChanged', handleSafeAreaUpdate);
+    }
   } catch {
     // Ignore WebView bridge errors
   }

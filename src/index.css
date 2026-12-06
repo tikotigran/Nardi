@@ -5,6 +5,20 @@
     --font-display: 'Cormorant Garamond', Georgia, serif;
     --font-sans: 'Manrope', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    --app-safe-top: calc(
+      max(
+        var(--tg-safe-area-inset-top, var(--tg-js-safe-area-inset-top, 0px)),
+        env(safe-area-inset-top, 0px)
+      ) +
+        var(--tg-content-safe-area-inset-top, var(--tg-js-content-safe-area-inset-top, 0px))
+    );
+    --app-safe-bottom: calc(
+      max(
+        var(--tg-safe-area-inset-bottom, var(--tg-js-safe-area-inset-bottom, 0px)),
+        env(safe-area-inset-bottom, 0px)
+      ) +
+        var(--tg-content-safe-area-inset-bottom, var(--tg-js-content-safe-area-inset-bottom, 0px))
+    );
   }
 
   html,

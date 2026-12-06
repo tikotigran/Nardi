@@ -137,6 +137,7 @@ import {
   subscribeToWalletTransactions,
 } from './services/walletService';
 import {
+  applyTelegramThemeColors,
   getTelegramUserContext,
   isTelegramMiniApp,
   loadTelegramLocalProfile,
@@ -208,8 +209,10 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    document.body.style.backgroundColor = boardTheme.appBgColor;
+    if (typeof document !== 'undefined') {
+      document.body.style.backgroundColor = boardTheme.appBgColor;
+    }
+    applyTelegramThemeColors(boardTheme.appBgColor);
   }, [boardTheme.appBgColor]);
 
   const [lobbyTables, setLobbyTables] = useState<OnlineTableDoc[]>([]);
@@ -289,8 +292,10 @@ export default function App() {
     activeOnlineCodeRef.current = null;
   }, []);
 
+  const initialAppBgColorRef = useRef(boardTheme.appBgColor);
+
   useEffect(() => {
-    notifyTelegramWebAppReady();
+    notifyTelegramWebAppReady(initialAppBgColorRef.current);
     return () => {
       clearScheduledTimers();
       detachOnlineRoom();
@@ -2050,8 +2055,8 @@ export default function App() {
       style={appThemeVars as React.CSSProperties}
       className={
         screen === 'playing'
-          ? 'h-[100dvh] max-h-[100dvh] overflow-hidden w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[env(safe-area-inset-top)] pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:pb-0'
-          : 'min-h-screen w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
+          ? 'h-[100dvh] max-h-[100dvh] overflow-hidden w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[calc(0.75rem+var(--app-safe-bottom))] lg:pb-0'
+          : 'min-h-screen w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
       }
     >
       {showRegistrationGate ? (
