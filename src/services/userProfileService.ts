@@ -11,6 +11,10 @@ import { OperationType, db, handleFirestoreError } from '../firebase';
 import { AppLanguage, PlayerAvatar, PlayerProfile } from '../game/types';
 import { isSupportedLanguage } from '../i18n/i18nLogic';
 import { PRESET_AVATARS, createDefaultProfile } from './profileService';
+import {
+  TelegramUserContext,
+  buildTelegramProfileSeed,
+} from './telegramAuth';
 
 interface FirestoreUserDoc {
   uid: string;
@@ -97,6 +101,18 @@ export function buildDefaultProfileFromGoogleUser(
     email: user.email?.trim() || base.email,
     name: resolvedName,
     avatar: resolvedAvatar,
+  };
+}
+
+export function buildDefaultProfileFromTelegramUser(
+  user: User,
+  tgUser: TelegramUserContext | null,
+  fallback?: PlayerProfile
+): PlayerProfile {
+  const seeded = buildTelegramProfileSeed(tgUser, fallback);
+  return {
+    ...buildDefaultProfileFromGoogleUser(user, seeded),
+    id: user.uid,
   };
 }
 

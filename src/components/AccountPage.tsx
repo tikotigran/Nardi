@@ -34,6 +34,7 @@ import {
   compressAvatarImage,
 } from '../services/profileService';
 import { FAUCET_AMOUNT, formatCoins } from '../services/walletLogic';
+import { getTelegramUserContext } from '../services/telegramAuth';
 import { AvatarDisplay } from './AvatarDisplay';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { WalletPanel } from './WalletPanel';
@@ -360,7 +361,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                       <span>{t('accountGoogleConnected')}</span>
                     </div>
                     <div className="text-xs text-[#d6e5d9] truncate">
-                      {authUser.email}
+                      {authUser.email ||
+                        (() => {
+                          const tgUser = getTelegramUserContext();
+                          return tgUser
+                            ? `Telegram ID: ${tgUser.id}`
+                            : profile.name;
+                        })()}
                     </div>
                     <p className="text-[11px] text-[#9ebaa2] leading-relaxed">
                       {t('accountGoogleDesc')}

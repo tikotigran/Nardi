@@ -53,6 +53,11 @@ import {
   refundLocalWalletStake,
   settleLocalMatchWallets,
 } from './walletService';
+import {
+  getTelegramActorId,
+  getTelegramUserContext,
+  isTelegramMiniApp,
+} from './telegramAuth';
 
 export type OnlineTableDoc = FirestoreRoomDoc;
 
@@ -62,6 +67,7 @@ const TAB_ACTOR_KEY = 'narde_tab_actor_v1';
 const BROADCAST_CHANNEL_NAME = 'narde_lobby_channel_v1';
 const WAITING_TTL_MS = HOST_ONLINE_TIMEOUT_MS;
 const ABANDONED_TTL_MS = 2 * 60 * 1000;
+let inMemoryFallbackActorId: string | null = null;
 
 function appendLocalPlatformLedger(entry: PlatformLedgerEntry): void {
   if (typeof window === 'undefined') return;
@@ -103,6 +109,16 @@ export function getSessionActorId(authUser: User | null): string {
   if (typeof window === 'undefined') {
     return 'guest_ssr';
   }
+  if (isTelegramMiniApp()) {
+    const tgUser = getTelegramUserContext();
+    if (tgUser?.id) {
+      return getTelegramActorId(tgUser.id);
+    }
+    if (!inMemoryFallbackActorId) {
+      inMemoryFallbackActorId = `tg_guest_${Math.random().toString(36).slice(2, 10)}`;
+    }
+    return inMemoryFallbackActorId;
+  }
   try {
     const existing = window.sessionStorage.getItem(TAB_ACTOR_KEY);
     if (existing) return existing;
@@ -110,7 +126,10 @@ export function getSessionActorId(authUser: User | null): string {
     window.sessionStorage.setItem(TAB_ACTOR_KEY, created);
     return created;
   } catch {
-    return `guest_${Math.random().toString(36).slice(2, 10)}`;
+    if (!inMemoryFallbackActorId) {
+      inMemoryFallbackActorId = `guest_${Math.random().toString(36).slice(2, 10)}`;
+    }
+    return inMemoryFallbackActorId;
   }
 }
 

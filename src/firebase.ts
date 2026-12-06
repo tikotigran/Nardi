@@ -4,8 +4,10 @@ import {
   User,
   getAuth,
   onAuthStateChanged,
+  signInAnonymously,
   signInWithPopup,
   signOut,
+  updateProfile,
 } from 'firebase/auth';
 import {
   doc,
@@ -13,6 +15,10 @@ import {
   getFirestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import {
+  getTelegramUserContext,
+  isTelegramMiniApp,
+} from './services/telegramAuth';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -123,7 +129,25 @@ export function subscribeToAuth(
   return onAuthStateChanged(auth, callback);
 }
 
+export async function signInWithTelegramMiniApp(): Promise<User> {
+  if (auth.currentUser) {
+    return auth.currentUser;
+  }
+  const credential = await signInAnonymously(auth);
+  const tgUser = getTelegramUserContext();
+  if (tgUser) {
+    await updateProfile(credential.user, {
+      displayName: tgUser.displayName,
+      ...(tgUser.photoUrl ? { photoURL: tgUser.photoUrl } : {}),
+    }).catch(() => {});
+  }
+  return credential.user;
+}
+
 export async function signInWithGoogle(): Promise<User> {
+  if (isTelegramMiniApp()) {
+    return signInWithTelegramMiniApp();
+  }
   try {
     const result = await signInWithPopup(auth, googleProvider);
     return result.user;

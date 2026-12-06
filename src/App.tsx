@@ -21,6 +21,7 @@ import { RulesModal } from './components/RulesModal';
 import { WaitingOpponentOverlay } from './components/WaitingOpponentOverlay';
 import {
   signInWithGoogle,
+  signInWithTelegramMiniApp,
   signOutFirebase,
   subscribeToAuth,
 } from './firebase';
@@ -107,6 +108,7 @@ import {
 } from './services/profileService';
 import {
   buildDefaultProfileFromGoogleUser,
+  buildDefaultProfileFromTelegramUser,
   fetchCloudUserProfile,
   saveCloudUserProfile,
 } from './services/userProfileService';
@@ -134,6 +136,13 @@ import {
   subscribeToWallet,
   subscribeToWalletTransactions,
 } from './services/walletService';
+import {
+  getTelegramUserContext,
+  isTelegramMiniApp,
+  loadTelegramLocalProfile,
+  notifyTelegramWebAppReady,
+  saveTelegramLocalProfile,
+} from './services/telegramAuth';
 
 function getInitialAutostart(): boolean {
   if (typeof window === 'undefined') return false;
@@ -251,6 +260,8 @@ export default function App() {
   const activeOnlineCodeRef = useRef<string | null>(null);
   const didAutoJoinUrlRef = useRef(false);
   const isSigningInRef = useRef(false);
+  const manualTelegramSignOutRef = useRef(false);
+  const telegramAutoAuthStartedRef = useRef(false);
   const closedStaleTablesRef = useRef<Set<string>>(new Set());
 
   roomRef.current = room;
@@ -279,11 +290,84 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    notifyTelegramWebAppReady();
     return () => {
       clearScheduledTimers();
       detachOnlineRoom();
     };
   }, [clearScheduledTimers, detachOnlineRoom]);
+
+  const authenticateInTelegramMiniApp = useCallback(async () => {
+    notifyTelegramWebAppReady();
+    const tgUser = getTelegramUserContext();
+    setAuthError(null);
+    setRegBusy(true);
+    isSigningInRef.current = true;
+
+    const activateTelegramLocalFallback = () => {
+      const localTgProfile = loadTelegramLocalProfile(tgUser, profileRef.current);
+      savePlayerProfile(localTgProfile);
+      setProfile(localTgProfile);
+      syncProfileLanguage(localTgProfile.preferredLanguage);
+      setAuthError(null);
+      setCloudProfileLoaded(true);
+      setGuestEntered(true);
+      setScreen('lobby');
+    };
+
+    try {
+      if (!firebaseEnabled) {
+        activateTelegramLocalFallback();
+        return;
+      }
+
+      const user = await signInWithTelegramMiniApp();
+      const [existingCloud, adminFlag] = await Promise.all([
+        fetchCloudUserProfile(user.uid),
+        checkUserIsAdmin(user).catch(() => false),
+      ]);
+      setIsAdmin(adminFlag);
+
+      if (existingCloud) {
+        savePlayerProfile(existingCloud);
+        if (tgUser) saveTelegramLocalProfile(tgUser.id, existingCloud);
+        setProfile(existingCloud);
+        syncProfileLanguage(existingCloud.preferredLanguage);
+        void saveCloudUserProfile(user.uid, existingCloud, {
+          email: user.email,
+          touchLogin: true,
+        }).catch(() => {});
+      } else {
+        const autoProfile = buildDefaultProfileFromTelegramUser(
+          user,
+          tgUser,
+          profileRef.current
+        );
+        const saved = await saveCloudUserProfile(user.uid, autoProfile, {
+          email: user.email,
+          touchLogin: true,
+          knownExists: false,
+        });
+        savePlayerProfile(saved);
+        if (tgUser) saveTelegramLocalProfile(tgUser.id, saved);
+        setProfile(saved);
+        syncProfileLanguage(saved.preferredLanguage);
+      }
+      setCloudProfileLoaded(true);
+      setGuestEntered(false);
+    } catch (err) {
+      console.warn(
+        'Telegram Mini App Firebase anonymous auth unavailable, falling back to Telegram ID session:',
+        err
+      );
+      activateTelegramLocalFallback();
+    } finally {
+      isSigningInRef.current = false;
+      setAuthLoading(false);
+      setCloudProfileLoaded(true);
+      setRegBusy(false);
+    }
+  }, [firebaseEnabled, syncProfileLanguage]);
 
   // Subscribe to Firebase Auth state & auto-provision / sync cloud user profile
   useEffect(() => {
@@ -299,16 +383,27 @@ export default function App() {
       if (!active) return;
       window.clearTimeout(fallbackTimer);
       setAuthUser(user);
-      setAuthLoading(false);
 
       if (!user) {
         setIsAdmin(false);
         if (screenRef.current === 'admin') {
           setScreen('lobby');
         }
+        if (
+          isTelegramMiniApp() &&
+          !manualTelegramSignOutRef.current &&
+          !telegramAutoAuthStartedRef.current
+        ) {
+          telegramAutoAuthStartedRef.current = true;
+          void authenticateInTelegramMiniApp();
+          return;
+        }
+        setAuthLoading(false);
         setCloudProfileLoaded(true);
         return;
       }
+
+      setAuthLoading(false);
 
       void checkUserIsAdmin(user)
         .then((flag) => {
@@ -327,8 +422,10 @@ export default function App() {
       void fetchCloudUserProfile(user.uid)
         .then(async (cloudProfile) => {
           if (!active) return;
+          const tgUser = getTelegramUserContext();
           if (cloudProfile) {
             savePlayerProfile(cloudProfile);
+            if (tgUser) saveTelegramLocalProfile(tgUser.id, cloudProfile);
             setProfile(cloudProfile);
             syncProfileLanguage(cloudProfile.preferredLanguage);
             void saveCloudUserProfile(user.uid, cloudProfile, {
@@ -336,10 +433,9 @@ export default function App() {
               touchLogin: true,
             }).catch(() => {});
           } else {
-            const autoProfile = buildDefaultProfileFromGoogleUser(
-              user,
-              profileRef.current
-            );
+            const autoProfile = isTelegramMiniApp()
+              ? buildDefaultProfileFromTelegramUser(user, tgUser, profileRef.current)
+              : buildDefaultProfileFromGoogleUser(user, profileRef.current);
             const saved = await saveCloudUserProfile(user.uid, autoProfile, {
               email: user.email,
               touchLogin: true,
@@ -347,6 +443,7 @@ export default function App() {
             });
             if (!active) return;
             savePlayerProfile(saved);
+            if (tgUser) saveTelegramLocalProfile(tgUser.id, saved);
             setProfile(saved);
             syncProfileLanguage(saved.preferredLanguage);
           }
@@ -366,7 +463,7 @@ export default function App() {
       window.clearTimeout(fallbackTimer);
       unsub();
     };
-  }, [syncProfileLanguage]);
+  }, [authenticateInTelegramMiniApp, syncProfileLanguage]);
 
   // Subscribe to global platform economy config (rake %, initial bonus, faucet)
   useEffect(() => {
@@ -1017,6 +1114,12 @@ export default function App() {
   ]);
 
   const authenticateWithGoogle = useCallback(async (isRegisterFlow: boolean) => {
+    if (isTelegramMiniApp()) {
+      manualTelegramSignOutRef.current = false;
+      await authenticateInTelegramMiniApp();
+      return;
+    }
+
     setAuthError(null);
     setRegBusy(true);
     isSigningInRef.current = true;
@@ -1063,7 +1166,7 @@ export default function App() {
       isSigningInRef.current = false;
       setRegBusy(false);
     }
-  }, [syncProfileLanguage]);
+  }, [authenticateInTelegramMiniApp, syncProfileLanguage]);
 
   const handleSignInGoogle = useCallback(async () => {
     await authenticateWithGoogle(false);
@@ -1119,6 +1222,9 @@ export default function App() {
       }
     }
     detachOnlineRoom();
+    if (isTelegramMiniApp()) {
+      manualTelegramSignOutRef.current = true;
+    }
     setOnlineError(null);
     setIsAdmin(false);
     setGuestEntered(false);
@@ -1515,6 +1621,8 @@ export default function App() {
   const handleSaveProfile = useCallback(
     (updated: PlayerProfile) => {
       savePlayerProfile(updated);
+      const tgUser = getTelegramUserContext();
+      if (tgUser) saveTelegramLocalProfile(tgUser.id, updated);
       setProfile(updated);
       setRoom((prev) => syncProfileToRoom(prev, updated));
       if (authUser) {
@@ -1535,6 +1643,8 @@ export default function App() {
         preferredLanguage: nextLang,
       };
       savePlayerProfile(nextProfile);
+      const tgUser = getTelegramUserContext();
+      if (tgUser) saveTelegramLocalProfile(tgUser.id, nextProfile);
       setProfile(nextProfile);
       if (authUser) {
         void saveCloudUserProfile(authUser.uid, nextProfile, {
