@@ -248,6 +248,11 @@
         "whiteCheckerInnerColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
         "blackCheckerColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
         "blackCheckerInnerColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "appBgColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "panelBgColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "accentColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "checkerStyle": { "type": "string", "enum": ["classic", "smooth", "premium"] },
+        "diceStyle": { "type": "string", "enum": ["classic", "dark_gold", "tactile_3d"] },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedByUid": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }

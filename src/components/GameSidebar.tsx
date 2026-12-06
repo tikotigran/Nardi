@@ -34,8 +34,8 @@ interface GameSidebarProps {
   onOpenRules: () => void;
 }
 
-function formatSeconds(sec: number | null): string {
-  if (sec === null) return '--:--';
+function formatSeconds(sec: number | null): string | null {
+  if (sec === null) return null;
   const clamped = Math.max(0, Math.floor(sec));
   const m = Math.floor(clamped / 60);
   const s = clamped % 60;
@@ -46,8 +46,6 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
   room,
   wallet,
   paidTimerDisplay,
-  whitePip,
-  blackPip,
   secondsLeft,
   autoRoll,
   muted,
@@ -108,7 +106,6 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
   const topSide: Player = localSide === 'black' ? 'white' : 'black';
   const bottomSide: Player = topSide === 'white' ? 'black' : 'white';
 
-  const getSidePip = (side: Player) => (side === 'white' ? whitePip : blackPip);
   const getSideIsTurn = (side: Player) => {
     if (isOpeningRoll && room.status === 'playing') {
       if (!isOnline) return side === localSide;
@@ -121,11 +118,11 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     return side === 'black' ? isBlackTurn : isWhiteTurn;
   };
 
-  const getSideTimerText = (side: Player) => {
-    const isSideClockActive = paidTimerDisplay
-      ? paidTimerDisplay.activeSide === side
-      : getSideIsTurn(side);
-    if (!isSideClockActive) return '—';
+  const getSideClockActive = (side: Player) =>
+    paidTimerDisplay ? paidTimerDisplay.activeSide === side : getSideIsTurn(side);
+
+  const getSideTimerText = (side: Player): string | null => {
+    if (!getSideClockActive(side)) return null;
     if (paidTimerDisplay && paidTimerDisplay.turnSecondsLeft !== null) {
       if (paidTimerDisplay.inReserve) return t('sideReserve');
       return formatSeconds(paidTimerDisplay.turnSecondsLeft);
@@ -133,31 +130,34 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     return formatSeconds(secondsLeft);
   };
 
+  const getSideLowClock = (side: Player) =>
+    getSideClockActive(side) &&
+    ((paidTimerDisplay?.inReserve ?? false) ||
+      (paidTimerDisplay?.turnSecondsLeft ?? secondsLeft ?? 99) <= 10);
+
+  const getReserveSec = (side: Player) =>
+    paidTimerDisplay
+      ? paidTimerDisplay.reserveSecondsLeft[side]
+      : Math.ceil((room.reserveBankMs?.[side] ?? 0) / 1000);
+
   const renderDesktopPlayerCard = (
     side: Player,
     testId: 'opponent-card' | 'player-card'
   ) => {
     const player = players[side];
     const isTurn = getSideIsTurn(side);
-    const isClockActive = paidTimerDisplay
-      ? paidTimerDisplay.activeSide === side
-      : isTurn;
-    const pip = getSidePip(side);
+    const isClockActive = getSideClockActive(side);
+    const timerText = getSideTimerText(side);
     const statusText = getSideStatusText(side);
-    const reserveSec = paidTimerDisplay
-      ? paidTimerDisplay.reserveSecondsLeft[side]
-      : Math.ceil((room.reserveBankMs?.[side] ?? 0) / 1000);
-    const isLowClock =
-      isClockActive &&
-      ((paidTimerDisplay?.inReserve ?? false) ||
-        (paidTimerDisplay?.turnSecondsLeft ?? secondsLeft ?? 99) <= 10);
+    const reserveSec = getReserveSec(side);
+    const isLowClock = getSideLowClock(side);
 
     return (
       <section
         className={`rounded-xl border p-2.5 transition-colors ${
           isTurn
-            ? 'border-[#d4a359] bg-[#2a1b12]'
-            : 'border-[#3a2618] bg-[#20150e]'
+            ? 'border-[var(--app-accent,#d4a359)] bg-[var(--app-panel-surface,#2a1b12)]'
+            : 'border-[var(--app-panel-border,#3a2618)] bg-[var(--app-panel-bg,#20150e)]'
         }`}
         data-testid={testId}
       >
@@ -184,48 +184,34 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             </div>
             <div className="flex items-center justify-between gap-2 mt-0.5 text-xs">
               <span
-                className={
-                  isTurn ? 'text-[#e5b869] font-semibold' : 'text-[#a89073]'
-                }
+                className={`truncate ${
+                  isTurn
+                    ? 'text-[var(--app-accent,#e5b869)] font-semibold'
+                    : 'text-[#a89073]'
+                }`}
               >
                 {statusText}
               </span>
-              <span className="font-mono-tabular text-[#8f775b]">
-                {player.rating}
-              </span>
+              {timerText && (
+                <span
+                  className={`font-mono-tabular font-semibold shrink-0 ${
+                    isLowClock
+                      ? 'text-[#f87171]'
+                      : isClockActive
+                      ? 'text-[var(--app-accent,#e5b869)]'
+                      : 'text-[#846e54]'
+                  }`}
+                  data-testid={`turn-timer-${side}`}
+                >
+                  {timerText}
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        <div className="mt-2 pt-1.5 border-t border-[#372417] flex items-center justify-between text-xs">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[#a89073]">Pip:</span>
-            <span
-              className="font-mono-tabular font-bold text-[#faf2e4]"
-              data-testid={`pip-${side}`}
-            >
-              {pip}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-[#a89073]">{t('sideTimer')}</span>
-            <span
-              className={`font-mono-tabular font-semibold ${
-                isLowClock
-                  ? 'text-[#f87171]'
-                  : isClockActive
-                  ? 'text-[#e5b869]'
-                  : 'text-[#846e54]'
-              }`}
-              data-testid={`turn-timer-${side}`}
-            >
-              {getSideTimerText(side)}
-            </span>
-          </div>
-        </div>
-
         {isPaidMatch && (
-          <div className="mt-1 flex items-center justify-between text-[11px]">
+          <div className="mt-1.5 pt-1 border-t border-[var(--app-panel-border,#372417)] flex items-center justify-between text-[11px]">
             <span className="text-[#a89073]">{t('sideReserveBank')}</span>
             <span
               className={`font-mono-tabular font-semibold ${
@@ -244,11 +230,11 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
           <div className="mt-2 space-y-1.5">
             {wallet && (
               <div
-                className="flex items-center justify-between px-2.5 py-1 rounded-lg border border-[#3d291a] bg-[#160f0a] text-[11px]"
+                className="flex items-center justify-between px-2.5 py-1 rounded-lg border border-[var(--app-panel-border,#3d291a)] bg-[var(--app-panel-surface,#160f0a)] text-[11px]"
                 data-testid="sidebar-wallet-balance"
               >
                 <span className="text-[#bfa98a] inline-flex items-center gap-1">
-                  <Coins className="w-3 h-3 text-[#e5b869]" />
+                  <Coins className="w-3 h-3 text-[var(--app-accent,#e5b869)]" />
                   <span>{t('sideBalance')}</span>
                 </span>
                 <span className="font-mono-tabular font-bold text-[#f3d48c]">
@@ -260,9 +246,9 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               type="button"
               onClick={onOpenProfile}
               data-testid="sidebar-profile-btn"
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#4d3421] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#ecdcc4] transition-colors cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--app-panel-border,#4d3421)] bg-[var(--app-panel-surface,#241810)] hover:bg-[var(--app-panel-surface-hover,#322116)] text-xs font-semibold text-[#ecdcc4] transition-colors cursor-pointer"
             >
-              <UserCog className="w-3.5 h-3.5 text-[#e5b869]" />
+              <UserCog className="w-3.5 h-3.5 text-[var(--app-accent,#e5b869)]" />
               <span>{t('sideProfileBtn')}</span>
             </button>
           </div>
@@ -271,16 +257,21 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     );
   };
 
+  const topTimerText = getSideTimerText(topSide);
+  const bottomTimerText = getSideTimerText(bottomSide);
+  const topReserveText = isPaidMatch ? formatSeconds(getReserveSec(topSide)) : null;
+  const bottomReserveText = isPaidMatch ? formatSeconds(getReserveSec(bottomSide)) : null;
+
   return (
     <>
       {/* Desktop Left Sidebar */}
       <aside
-        className="hidden lg:flex lg:flex-col lg:w-[264px] h-full min-h-0 shrink-0 rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 p-2.5 justify-between gap-2 shadow-xl overflow-y-auto"
+        className="hidden lg:flex lg:flex-col lg:w-[264px] h-full min-h-0 shrink-0 rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 p-2.5 justify-between gap-2 shadow-xl overflow-y-auto"
         data-testid="desktop-sidebar"
       >
         {renderDesktopPlayerCard(topSide, 'opponent-card')}
 
-        <section className="rounded-xl border border-[#422c1b] bg-[#150e09] p-2.5 flex flex-col gap-2">
+        <section className="rounded-xl border border-[var(--app-panel-border,#422c1b)] bg-[var(--app-panel-surface,#150e09)] p-2.5 flex flex-col gap-2">
           <div className="text-center">
             <div className="text-[11px] font-semibold tracking-wider uppercase text-[#b59b79]">
               {mode === 'short' ? t('backgammonShort') : t('backgammonLong')}
@@ -296,7 +287,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             </div>
             {isOnline && room.roomCode && (
               <div
-                className="mt-0.5 font-mono-tabular text-[11px] font-semibold tracking-wider text-[#d4a359]"
+                className="mt-0.5 font-mono-tabular text-[11px] font-semibold tracking-wider text-[var(--app-accent,#d4a359)]"
                 data-testid="sidebar-room-code"
               >
                 {t('lobbyTableCode', { code: room.roomCode })}
@@ -304,10 +295,10 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             )}
             {isPaidMatch && (
               <div
-                className="mt-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-md border border-[#5f4124] bg-[#241810] font-mono-tabular text-[11px] font-bold text-[#f3d48c]"
+                className="mt-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-md border border-[var(--app-panel-border,#5f4124)] bg-[var(--app-panel-bg,#241810)] font-mono-tabular text-[11px] font-bold text-[#f3d48c]"
                 data-testid="sidebar-stake-pot"
               >
-                <Coins className="w-3 h-3 text-[#e5b869]" />
+                <Coins className="w-3 h-3 text-[var(--app-accent,#e5b869)]" />
                 <span>
                   {t('sideStakePot', {
                     stake: formatCoins(stake),
@@ -319,7 +310,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
           </div>
 
           <div
-            className="flex items-center justify-center gap-4 py-1.5 rounded-lg bg-[#20150e] border border-[#362417]"
+            className="flex items-center justify-center gap-4 py-1.5 rounded-lg bg-[var(--app-panel-bg,#20150e)] border border-[var(--app-panel-border,#362417)]"
             data-testid="match-score"
           >
             <div className="flex flex-col items-center">
@@ -352,19 +343,19 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               data-testid="autoroll-toggle"
               className={`flex-1 inline-flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                 autoRoll
-                  ? 'border-[#d4a359] bg-[#312014] text-[#faf2e4]'
-                  : 'border-[#3d281a] bg-[#21160f] text-[#bca587] hover:text-[#ebdec9]'
+                  ? 'border-[var(--app-accent,#d4a359)] bg-[var(--app-panel-bg,#312014)] text-[#faf2e4]'
+                  : 'border-[var(--app-panel-border,#3d281a)] bg-[var(--app-panel-bg,#21160f)] text-[#bca587] hover:text-[#ebdec9]'
               }`}
             >
               <span>{t('sideAutoRoll')}</span>
               <span
                 aria-hidden="true"
                 className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
-                  autoRoll ? 'bg-[#d4a359]' : 'bg-[#4b3525]'
+                  autoRoll ? 'bg-[var(--app-accent,#d4a359)]' : 'bg-[#4b3525]'
                 }`}
               >
                 <span
-                  className={`inline-block h-3 w-3 rounded-full bg-[#1a1008] transition-transform ${
+                  className={`inline-block h-3 w-3 rounded-full bg-[var(--app-accent-text,#1a1008)] transition-transform ${
                     autoRoll ? 'translate-x-3.5' : 'translate-x-0.5'
                   }`}
                 />
@@ -376,12 +367,12 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               onClick={onToggleMute}
               aria-label={muted ? t('sideMuteOn') : t('sideMuteOff')}
               title={muted ? t('sideMuteOn') : t('sideMuteOff')}
-              className="p-1.5 rounded-lg border border-[#3d281a] bg-[#21160f] hover:bg-[#2d1e14] text-[#dfd1bc] transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg border border-[var(--app-panel-border,#3d281a)] bg-[var(--app-panel-bg,#21160f)] hover:bg-[var(--app-panel-surface-hover,#2d1e14)] text-[#dfd1bc] transition-colors cursor-pointer"
             >
               {muted ? (
                 <VolumeX className="w-4 h-4 text-[#9f8669]" />
               ) : (
-                <Volume2 className="w-4 h-4 text-[#d4a359]" />
+                <Volume2 className="w-4 h-4 text-[var(--app-accent,#d4a359)]" />
               )}
             </button>
 
@@ -390,9 +381,9 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               onClick={onOpenRules}
               aria-label={t('rulesTitle')}
               title={t('rulesTitle')}
-              className="p-1.5 rounded-lg border border-[#3d281a] bg-[#21160f] hover:bg-[#2d1e14] text-[#dfd1bc] transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg border border-[var(--app-panel-border,#3d281a)] bg-[var(--app-panel-bg,#21160f)] hover:bg-[var(--app-panel-surface-hover,#2d1e14)] text-[#dfd1bc] transition-colors cursor-pointer"
             >
-              <BookOpen className="w-4 h-4 text-[#d4a359]" />
+              <BookOpen className="w-4 h-4 text-[var(--app-accent,#d4a359)]" />
             </button>
           </div>
 
@@ -401,9 +392,9 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               type="button"
               onClick={onUndo}
               disabled={!canUndo}
-              className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg border border-[#4a311f] bg-[#261911] hover:bg-[#332217] disabled:opacity-40 text-[#ebdec9] font-semibold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
+              className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--app-panel-border,#4a311f)] bg-[var(--app-panel-bg,#261911)] hover:bg-[var(--app-panel-surface-hover,#332217)] disabled:opacity-40 text-[#ebdec9] font-semibold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
             >
-              <Undo2 className="w-3.5 h-3.5 text-[#e5b869]" />
+              <Undo2 className="w-3.5 h-3.5 text-[var(--app-accent,#e5b869)]" />
               <span>{t('sideUndo')}</span>
             </button>
 
@@ -422,7 +413,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               <button
                 type="button"
                 onClick={onBackToMenu}
-                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#3d281a] bg-[#21160f] hover:bg-[#2d1e14] text-[#dfd1bc] font-semibold text-xs transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--app-panel-border,#3d281a)] bg-[var(--app-panel-bg,#21160f)] hover:bg-[var(--app-panel-surface-hover,#2d1e14)] text-[#dfd1bc] font-semibold text-xs transition-colors cursor-pointer"
               >
                 <Home className="w-3.5 h-3.5 text-[#cbb699]" />
                 <span>{t('lobby')}</span>
@@ -434,47 +425,67 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         {renderDesktopPlayerCard(bottomSide, 'player-card')}
       </aside>
 
-      {/* Mobile Top Strip */}
+      {/* Mobile / Telegram Mini App Compact Top Strip */}
       <div
-        className="lg:hidden flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#1b120c]/95 border border-[#49301d] shadow-md"
+        className="lg:hidden flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-[var(--app-panel-bg,#1b120c)]/95 border border-[var(--app-panel-border,#49301d)] shadow-md shrink-0"
         data-testid="mobile-top-hud"
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <AvatarDisplay
             avatar={players[topSide].avatar}
             name={players[topSide].name}
             size="sm"
             activeRing={getSideIsTurn(topSide)}
           />
-          <div className="min-w-0">
-            <div className="text-xs font-bold text-[#faf2e4] truncate">
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold text-[#faf2e4] truncate leading-tight">
               {players[topSide].name}
               {isOnline && localSide === topSide ? t('sideYouTag') : ''}
             </div>
-            <div className="text-[11px] text-[#bfa98a] font-mono-tabular">
-              Pip {getSidePip(topSide)} ·{' '}
-              {paidTimerDisplay?.activeSide === topSide || getSideIsTurn(topSide)
-                ? getSideTimerText(topSide)
-                : getSideStatusText(topSide)}
-              {isPaidMatch &&
-                ` · ${t('sideReserveShort', {
-                  time: formatSeconds(
-                    paidTimerDisplay
-                      ? paidTimerDisplay.reserveSecondsLeft[topSide]
-                      : Math.ceil((room.reserveBankMs?.[topSide] ?? 0) / 1000)
-                  ),
-                })}`}
+            <div className="flex items-center gap-1.5 text-[11px] leading-tight min-w-0">
+              <span
+                className={`truncate ${
+                  getSideIsTurn(topSide)
+                    ? 'text-[var(--app-accent,#e5b869)] font-semibold'
+                    : 'text-[#bfa98a]'
+                }`}
+              >
+                {getSideStatusText(topSide)}
+              </span>
+              {topTimerText && (
+                <span
+                  className={`font-mono-tabular font-semibold shrink-0 px-1 rounded bg-[var(--app-panel-surface,#241810)] ${
+                    getSideLowClock(topSide)
+                      ? 'text-[#f87171]'
+                      : 'text-[var(--app-accent,#e5b869)]'
+                  }`}
+                  data-testid={`turn-timer-${topSide}`}
+                >
+                  {topTimerText}
+                </span>
+              )}
+              {topReserveText && (
+                <span
+                  className="font-mono-tabular text-[10px] text-[#cbb699] shrink-0"
+                  data-testid={`reserve-timer-${topSide}`}
+                >
+                  {t('sideReserveShort', { time: topReserveText })}
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#241810] border border-[#452e1d] font-mono-tabular text-sm font-bold text-[#faf2e4] shrink-0">
+        <div
+          className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--app-panel-surface,#241810)] border border-[var(--app-panel-border,#452e1d)] font-mono-tabular text-xs font-bold text-[#faf2e4] shrink-0"
+          data-testid="mobile-match-score"
+        >
           <span>{scores.white}</span>
           <span className="text-[#8e7456]">:</span>
           <span>{scores.black}</span>
           {targetScore > 1 && (
-            <span className="text-[10px] font-normal text-[#b59b79] ml-0.5">
-              /{targetScore}
+            <span className="text-[10px] font-normal text-[#b59b79]">
+              / {targetScore}
             </span>
           )}
         </div>
@@ -484,42 +495,42 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             type="button"
             onClick={onToggleMute}
             aria-label={muted ? t('sideMuteOn') : t('sideMuteOff')}
-            className="p-1.5 rounded-lg border border-[#3e2919] bg-[#241810] text-[#dfd1bc]"
+            className="p-1.5 rounded-md border border-[var(--app-panel-border,#3e2919)] bg-[var(--app-panel-surface,#241810)] text-[#dfd1bc]"
           >
             {muted ? (
-              <VolumeX className="w-4 h-4 text-[#9f8669]" />
+              <VolumeX className="w-3.5 h-3.5 text-[#9f8669]" />
             ) : (
-              <Volume2 className="w-4 h-4 text-[#d4a359]" />
+              <Volume2 className="w-3.5 h-3.5 text-[var(--app-accent,#d4a359)]" />
             )}
           </button>
           <button
             type="button"
             onClick={onOpenRules}
             aria-label={t('lobbyRules')}
-            className="p-1.5 rounded-lg border border-[#3e2919] bg-[#241810] text-[#dfd1bc]"
+            className="p-1.5 rounded-md border border-[var(--app-panel-border,#3e2919)] bg-[var(--app-panel-surface,#241810)] text-[#dfd1bc]"
           >
-            <BookOpen className="w-4 h-4 text-[#d4a359]" />
+            <BookOpen className="w-3.5 h-3.5 text-[var(--app-accent,#d4a359)]" />
           </button>
           <button
             type="button"
             onClick={onBackToMenu}
             aria-label={t('goReturnLobby')}
-            className="p-1.5 rounded-lg border border-[#3e2919] bg-[#241810] text-[#dfd1bc]"
+            className="p-1.5 rounded-md border border-[var(--app-panel-border,#3e2919)] bg-[var(--app-panel-surface,#241810)] text-[#dfd1bc]"
           >
-            <Home className="w-4 h-4 text-[#cbb699]" />
+            <Home className="w-3.5 h-3.5 text-[#cbb699]" />
           </button>
         </div>
       </div>
 
-      {/* Mobile Bottom Local Player Strip */}
+      {/* Mobile / Telegram Mini App Compact Bottom Local Player Strip */}
       <div
-        className="lg:hidden order-last flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#1b120c]/95 border border-[#49301d] shadow-md"
+        className="lg:hidden order-last flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-[var(--app-panel-bg,#1b120c)]/95 border border-[var(--app-panel-border,#49301d)] shadow-md shrink-0"
         data-testid="mobile-bottom-hud"
       >
         <button
           type="button"
           onClick={onOpenProfile}
-          className="flex items-center gap-2 min-w-0 text-left"
+          className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
         >
           <AvatarDisplay
             avatar={players[bottomSide].avatar}
@@ -527,39 +538,55 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             size="sm"
             activeRing={getSideIsTurn(bottomSide)}
           />
-          <div className="min-w-0">
-            <div className="text-xs font-bold text-[#faf2e4] truncate">
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold text-[#faf2e4] truncate leading-tight">
               {players[bottomSide].name}
               {isOnline && localSide === bottomSide ? t('sideYouTag') : ''}
             </div>
-            <div className="text-[11px] text-[#bfa98a] font-mono-tabular">
-              Pip {getSidePip(bottomSide)} ·{' '}
-              {paidTimerDisplay?.activeSide === bottomSide ||
-              getSideIsTurn(bottomSide)
-                ? getSideTimerText(bottomSide)
-                : getSideStatusText(bottomSide)}
-              {isPaidMatch &&
-                ` · ${t('sideReserveShort', {
-                  time: formatSeconds(
-                    paidTimerDisplay
-                      ? paidTimerDisplay.reserveSecondsLeft[bottomSide]
-                      : Math.ceil((room.reserveBankMs?.[bottomSide] ?? 0) / 1000)
-                  ),
-                })}`}
+            <div className="flex items-center gap-1.5 text-[11px] leading-tight min-w-0">
+              <span
+                className={`truncate ${
+                  getSideIsTurn(bottomSide)
+                    ? 'text-[var(--app-accent,#e5b869)] font-semibold'
+                    : 'text-[#bfa98a]'
+                }`}
+              >
+                {getSideStatusText(bottomSide)}
+              </span>
+              {bottomTimerText && (
+                <span
+                  className={`font-mono-tabular font-semibold shrink-0 px-1 rounded bg-[var(--app-panel-surface,#241810)] ${
+                    getSideLowClock(bottomSide)
+                      ? 'text-[#f87171]'
+                      : 'text-[var(--app-accent,#e5b869)]'
+                  }`}
+                  data-testid={`turn-timer-${bottomSide}`}
+                >
+                  {bottomTimerText}
+                </span>
+              )}
+              {bottomReserveText && (
+                <span
+                  className="font-mono-tabular text-[10px] text-[#cbb699] shrink-0"
+                  data-testid={`reserve-timer-${bottomSide}`}
+                >
+                  {t('sideReserveShort', { time: bottomReserveText })}
+                </span>
+              )}
             </div>
           </div>
         </button>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             role="switch"
             aria-checked={autoRoll}
             onClick={onToggleAutoRoll}
-            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap ${
+            className={`px-2 py-1 rounded-md border text-[11px] font-semibold whitespace-nowrap ${
               autoRoll
-                ? 'border-[#d4a359] bg-[#312014] text-[#faf2e4]'
-                : 'border-[#3d281a] bg-[#21160f] text-[#bca587]'
+                ? 'border-[var(--app-accent,#d4a359)] bg-[var(--app-panel-surface,#312014)] text-[#faf2e4]'
+                : 'border-[var(--app-panel-border,#3d281a)] bg-[var(--app-panel-surface,#21160f)] text-[#bca587]'
             }`}
           >
             {autoRoll ? t('sideAutoMobileOn') : t('sideAutoMobileOff')}
@@ -568,7 +595,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             type="button"
             onClick={onSurrender}
             disabled={!canSurrender}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#562925] bg-[#2a1513] disabled:opacity-40 text-[#f3cbc6] text-[11px] font-semibold"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#562925] bg-[#2a1513] disabled:opacity-40 text-[#f3cbc6] text-[11px] font-semibold"
           >
             <Flag className="w-3 h-3 text-[#f87171]" />
             <span>{t('sideSurrender')}</span>

@@ -1,6 +1,6 @@
 import React from 'react';
 import { adjustHexColor } from '../game/boardTheme';
-import { Player } from '../game/types';
+import { CheckerStyle, Player } from '../game/types';
 
 interface CheckerPieceProps {
   owner: Player;
@@ -13,6 +13,7 @@ interface CheckerPieceProps {
   outerColor?: string;
   innerColor?: string;
   reliefDepth?: number; // 0..100
+  checkerStyle?: CheckerStyle;
 }
 
 export const CheckerPiece: React.FC<CheckerPieceProps> = ({
@@ -26,6 +27,7 @@ export const CheckerPiece: React.FC<CheckerPieceProps> = ({
   outerColor,
   innerColor,
   reliefDepth = 65,
+  checkerStyle = 'classic',
 }) => {
   const isWhite = owner === 'white';
   const depthScale = Math.max(0, Math.min(1.5, reliefDepth / 65));
@@ -56,11 +58,18 @@ export const CheckerPiece: React.FC<CheckerPieceProps> = ({
     ? `0 0 0 2px rgba(229, 184, 105, 0.92), ${baseShadow}`
     : baseShadow;
 
+  const outerBackground =
+    checkerStyle === 'smooth'
+      ? `radial-gradient(circle at 30% 24%, ${adjustHexColor(baseOuter, isWhite ? 32 : 46)} 0%, ${baseOuter} 54%, ${outerEdge} 100%)`
+      : checkerStyle === 'premium'
+      ? `conic-gradient(from 35deg at 50% 50%, ${outerSpec} 0deg, ${baseOuter} 90deg, ${outerMidDark} 180deg, ${baseOuter} 270deg, ${outerSpec} 360deg)`
+      : `radial-gradient(circle at 34% 28%, ${outerSpec} 0%, ${baseOuter} 48%, ${outerMidDark} 86%, ${outerEdge} 100%)`;
+
   const outerStyle: React.CSSProperties = {
     ...(diameterPx
       ? { width: `${diameterPx}px`, height: `${diameterPx}px` }
       : undefined),
-    background: `radial-gradient(circle at 34% 28%, ${outerSpec} 0%, ${baseOuter} 48%, ${outerMidDark} 86%, ${outerEdge} 100%)`,
+    background: outerBackground,
     boxShadow,
   };
 
@@ -75,23 +84,71 @@ export const CheckerPiece: React.FC<CheckerPieceProps> = ({
   return (
     <div
       style={outerStyle}
+      data-checker-style={checkerStyle}
       className={`relative aspect-square rounded-full flex items-center justify-center select-none transition-transform duration-150 ${
         diameterPx ? '' : compact ? 'w-4 sm:w-5' : 'w-[82%] max-w-[44px]'
       } ${isSelected ? '-translate-y-0.5 scale-105' : ''} ${
         isLastMoved ? 'animate-checker-arrive' : ''
       }`}
     >
-      {/* Recessed turned central dish */}
-      <div
-        style={dishStyle}
-        className="w-[68%] h-[68%] rounded-full border pointer-events-none flex items-center justify-center"
-      >
-        {/* Subtle inner lathe ring */}
+      {checkerStyle === 'smooth' ? (
+        /* Smooth glossy dome with subtle satin hairline ring & specular glint */
+        <>
+          <div
+            style={{
+              background: `linear-gradient(155deg, rgba(255,255,255,${isWhite ? 0.48 : 0.2}) 0%, transparent 48%)`,
+            }}
+            className="absolute inset-[6%] rounded-full pointer-events-none"
+          />
+          <div
+            style={{
+              borderColor: isWhite ? 'rgba(130, 96, 56, 0.34)' : 'rgba(255, 226, 188, 0.2)',
+            }}
+            className="w-[74%] h-[74%] rounded-full border pointer-events-none"
+          />
+        </>
+      ) : checkerStyle === 'premium' ? (
+        /* Engraved Double-Contour Medallion */
+        <>
+          <div
+            style={{
+              borderColor: isWhite ? '#a57c45' : '#c89b54',
+            }}
+            className="w-[84%] h-[84%] rounded-full border-[1.5px] pointer-events-none flex items-center justify-center"
+          >
+            <div
+              style={{
+                background: `radial-gradient(circle at 38% 34%, ${innerLight} 0%, ${baseInner} 62%, ${innerDark} 100%)`,
+                borderColor: isWhite ? '#8b6332' : '#9c773e',
+                boxShadow: isWhite
+                  ? `inset 0 1px 3px rgba(84,52,22,${insetAlpha}), 0 0 0 1px rgba(255,255,255,0.45)`
+                  : `inset 0 1px 4px rgba(0,0,0,${insetAlpha}), 0 0 0 1px rgba(212,163,89,0.22)`,
+              }}
+              className="w-[72%] h-[72%] rounded-full border pointer-events-none flex items-center justify-center"
+            >
+              <div
+                style={{
+                  background: isWhite ? '#b98d4b' : '#d4a359',
+                }}
+                className="w-[26%] h-[26%] rounded-full opacity-85 shadow-inner pointer-events-none"
+              />
+            </div>
+          </div>
+        </>
+      ) : (
+        /* Classic: Recessed turned central dish */
         <div
-          style={{ borderColor: ringBorderColor }}
-          className="w-[56%] h-[56%] rounded-full border pointer-events-none opacity-75"
-        />
-      </div>
+          style={dishStyle}
+          className="w-[68%] h-[68%] rounded-full border pointer-events-none flex items-center justify-center"
+        >
+          {/* Subtle inner lathe ring */}
+          <div
+            style={{ borderColor: ringBorderColor }}
+            className="w-[56%] h-[56%] rounded-full border pointer-events-none opacity-75"
+          />
+        </div>
+      )}
     </div>
   );
 };
+

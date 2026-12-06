@@ -186,7 +186,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     >
       <div className="max-w-5xl mx-auto space-y-5">
         {/* Top Navigation Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 px-4 py-3 sm:px-5 shadow-lg">
+        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 px-4 py-3 sm:px-5 shadow-lg">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -248,7 +248,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 disabled={busy}
                 onClick={() => void onSignInGoogle()}
                 data-testid="account-header-login-btn"
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs sm:text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--app-accent-text,#1a1008)] transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogIn className="w-4 h-4" />
                 <span>{t('authSignInGoogle')}</span>
@@ -259,7 +259,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
         {/* Sub-navigation Tabs */}
         <div
-          className="inline-flex items-center gap-1.5 p-1.5 rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 shadow-md"
+          className="inline-flex items-center gap-1.5 p-1.5 rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 shadow-md"
           role="tablist"
           aria-label={t('accountTitle')}
         >

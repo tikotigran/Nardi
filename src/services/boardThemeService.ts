@@ -88,28 +88,7 @@ export function subscribeToBoardTheme(
   let active = true;
   const ref = doc(db, 'config', 'boardTheme');
 
-  // Immediate explicit getDoc read on boot / F5 reload
-  void getDoc(ref)
-    .then((snap) => {
-      if (!active) return;
-      if (!snap.exists()) {
-        onUpdate(DEFAULT_BOARD_THEME);
-        return;
-      }
-      const next = sanitizeBoardThemeConfig(
-        snap.data() as Partial<BoardThemeConfig>
-      );
-      writeLocalBoardTheme(next);
-      onUpdate(next);
-    })
-    .catch((error) => {
-      logFirestoreError(error, OperationType.GET, 'config/boardTheme');
-      if (active) {
-        onError?.(error);
-      }
-    });
-
-  // Real-time onSnapshot listener for live updates across all tabs & clients
+  // Real-time onSnapshot listener for initial hydration & live updates
   const unsub = onSnapshot(
     ref,
     (snap) => {
@@ -176,15 +155,11 @@ export async function saveBoardThemeConfig(params: {
 
   try {
     const batch = writeBatch(db);
-    batch.set(
-      ref,
-      {
-        ...payload,
-        updatedAt: serverTimestamp(),
-        updatedBy: effectiveUid,
-      },
-      { merge: true }
-    );
+    batch.set(ref, {
+      ...payload,
+      updatedAt: serverTimestamp(),
+      updatedBy: effectiveUid,
+    });
     batch.set(doc(db, 'adminAuditLog', audit.logId), {
       ...audit,
       createdAt: serverTimestamp(),

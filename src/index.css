@@ -32,10 +32,13 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Subtle woodgrain surface styling */
+/* Subtle woodgrain & customizable app background styling */
 .wood-table-bg {
-  background:
-    radial-gradient(ellipse at 50% 35%, rgba(88, 54, 30, 0.34) 0%, rgba(28, 18, 12, 0.92) 68%, #110c09 100%);
+  background: var(
+    --app-bg-radial,
+    radial-gradient(ellipse at 50% 35%, rgba(88, 54, 30, 0.34) 0%, rgba(28, 18, 12, 0.92) 68%, #110c09 100%)
+  );
+  background-color: var(--app-bg-color, #140f0b);
 }
 
 .wood-frame {

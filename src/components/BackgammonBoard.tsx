@@ -1,5 +1,4 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Dices } from 'lucide-react';
 import {
   DEFAULT_BOARD_THEME,
   adjustHexColor,
@@ -189,7 +188,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
   const renderNumberRail = (leftPts: number[], rightPts: number[], position: 'top' | 'bottom') => (
     <div
-      className={`shrink-0 h-4 sm:h-[18px] grid grid-cols-[6fr_22px_6fr] sm:grid-cols-[6fr_28px_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr] items-center ${
+      className={`shrink-0 h-4 sm:h-[18px] grid grid-cols-[6fr_clamp(5px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(5px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr] items-center ${
         position === 'top' ? 'pb-0.5' : 'pt-0.5'
       }`}
       aria-hidden="true"
@@ -401,6 +400,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   outerColor={pieceOuter}
                   innerColor={pieceInner}
                   reliefDepth={resolvedTheme.checkerReliefDepth}
+                  checkerStyle={resolvedTheme.checkerStyle}
                 />
               </div>
             );
@@ -484,6 +484,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                         : resolvedTheme.blackCheckerInnerColor
                     }
                     reliefDepth={resolvedTheme.checkerReliefDepth}
+                    checkerStyle={resolvedTheme.checkerStyle}
                   />
                 </div>
               );
@@ -494,22 +495,34 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     );
   };
 
+  const isUltraNarrowBar = resolvedTheme.barWidthPx < 16;
+
   const renderBarSection = () => (
-    <div className="wood-bar border-x-2 border-[#1a0e07] flex flex-col items-center justify-between py-3 px-1 relative">
+    <div
+      className={`wood-bar border-[#1a0e07] flex flex-col items-center justify-between relative overflow-visible ${
+        isUltraNarrowBar ? 'border-x py-2 px-0' : 'border-x-2 py-3 px-1'
+      }`}
+    >
       {/* Brass Hinge Top */}
-      <div className="w-3.5 h-2 rounded-sm bg-gradient-to-b from-[#e1b96f] to-[#8a6128] border border-[#593d16] opacity-85" />
+      {!isUltraNarrowBar && (
+        <div className="w-3.5 h-2 rounded-sm bg-gradient-to-b from-[#e1b96f] to-[#8a6128] border border-[#593d16] opacity-85" />
+      )}
 
       {renderBarSlot(boardLayout.topBarSide)}
 
       {/* Center Label */}
-      <span className="text-[9px] font-semibold tracking-widest uppercase text-[#9b7a52] select-none [writing-mode:vertical-rl] rotate-180">
-        {t('boardBarLabel')}
-      </span>
+      {!isUltraNarrowBar && (
+        <span className="text-[9px] font-semibold tracking-widest uppercase text-[#9b7a52] select-none [writing-mode:vertical-rl] rotate-180">
+          {t('boardBarLabel')}
+        </span>
+      )}
 
       {renderBarSlot(boardLayout.bottomBarSide)}
 
       {/* Brass Hinge Bottom */}
-      <div className="w-3.5 h-2 rounded-sm bg-gradient-to-b from-[#e1b96f] to-[#8a6128] border border-[#593d16] opacity-85" />
+      {!isUltraNarrowBar && (
+        <div className="w-3.5 h-2 rounded-sm bg-gradient-to-b from-[#e1b96f] to-[#8a6128] border border-[#593d16] opacity-85" />
+      )}
     </div>
   );
 
@@ -603,22 +616,22 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             ? ` (+${bearOffOption.totalDieValue})`
             : ''
         }`}
-        className={`md:hidden w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2.5 shrink-0 transition-all ${
+        className={`md:hidden w-full min-h-[28px] px-2 py-0.5 rounded-lg border flex items-center justify-between gap-2 shrink-0 transition-all ${
           canBearOffSide
             ? 'bg-[#173620] border-[#4ade80] ring-2 ring-[#4ade80]/60 cursor-pointer hover:bg-[#1e462a]'
-            : 'bg-[#1b1009]/95 border-[#4b311d] cursor-default'
+            : 'bg-[var(--app-panel-bg,#1b1009)]/95 border-[var(--app-panel-border,#4b311d)] cursor-default'
         }`}
       >
-        <span className="inline-flex items-center gap-1.5 shrink-0">
+        <span className="inline-flex items-center gap-1 shrink-0">
           <span
-            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+            className={`w-2 h-2 rounded-full shrink-0 ${
               side === 'white'
                 ? 'bg-[#f4ebd9] border border-[#a88e67]'
                 : 'bg-[#1a1310] border border-[#725b4c]'
             }`}
           />
           <span
-            className={`text-[11px] font-semibold whitespace-nowrap ${
+            className={`text-[10px] font-semibold whitespace-nowrap ${
               canBearOffSide ? 'text-[#bbf7d0]' : 'text-[#bfa98a]'
             }`}
           >
@@ -629,13 +642,13 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         </span>
 
         <div
-          className="flex-1 min-w-0 flex items-center justify-center gap-[3px]"
+          className="flex-1 min-w-0 flex items-center justify-center gap-[2px]"
           aria-hidden="true"
         >
           {Array.from({ length: 15 }).map((_, i) => (
             <div
               key={i}
-              className={`flex-1 max-w-[10px] h-4 rounded-[2px] transition-colors ${
+              className={`flex-1 max-w-[10px] h-2.5 rounded-[2px] transition-colors ${
                 i < count
                   ? checkerEdgeClass
                   : 'bg-[#120a05] border border-[#322013]/70'
@@ -645,7 +658,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         </div>
 
         <span
-          className={`font-mono-tabular text-xs font-bold shrink-0 ${countColor}`}
+          className={`font-mono-tabular text-[11px] font-bold shrink-0 ${countColor}`}
         >
           {count}/15
         </span>
@@ -664,7 +677,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   return (
     <div
       style={boardContainerStyle}
-      className="relative w-full max-w-[820px] flex-1 min-h-0 mx-auto flex flex-col gap-1.5 md:gap-0"
+      className="relative w-full max-w-[820px] flex-1 min-h-0 mx-auto flex flex-col gap-1 md:gap-0"
       data-testid="backgammon-board"
       data-rotated={boardLayout.rotated ? 'true' : 'false'}
     >
@@ -702,10 +715,10 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
               className={`relative flex-1 ${
                 previewMode
                   ? 'min-h-[290px] sm:min-h-[340px]'
-                  : 'min-h-[340px] sm:min-h-[400px] md:min-h-[380px] lg:min-h-0'
-              } rounded-lg wood-field border-2 border-[#27160b] shadow-inner overflow-hidden grid grid-cols-[6fr_22px_6fr] sm:grid-cols-[6fr_28px_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr]`}
+                  : 'min-h-[240px] md:min-h-[360px] lg:min-h-0'
+              } rounded-lg wood-field border-2 border-[#27160b] shadow-inner overflow-hidden grid grid-cols-[6fr_clamp(5px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(5px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr]`}
             >
-              {/* Clickable board area to roll dice when waiting_roll or opening_roll */}
+              {/* Clean invisible clickable board area to roll dice without covering the center */}
               {canClickBoardToRoll && (
                 <button
                   type="button"
@@ -716,17 +729,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                       ? t('boardClickOpening')
                       : t('boardClickRoll')
                   }
-                  className="absolute inset-0 z-25 flex items-center justify-center bg-transparent hover:bg-black/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e5b869]"
-                >
-                  <span className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1c120c]/90 border border-[#b98947]/70 text-[#f5ead6] text-xs sm:text-sm font-semibold shadow-lg">
-                    <Dices className="w-4 h-4 text-[#e5b869]" />
-                    <span>
-                      {turnPhase === 'opening_roll'
-                        ? t('boardClickOpening')
-                        : t('boardClickRoll')}
-                    </span>
-                  </span>
-                </button>
+                  className="absolute inset-0 z-25 bg-transparent hover:bg-black/5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e5b869]"
+                />
               )}
 
               {/* Left Quadrant (Opponent's Half for dice placement) */}
@@ -775,6 +779,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                           value={leftDie}
                           rolling={diceRolling}
                           onBoard
+                          diceStyle={resolvedTheme.diceStyle}
                           tiltClass="-rotate-3"
                         />
                       )}
@@ -796,6 +801,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                       diceSlots={state.diceSlots}
                       rolling={diceRolling}
                       onBoard
+                      diceStyle={resolvedTheme.diceStyle}
                     />
                   </div>
                 )
@@ -852,6 +858,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                           value={rightDie}
                           rolling={diceRolling}
                           onBoard
+                          diceStyle={resolvedTheme.diceStyle}
                           tiltClass="rotate-2"
                         />
                       )}
@@ -873,6 +880,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                       diceSlots={state.diceSlots}
                       rolling={diceRolling}
                       onBoard
+                      diceStyle={resolvedTheme.diceStyle}
                     />
                   </div>
                 )

@@ -1,4 +1,4 @@
-import { BoardThemeConfig, GameState, PointData } from './types';
+import { BoardThemeConfig, CheckerStyle, DiceStyle, GameState, PointData } from './types';
 
 export type BoardThemePresetId = 'classic_wood' | 'dark_walnut' | 'royal_emerald';
 
@@ -8,6 +8,9 @@ export interface BoardThemePreset {
   subtitle: string;
   theme: BoardThemeConfig;
 }
+
+export const CHECKER_STYLE_IDS: readonly CheckerStyle[] = ['classic', 'smooth', 'premium'];
+export const DICE_STYLE_IDS: readonly DiceStyle[] = ['classic', 'dark_gold', 'tactile_3d'];
 
 export const BOARD_THEME_BOUNDS = {
   checkerStepPercent: { min: 30, max: 95, defaultVal: 60 },
@@ -19,7 +22,7 @@ export const BOARD_THEME_BOUNDS = {
   triangleCornerRadiusPx: { min: 0, max: 30, defaultVal: 24 },
   railGrooveHeightPx: { min: 0, max: 40, defaultVal: 24 },
   frameWidthPx: { min: 4, max: 24, defaultVal: 10 },
-  barWidthPx: { min: 20, max: 64, defaultVal: 40 },
+  barWidthPx: { min: 5, max: 64, defaultVal: 40 },
   boardBorderRadiusPx: { min: 0, max: 28, defaultVal: 16 },
 } as const;
 
@@ -48,6 +51,11 @@ export const DEFAULT_BOARD_THEME: BoardThemeConfig = {
   whiteCheckerInnerColor: '#e7d4b1',
   blackCheckerColor: '#2b211e',
   blackCheckerInnerColor: '#1d1614',
+  appBgColor: '#140f0b',
+  panelBgColor: '#1a110b',
+  accentColor: '#d4a359',
+  checkerStyle: 'classic',
+  diceStyle: 'classic',
 };
 
 export const BOARD_THEME_PRESETS: BoardThemePreset[] = [
@@ -74,6 +82,9 @@ export const BOARD_THEME_PRESETS: BoardThemePreset[] = [
       whiteCheckerInnerColor: '#dfd0ae',
       blackCheckerColor: '#201917',
       blackCheckerInnerColor: '#120e0d',
+      appBgColor: '#0e0a08',
+      panelBgColor: '#17100c',
+      accentColor: '#c99352',
     },
   },
   {
@@ -93,6 +104,11 @@ export const BOARD_THEME_PRESETS: BoardThemePreset[] = [
       whiteCheckerInnerColor: '#e7dcc2',
       blackCheckerColor: '#1f2224',
       blackCheckerInnerColor: '#111315',
+      appBgColor: '#091812',
+      panelBgColor: '#0e2219',
+      accentColor: '#d9b466',
+      checkerStyle: 'premium',
+      diceStyle: 'dark_gold',
     },
   },
 ];
@@ -102,6 +118,26 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 export function sanitizeHexColor(value: unknown, fallback: string): string {
   if (typeof value === 'string' && HEX_COLOR_RE.test(value.trim())) {
     return value.trim().toLowerCase();
+  }
+  return fallback;
+}
+
+export function sanitizeCheckerStyle(
+  value: unknown,
+  fallback: CheckerStyle = DEFAULT_BOARD_THEME.checkerStyle
+): CheckerStyle {
+  if (value === 'classic' || value === 'smooth' || value === 'premium') {
+    return value;
+  }
+  return fallback;
+}
+
+export function sanitizeDiceStyle(
+  value: unknown,
+  fallback: DiceStyle = DEFAULT_BOARD_THEME.diceStyle
+): DiceStyle {
+  if (value === 'classic' || value === 'dark_gold' || value === 'tactile_3d') {
+    return value;
   }
   return fallback;
 }
@@ -224,6 +260,17 @@ export function sanitizeBoardThemeConfig(
       src.blackCheckerInnerColor,
       DEFAULT_BOARD_THEME.blackCheckerInnerColor
     ),
+    appBgColor: sanitizeHexColor(src.appBgColor, DEFAULT_BOARD_THEME.appBgColor),
+    panelBgColor: sanitizeHexColor(
+      src.panelBgColor,
+      DEFAULT_BOARD_THEME.panelBgColor
+    ),
+    accentColor: sanitizeHexColor(src.accentColor, DEFAULT_BOARD_THEME.accentColor),
+    checkerStyle: sanitizeCheckerStyle(
+      src.checkerStyle,
+      DEFAULT_BOARD_THEME.checkerStyle
+    ),
+    diceStyle: sanitizeDiceStyle(src.diceStyle, DEFAULT_BOARD_THEME.diceStyle),
     ...(typeof src.updatedBy === 'string'
       ? { updatedBy: src.updatedBy }
       : {}),
@@ -276,7 +323,12 @@ export function areBoardThemesEqual(
     a.whiteCheckerColor === b.whiteCheckerColor &&
     a.whiteCheckerInnerColor === b.whiteCheckerInnerColor &&
     a.blackCheckerColor === b.blackCheckerColor &&
-    a.blackCheckerInnerColor === b.blackCheckerInnerColor
+    a.blackCheckerInnerColor === b.blackCheckerInnerColor &&
+    a.appBgColor === b.appBgColor &&
+    a.panelBgColor === b.panelBgColor &&
+    a.accentColor === b.accentColor &&
+    a.checkerStyle === b.checkerStyle &&
+    a.diceStyle === b.diceStyle
   );
 }
 
@@ -313,6 +365,11 @@ export function serializeBoardThemeForFirestore(
     whiteCheckerInnerColor: s.whiteCheckerInnerColor,
     blackCheckerColor: s.blackCheckerColor,
     blackCheckerInnerColor: s.blackCheckerInnerColor,
+    appBgColor: s.appBgColor,
+    panelBgColor: s.panelBgColor,
+    accentColor: s.accentColor,
+    checkerStyle: s.checkerStyle,
+    diceStyle: s.diceStyle,
     updatedBy: adminUid,
     updatedByUid: adminUid,
   };
@@ -326,6 +383,39 @@ export function adjustHexColor(hex: string, delta: number): string {
   return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b
     .toString(16)
     .padStart(2, '0')}`;
+}
+
+export function getContrastTextColor(hex: string): string {
+  const clean = sanitizeHexColor(hex, '#d4a359').slice(1);
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.54 ? '#1a1008' : '#faf2e4';
+}
+
+export function deriveAppThemeCssVars(
+  theme: BoardThemeConfig
+): Record<string, string> {
+  const bgCenter = adjustHexColor(theme.appBgColor, 26);
+  const bgEdge = adjustHexColor(theme.appBgColor, -8);
+  const panelSurface = adjustHexColor(theme.panelBgColor, 10);
+  const panelSurfaceHover = adjustHexColor(theme.panelBgColor, 20);
+  const panelBorder = adjustHexColor(theme.panelBgColor, 36);
+  const accentHover = adjustHexColor(theme.accentColor, 14);
+  const accentText = getContrastTextColor(theme.accentColor);
+
+  return {
+    '--app-bg-color': theme.appBgColor,
+    '--app-bg-radial': `radial-gradient(ellipse at 50% 35%, ${bgCenter} 0%, ${theme.appBgColor} 68%, ${bgEdge} 100%)`,
+    '--app-panel-bg': theme.panelBgColor,
+    '--app-panel-surface': panelSurface,
+    '--app-panel-surface-hover': panelSurfaceHover,
+    '--app-panel-border': panelBorder,
+    '--app-accent': theme.accentColor,
+    '--app-accent-hover': accentHover,
+    '--app-accent-text': accentText,
+  };
 }
 
 export function deriveBoardSurfaceCssVars(
@@ -345,6 +435,7 @@ export function deriveBoardSurfaceCssVars(
   const grooveDark = adjustHexColor(theme.grooveColor, -12);
 
   return {
+    ...deriveAppThemeCssVars(theme),
     '--board-frame-bg': `repeating-linear-gradient(90deg, rgba(255, 215, 170, 0.015) 0px, rgba(255, 215, 170, 0.015) 2px, transparent 2px, transparent 9px), linear-gradient(145deg, ${frameLight} 0%, ${theme.frameColor} 52%, ${frameDark} 100%)`,
     '--board-frame-border': frameBorder,
     '--board-bar-bg': `repeating-linear-gradient(180deg, rgba(255, 220, 180, 0.025) 0px, rgba(255, 220, 180, 0.025) 2px, transparent 2px, transparent 8px), linear-gradient(90deg, ${theme.barColor} 0%, ${barLight} 50%, ${barDark} 100%)`,

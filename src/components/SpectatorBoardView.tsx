@@ -738,7 +738,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
 
               {/* Read-Only Spectator Status Footer */}
               <div
-                className="w-full max-w-[820px] shrink-0 rounded-xl border border-[#49301d] bg-[#1b120c] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                className="w-full max-w-[820px] shrink-0 rounded-xl border border-[var(--app-panel-border,#49301d)] bg-[var(--app-panel-bg,#1b120c)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                 data-testid="spectator-status-bar"
               >
                 <div className="flex items-center gap-2 min-w-0 text-[#dfd1bc]">

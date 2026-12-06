@@ -6,6 +6,7 @@ import {
   adjustHexColor,
   areBoardThemesEqual,
   buildThemePreviewBoardState,
+  deriveAppThemeCssVars,
   deriveBoardSurfaceCssVars,
   sanitizeBoardThemeConfig,
   serializeBoardThemeForFirestore,
@@ -15,7 +16,7 @@ import {
   computePointCheckerGeometry,
 } from './stackLayout';
 
-test('sanitizeBoardThemeConfig clamps all dimension sliders and colors cleanly', () => {
+test('sanitizeBoardThemeConfig clamps all dimension sliders, styles, and colors cleanly', () => {
   const sanitized = sanitizeBoardThemeConfig({
     checkerStepPercent: 120,
     maxStackHeightPercent: 10,
@@ -32,6 +33,11 @@ test('sanitizeBoardThemeConfig clamps all dimension sliders and colors cleanly',
     showPointNumbers: true,
     frameColor: 'not-a-color',
     oddPointColor: '#ABCDEF',
+    appBgColor: '#102030',
+    panelBgColor: 'bad',
+    accentColor: '#AABBCC',
+    checkerStyle: 'premium',
+    diceStyle: 'dark_gold',
   });
 
   assert.equal(sanitized.checkerStepPercent, 95);
@@ -49,6 +55,15 @@ test('sanitizeBoardThemeConfig clamps all dimension sliders and colors cleanly',
   assert.equal(sanitized.showPointNumbers, true);
   assert.equal(sanitized.frameColor, DEFAULT_BOARD_THEME.frameColor);
   assert.equal(sanitized.oddPointColor, '#abcdef');
+  assert.equal(sanitized.appBgColor, '#102030');
+  assert.equal(sanitized.panelBgColor, DEFAULT_BOARD_THEME.panelBgColor);
+  assert.equal(sanitized.accentColor, '#aabbcc');
+  assert.equal(sanitized.checkerStyle, 'premium');
+  assert.equal(sanitized.diceStyle, 'dark_gold');
+
+  const minBar = sanitizeBoardThemeConfig({ barWidthPx: 2 });
+  assert.equal(minBar.barWidthPx, 5);
+  assert.equal(sanitizeBoardThemeConfig({ barWidthPx: 5 }).barWidthPx, 5);
 });
 
 test('BOARD_THEME_PRESETS includes all 3 named presets with valid sanitized configs', () => {
@@ -105,12 +120,23 @@ test('buildThemePreviewBoardState includes a 15-checker point plus 2-5 checker s
 
 test('serializeBoardThemeForFirestore strips unknown keys and sets updatedBy and updatedByUid', () => {
   const payload = serializeBoardThemeForFirestore(
-    { ...DEFAULT_BOARD_THEME, frameColor: '#123456' },
+    {
+      ...DEFAULT_BOARD_THEME,
+      frameColor: '#123456',
+      barWidthPx: 5,
+      appBgColor: '#0c1218',
+      checkerStyle: 'smooth',
+      diceStyle: 'tactile_3d',
+    },
     'admin_uid_1'
   );
   assert.equal(payload.updatedBy, 'admin_uid_1');
   assert.equal(payload.updatedByUid, 'admin_uid_1');
   assert.equal(payload.frameColor, '#123456');
+  assert.equal(payload.barWidthPx, 5);
+  assert.equal(payload.appBgColor, '#0c1218');
+  assert.equal(payload.checkerStyle, 'smooth');
+  assert.equal(payload.diceStyle, 'tactile_3d');
   assert.equal('updatedAtMs' in payload, false);
 
   const hydrated = sanitizeBoardThemeConfig({
@@ -119,13 +145,28 @@ test('serializeBoardThemeForFirestore strips unknown keys and sets updatedBy and
   });
   assert.equal(hydrated.updatedBy, 'admin_uid_1');
   assert.equal(hydrated.updatedAtMs, 1733050000000);
-  assert.equal(areBoardThemesEqual(hydrated, { ...DEFAULT_BOARD_THEME, frameColor: '#123456' }), true);
+  assert.equal(
+    areBoardThemesEqual(hydrated, {
+      ...DEFAULT_BOARD_THEME,
+      frameColor: '#123456',
+      barWidthPx: 5,
+      appBgColor: '#0c1218',
+      checkerStyle: 'smooth',
+      diceStyle: 'tactile_3d',
+    }),
+    true
+  );
 });
 
-test('adjustHexColor and deriveBoardSurfaceCssVars produce valid CSS surface variables', () => {
+test('adjustHexColor, deriveAppThemeCssVars, and deriveBoardSurfaceCssVars produce valid CSS variables', () => {
   assert.equal(adjustHexColor('#102030', 16), '#203040');
   assert.equal(adjustHexColor('#050505', -20), '#000000');
+  const appVars = deriveAppThemeCssVars(DEFAULT_BOARD_THEME);
+  assert.equal(appVars['--app-bg-color'], DEFAULT_BOARD_THEME.appBgColor);
+  assert.equal(appVars['--app-panel-bg'], DEFAULT_BOARD_THEME.panelBgColor);
+  assert.equal(appVars['--app-accent'], DEFAULT_BOARD_THEME.accentColor);
   const vars = deriveBoardSurfaceCssVars(DEFAULT_BOARD_THEME);
   assert.ok(vars['--board-frame-bg'].includes(DEFAULT_BOARD_THEME.frameColor));
   assert.ok(vars['--board-field-bg'].includes(DEFAULT_BOARD_THEME.fieldColor));
 });
+

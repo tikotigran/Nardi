@@ -1,5 +1,5 @@
 import React from 'react';
-import { DieSlot } from '../game/types';
+import { DiceStyle, DieSlot } from '../game/types';
 
 export interface DiceFaceProps {
   value: number;
@@ -8,6 +8,7 @@ export interface DiceFaceProps {
   compact?: boolean;
   onBoard?: boolean;
   tiltClass?: string;
+  diceStyle?: DiceStyle;
 }
 
 const PIP_POSITIONS: Record<number, [number, number][]> = {
@@ -51,6 +52,7 @@ export const DieFace: React.FC<DiceFaceProps> = ({
   compact = false,
   onBoard = false,
   tiltClass = '',
+  diceStyle = 'classic',
 }) => {
   const pips = PIP_POSITIONS[value] || PIP_POSITIONS[1];
 
@@ -60,24 +62,76 @@ export const DieFace: React.FC<DiceFaceProps> = ({
     ? 'w-8 h-8'
     : 'w-8 h-8 sm:w-9 sm:h-9';
 
-  return (
-    <div
-      className={`relative rounded-lg transition-all duration-200 select-none ${sizeClass} ${
-        rolling ? (onBoard ? 'animate-dice-throw-board' : 'animate-dice-tumble') : tiltClass
-      } ${
-        used
-          ? 'opacity-40 scale-90 grayscale-[40%] shadow-[0_2px_4px_rgba(0,0,0,0.35)]'
-          : onBoard
-          ? 'opacity-100 scale-100 shadow-[0_6px_14px_rgba(20,10,4,0.58),0_2px_4px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.95)]'
-          : 'opacity-100 scale-100 shadow-[0_4px_10px_rgba(0,0,0,0.48),inset_0_1px_1px_rgba(255,255,255,0.95)]'
-      }`}
-      style={{
+  const isDarkGold = diceStyle === 'dark_gold';
+  const isTactile3d = diceStyle === 'tactile_3d';
+
+  const radiusClass = isTactile3d ? 'rounded-xl' : 'rounded-lg';
+
+  const faceStyle: React.CSSProperties = isDarkGold
+    ? {
+        background:
+          'linear-gradient(145deg, #2d231d 0%, #191310 56%, #0d0907 100%)',
+        border: '1px solid #b88c46',
+      }
+    : isTactile3d
+    ? {
+        background:
+          'linear-gradient(145deg, #ffffff 0%, #eaedf3 58%, #cbd3df 100%)',
+        border: '1.5px solid #8a95a5',
+      }
+    : {
         background:
           'linear-gradient(145deg, #fcf8f0 0%, #efe4cf 62%, #d4c2a4 100%)',
         border: '1px solid #8f744f',
-      }}
+      };
+
+  const shadowClass = used
+    ? 'opacity-40 scale-90 grayscale-[40%] shadow-[0_2px_4px_rgba(0,0,0,0.35)]'
+    : isDarkGold
+    ? onBoard
+      ? 'opacity-100 scale-100 shadow-[0_6px_14px_rgba(0,0,0,0.68),0_2px_4px_rgba(0,0,0,0.5),inset_0_1px_1px_rgba(244,203,120,0.3)]'
+      : 'opacity-100 scale-100 shadow-[0_4px_10px_rgba(0,0,0,0.55),inset_0_1px_1px_rgba(244,203,120,0.28)]'
+    : isTactile3d
+    ? onBoard
+      ? 'opacity-100 scale-100 shadow-[0_7px_16px_rgba(12,18,28,0.55),0_2px_0_#94a0b2,inset_0_2px_2px_rgba(255,255,255,0.98)]'
+      : 'opacity-100 scale-100 shadow-[0_5px_12px_rgba(12,18,28,0.45),0_2px_0_#94a0b2,inset_0_2px_2px_rgba(255,255,255,0.98)]'
+    : onBoard
+    ? 'opacity-100 scale-100 shadow-[0_6px_14px_rgba(20,10,4,0.58),0_2px_4px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.95)]'
+    : 'opacity-100 scale-100 shadow-[0_4px_10px_rgba(0,0,0,0.48),inset_0_1px_1px_rgba(255,255,255,0.95)]';
+
+  const pipBg = isDarkGold
+    ? value === 1
+      ? '#fbbf24'
+      : '#f3d285'
+    : isTactile3d
+    ? value === 1
+      ? '#dc2626'
+      : '#111827'
+    : value === 1
+    ? '#8b261d'
+    : '#1f1510';
+
+  const pipShadow = isDarkGold
+    ? '0 0 3px rgba(244, 203, 120, 0.55), inset 0 -1px 1px rgba(120, 74, 16, 0.6)'
+    : isTactile3d
+    ? 'inset 0 1.5px 2px rgba(0, 0, 0, 0.72), 0 0.5px 0 rgba(255, 255, 255, 0.75)'
+    : 'inset 0 1px 1px rgba(0,0,0,0.6)';
+
+  return (
+    <div
+      data-dice-style={diceStyle}
+      className={`relative ${radiusClass} transition-all duration-200 select-none ${sizeClass} ${
+        rolling ? (onBoard ? 'animate-dice-throw-board' : 'animate-dice-tumble') : tiltClass
+      } ${shadowClass}`}
+      style={faceStyle}
       aria-label={`Кубик ${value}${used ? ' (использован)' : ''}`}
     >
+      {isTactile3d && (
+        <span
+          aria-hidden="true"
+          className="absolute inset-[10%] rounded-full border border-[#bcc5d3]/65 bg-gradient-to-br from-white/50 to-transparent pointer-events-none"
+        />
+      )}
       {pips.map(([x, y], idx) => (
         <span
           key={idx}
@@ -87,8 +141,8 @@ export const DieFace: React.FC<DiceFaceProps> = ({
           style={{
             left: `${x}%`,
             top: `${y}%`,
-            background: value === 1 ? '#8b261d' : '#1f1510',
-            boxShadow: 'inset 0 1px 1px rgba(0,0,0,0.6)',
+            background: pipBg,
+            boxShadow: pipShadow,
           }}
         />
       ))}
@@ -101,6 +155,7 @@ interface DiceTrayProps {
   diceSlots: DieSlot[];
   rolling: boolean;
   onBoard?: boolean;
+  diceStyle?: DiceStyle;
 }
 
 export const DiceTray: React.FC<DiceTrayProps> = ({
@@ -108,6 +163,7 @@ export const DiceTray: React.FC<DiceTrayProps> = ({
   diceSlots,
   rolling,
   onBoard = false,
+  diceStyle = 'classic',
 }) => {
   if (!dice) {
     return null;
@@ -129,6 +185,7 @@ export const DiceTray: React.FC<DiceTrayProps> = ({
             used={diceSlots.every((s) => s.used)}
             rolling={rolling}
             onBoard={onBoard}
+            diceStyle={diceStyle}
             tiltClass={onBoard ? '-rotate-3' : ''}
           />
           <DieFace
@@ -136,6 +193,7 @@ export const DiceTray: React.FC<DiceTrayProps> = ({
             used={diceSlots.filter((s) => !s.used).length <= 1}
             rolling={rolling}
             onBoard={onBoard}
+            diceStyle={diceStyle}
             tiltClass={onBoard ? 'rotate-3 translate-y-0.5' : ''}
           />
           <div
@@ -164,6 +222,7 @@ export const DiceTray: React.FC<DiceTrayProps> = ({
             used={slot.used}
             rolling={rolling}
             onBoard={onBoard}
+            diceStyle={diceStyle}
             tiltClass={
               onBoard
                 ? idx === 0
@@ -177,3 +236,4 @@ export const DiceTray: React.FC<DiceTrayProps> = ({
     </div>
   );
 };
+

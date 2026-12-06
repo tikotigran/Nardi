@@ -27,6 +27,7 @@ import {
   subscribeToAuth,
 } from './firebase';
 import { chooseAITurnMoves } from './game/ai';
+import { deriveAppThemeCssVars } from './game/boardTheme';
 import {
   applyMoveSequence,
   applyMoveStep,
@@ -200,6 +201,15 @@ export default function App() {
   const [boardTheme, setBoardTheme] = useState<BoardThemeConfig>(() =>
     readLocalBoardTheme()
   );
+  const appThemeVars = useMemo(
+    () => deriveAppThemeCssVars(boardTheme),
+    [boardTheme]
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.body.style.backgroundColor = boardTheme.appBgColor;
+  }, [boardTheme.appBgColor]);
 
   const [lobbyTables, setLobbyTables] = useState<OnlineTableDoc[]>([]);
   const [lobbyLoading, setLobbyLoading] = useState(false);
@@ -346,6 +356,7 @@ export default function App() {
             const saved = await saveCloudUserProfile(user.uid, autoProfile, {
               email: user.email,
               touchLogin: true,
+              knownExists: false,
             });
             if (!active) return;
             savePlayerProfile(saved);
@@ -378,12 +389,13 @@ export default function App() {
     });
   }, [authLoading, lobbyTransport]);
 
-  // Subscribe to global board design theme (config/boardTheme) in real time for all users/guests
+  // Subscribe to global board design theme (config/boardTheme) once auth is ready
   useEffect(() => {
-    return subscribeToBoardTheme(firebaseEnabled, (nextTheme) => {
+    if (authLoading) return;
+    return subscribeToBoardTheme(lobbyTransport === 'firebase', (nextTheme) => {
       setBoardTheme(nextTheme);
     });
-  }, [firebaseEnabled]);
+  }, [authLoading, lobbyTransport]);
 
   // Initialize & subscribe to player's coin wallet and ledger
   useEffect(() => {
@@ -1040,6 +1052,7 @@ export default function App() {
         const saved = await saveCloudUserProfile(user.uid, autoProfile, {
           email: user.email,
           touchLogin: true,
+          knownExists: false,
         });
         savePlayerProfile(saved);
         setProfile(saved);
@@ -2140,10 +2153,11 @@ export default function App() {
 
   return (
     <div
+      style={appThemeVars as React.CSSProperties}
       className={
         screen === 'playing'
-          ? 'min-h-[100dvh] lg:h-[100dvh] lg:max-h-[100dvh] lg:overflow-hidden w-full wood-table-bg text-[#f3ead8] flex flex-col'
-          : 'min-h-screen w-full wood-table-bg text-[#f3ead8] flex flex-col'
+          ? 'h-[100dvh] max-h-[100dvh] overflow-hidden w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
+          : 'min-h-screen w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
       }
     >
       {showRegistrationGate ? (
@@ -2232,7 +2246,7 @@ export default function App() {
           onJoinTable={handleJoinLobbyTable}
         />
       ) : (
-        <main className="relative flex-1 min-h-0 w-full max-w-[1140px] mx-auto px-1.5 py-1.5 md:p-3 lg:max-h-[680px] lg:my-auto flex flex-col lg:flex-row items-stretch gap-1.5 md:gap-2 lg:gap-4">
+        <main className="relative flex-1 min-h-0 w-full max-w-[1140px] mx-auto px-1 py-1 sm:px-2 sm:py-1.5 md:p-3 lg:max-h-[680px] lg:my-auto flex flex-col lg:flex-row items-stretch gap-1 md:gap-2 lg:gap-4">
           {/* Left Desktop Sidebar + Mobile Top/Bottom Panels */}
           <GameSidebar
             room={room}
@@ -2254,8 +2268,8 @@ export default function App() {
             onOpenRules={() => setRulesOpen(true)}
           />
 
-          {/* Right Main Zone: Adaptive Board + Compact Roll Strip */}
-          <div className="relative flex-1 min-w-0 min-h-0 flex flex-col justify-between items-center gap-1.5 md:gap-2">
+          {/* Right Main Zone: Adaptive Board + Status Row + Compact Action Bar */}
+          <div className="relative flex-1 min-w-0 min-h-0 flex flex-col justify-between items-center gap-1 md:gap-2">
             <BackgammonBoard
               state={gameState}
               viewerSide={room.localSide ?? 'white'}
@@ -2271,10 +2285,10 @@ export default function App() {
               onBoardRoll={handleRollDice}
             />
 
-            {/* Compact Status & Roll Action Strip under the Board (Dice render directly on board) */}
-            <div className="w-full max-w-[820px] shrink-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-1.5 sm:h-12 rounded-xl bg-[#1b120c]/95 border border-[#49301d] shadow-md">
+            {/* Short Status Prompt Line directly above Compact Action Bar */}
+            <div className="w-full max-w-[820px] shrink-0 flex flex-col gap-1">
               <div
-                className={`text-xs sm:text-sm font-medium truncate min-w-0 flex-1 ${
+                className={`w-full px-2.5 py-0.5 rounded-md bg-[var(--app-panel-bg,#1b120c)]/90 border border-[var(--app-panel-border,#49301d)] text-center text-[11px] sm:text-xs font-medium truncate ${
                   gameState.turnPhase === 'no_moves' ||
                   gameState.openingRoll?.isTie
                     ? 'text-[#f87171]'
@@ -2285,12 +2299,12 @@ export default function App() {
                 {turnStatusMessage}
               </div>
 
-              <div className="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0">
+              <div className="w-full flex items-center justify-end gap-1.5 px-2 py-1 rounded-lg bg-[var(--app-panel-bg,#1b120c)]/95 border border-[var(--app-panel-border,#49301d)] shadow-md">
                 <button
                   type="button"
                   onClick={handleUndo}
                   disabled={!isHumanTurn || gameState.undoStack.length === 0}
-                  className="lg:hidden inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#4a311f] bg-[#261911] hover:bg-[#332217] disabled:opacity-40 text-[#ebdec9] font-semibold text-xs transition-colors whitespace-nowrap"
+                  className="lg:hidden inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--app-panel-border,#4a311f)] bg-[var(--app-panel-surface,#261911)] hover:bg-[var(--app-panel-surface-hover,#332217)] disabled:opacity-40 text-[#ebdec9] font-semibold text-xs transition-colors whitespace-nowrap"
                 >
                   <Undo2 className="w-3.5 h-3.5" />
                   <span>{t('boardUndoShort')}</span>
@@ -2307,10 +2321,10 @@ export default function App() {
                       onClick={() => setAdminDiceOpen((prev) => !prev)}
                       data-testid="admin-dice-toggle-btn"
                       aria-expanded={adminDiceOpen}
-                      className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border font-semibold text-xs transition-colors whitespace-nowrap cursor-pointer ${
+                      className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-md border font-semibold text-xs transition-colors whitespace-nowrap cursor-pointer ${
                         adminDiceOpen
-                          ? 'bg-[#362215] border-[#e5b869] text-[#faf2e4]'
-                          : 'bg-[#261911] border-[#6e4c2e] hover:bg-[#332217] text-[#e5b869]'
+                          ? 'bg-[var(--app-panel-surface-hover,#362215)] border-[var(--app-accent,#e5b869)] text-[#faf2e4]'
+                          : 'bg-[var(--app-panel-surface,#261911)] border-[var(--app-panel-border,#6e4c2e)] hover:bg-[var(--app-panel-surface-hover,#332217)] text-[var(--app-accent,#e5b869)]'
                       }`}
                     >
                       <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
@@ -2323,7 +2337,7 @@ export default function App() {
                   onClick={handleRollDice}
                   disabled={!canRollNow || diceRolling}
                   data-testid="roll-dice-btn"
-                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] disabled:bg-[#332216] disabled:text-[#7c654d] text-[#1a1008] font-bold text-xs sm:text-sm transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-1 sm:py-1.5 rounded-md bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:bg-[var(--app-panel-surface,#332216)] disabled:text-[#7c654d] text-[var(--app-accent-text,#1a1008)] font-bold text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Dices className="w-4 h-4" />
                   <span>

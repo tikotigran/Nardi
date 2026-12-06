@@ -33,7 +33,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       className="min-h-screen w-full wood-table-bg flex items-center justify-center p-4 sm:p-6"
       data-testid="registration-screen"
     >
-      <div className="w-full max-w-md rounded-2xl border border-[#6e4b2d] bg-[#1a110b]/95 text-[#f3ead8] shadow-[0_28px_70px_rgba(0,0,0,0.75)] overflow-hidden">
+      <div className="w-full max-w-md rounded-2xl border border-[var(--app-panel-border,#6e4b2d)] bg-[var(--app-panel-bg,#1a110b)]/95 text-[#f3ead8] shadow-[0_28px_70px_rgba(0,0,0,0.75)] overflow-hidden">
         {/* Header with Classic Narde Emblem & Language Switcher */}
         <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-[#3a2618] bg-[#140d08]/90">
           <div className="flex items-start justify-between gap-2.5">
@@ -147,7 +147,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 disabled={busy}
                 onClick={() => void onSignInGoogle()}
                 data-testid="entry-google-login-btn"
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-55 text-[#1a1008] font-bold text-sm shadow-[0_10px_24px_rgba(212,163,89,0.24)] transition-all whitespace-nowrap cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:opacity-55 text-[var(--app-accent-text,#1a1008)] font-bold text-sm shadow-[0_10px_24px_rgba(212,163,89,0.24)] transition-all whitespace-nowrap cursor-pointer"
               >
                 {busy ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -183,7 +183,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 disabled={busy}
                 onClick={() => void onRegisterGoogle()}
                 data-testid="reg-submit-btn"
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-55 text-[#1a1008] font-bold text-sm shadow-[0_10px_24px_rgba(212,163,89,0.24)] transition-all whitespace-nowrap cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:opacity-55 text-[var(--app-accent-text,#1a1008)] font-bold text-sm shadow-[0_10px_24px_rgba(212,163,89,0.24)] transition-all whitespace-nowrap cursor-pointer"
               >
                 {busy ? (
                   <Loader2 className="w-4 h-4 animate-spin" />

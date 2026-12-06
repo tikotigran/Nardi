@@ -1,7 +1,7 @@
 # Security Specification — Narde Online Rooms, Wallet & Admin Console
 
 ## 1. Admin RBAC Invariants (`/admins/{userId}`, `/config/admins`, `/config/economy`, `/adminAuditLog/{logId}`)
-1. Root owner identity requires BOTH `request.auth.token.email == 'garagerennes35@gmail.com'` AND `request.auth.token.email_verified == true`. Additional admins are verified via `exists(/databases/$(database)/documents/admins/$(request.auth.uid))` (`isAdmin()`).
+1. Root owner identity requires BOTH `request.auth.token.email == 'tikjan1983@gmail.com'` AND `request.auth.token.email_verified == true`. Additional admins are verified via `exists(/databases/$(database)/documents/admins/$(request.auth.uid))` (`isAdmin()`).
 2. Non-admin users cannot read `/config/admins`, read `/adminAuditLog`, list `/users`, list `/wallets`, read `/platformLedger`, modify `/config/economy`, set `isBanned` on any profile, execute `admin_adjustment`, or force-close other players' rooms.
 3. Regular users cannot set `isBanned: true/false`, nor edit `rating` or `stats`, on `/users/{userId}`. On `create`, `rating` MUST equal `1200` and all `stats` counters MUST equal `0`; on `update`, `rating` and `stats` are immutable for regular users.
 4. Banned users (`users/{uid}.isBanned == true`) are blocked from creating or joining online rooms.

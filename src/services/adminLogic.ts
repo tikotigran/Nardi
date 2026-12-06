@@ -14,7 +14,7 @@ import {
   INITIAL_WALLET_BALANCE,
 } from './walletLogic';
 
-export const OWNER_ADMIN_EMAIL = 'garagerennes35@gmail.com';
+export const OWNER_ADMIN_EMAIL = 'tikjan1983@gmail.com';
 export const STALE_ROOM_INACTIVITY_MS = 30 * 60 * 1000;
 
 export const DEFAULT_ECONOMY_CONFIG: EconomyConfigDoc = {

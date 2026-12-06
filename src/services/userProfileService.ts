@@ -148,7 +148,7 @@ export async function fetchCloudUserProfile(
 export async function saveCloudUserProfile(
   uid: string,
   profile: PlayerProfile,
-  options?: { email?: string | null; touchLogin?: boolean }
+  options?: { email?: string | null; touchLogin?: boolean; knownExists?: boolean }
 ): Promise<PlayerProfile> {
   const path = `users/${uid}`;
   const ref = doc(db, 'users', uid);
@@ -157,12 +157,14 @@ export async function saveCloudUserProfile(
 
   let exists = false;
   let existingData: FirestoreUserDoc | null = null;
-  try {
-    const snap = await getDoc(ref);
-    exists = snap.exists();
-    existingData = exists ? (snap.data() as FirestoreUserDoc) : null;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+  if (options?.knownExists !== false) {
+    try {
+      const snap = await getDoc(ref);
+      exists = snap.exists();
+      existingData = exists ? (snap.data() as FirestoreUserDoc) : null;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
   }
 
   const initialStats: PlayerProfile['stats'] = {

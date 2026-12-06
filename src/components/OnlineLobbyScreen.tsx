@@ -240,7 +240,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     >
       <div className="max-w-6xl w-full mx-auto flex-1 flex flex-col gap-4 sm:gap-5">
         {/* Minimalist Single-Row Top Bar: Brand left, Balance + Profile Menu right */}
-        <header className="flex items-center justify-between gap-2 sm:gap-4 rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 px-2.5 py-2 sm:px-5 sm:py-3 shadow-lg">
+        <header className="flex items-center justify-between gap-2 sm:gap-4 rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 px-2.5 py-2 sm:px-5 sm:py-3 shadow-lg">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             <svg
               viewBox="0 0 56 56"
@@ -449,7 +449,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
         </header>
 
         {/* Lobby Workspace: Title + Actions, Mode Filter + Refresh, Open Tables */}
-        <section className="rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 p-4 sm:p-5 space-y-3.5 shadow-xl flex-1 flex flex-col">
+        <section className="rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 p-4 sm:p-5 space-y-3.5 shadow-xl flex-1 flex flex-col">
           {/* Panel Header Row 1: Title + Meta on left, Bot & Create Table buttons on right */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -486,7 +486,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 disabled={busy || isBanned}
                 onClick={() => openSetupModal('online')}
                 data-testid="open-create-table-btn"
-                className="inline-flex items-center justify-center gap-1.5 h-10 px-3 sm:px-4 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs sm:text-sm font-bold text-[#1a1008] shadow-[0_6px_18px_rgba(212,163,89,0.2)] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                className="inline-flex items-center justify-center gap-1.5 h-10 px-3 sm:px-4 rounded-xl bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--app-accent-text,#1a1008)] shadow-[0_6px_18px_rgba(212,163,89,0.2)] transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
               >
                 <Plus className="w-4 h-4 shrink-0" />
                 <span className="truncate">{t('lobbyCreateTable')}</span>
@@ -725,7 +725,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         }
                         onClick={() => void onJoinTable(table.roomCode)}
                         data-testid="join-table-btn"
-                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:bg-[#332216] disabled:text-[#9c8467] text-xs sm:text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:bg-[var(--app-panel-surface,#332216)] disabled:text-[#9c8467] text-xs sm:text-sm font-bold text-[var(--app-accent-text,#1a1008)] transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
                       >
                         <Globe className="w-3.5 h-3.5" />
                         <span>

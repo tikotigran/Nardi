@@ -13,7 +13,7 @@ service cloud.firestore {
     function isOwnerAdmin() {
       return isSignedIn()
         && request.auth.token.email_verified == true
-        && request.auth.token.email == 'garagerennes35@gmail.com';
+        && request.auth.token.email == 'tikjan1983@gmail.com';
     }
 
     function isAdmin() {
@@ -97,7 +97,9 @@ service cloud.firestore {
           'frameColor', 'barColor', 'grooveColor', 'fieldColor',
           'evenPointColor', 'oddPointColor', 'pointBorderColor',
           'whiteCheckerColor', 'whiteCheckerInnerColor',
-          'blackCheckerColor', 'blackCheckerInnerColor', 'updatedAt', 'updatedBy', 'updatedByUid'
+          'blackCheckerColor', 'blackCheckerInnerColor',
+          'appBgColor', 'panelBgColor', 'accentColor', 'checkerStyle', 'diceStyle',
+          'updatedAt', 'updatedBy', 'updatedByUid'
         ])
         && data.checkerStepPercent is int && data.checkerStepPercent >= 30 && data.checkerStepPercent <= 95
         && data.maxStackHeightPercent is int && data.maxStackHeightPercent >= 60 && data.maxStackHeightPercent <= 95
@@ -109,7 +111,7 @@ service cloud.firestore {
         && data.showRailGroove is bool
         && data.railGrooveHeightPx is int && data.railGrooveHeightPx >= 0 && data.railGrooveHeightPx <= 40
         && data.frameWidthPx is int && data.frameWidthPx >= 4 && data.frameWidthPx <= 24
-        && data.barWidthPx is int && data.barWidthPx >= 20 && data.barWidthPx <= 64
+        && data.barWidthPx is int && data.barWidthPx >= 5 && data.barWidthPx <= 64
         && data.boardBorderRadiusPx is int && data.boardBorderRadiusPx >= 0 && data.boardBorderRadiusPx <= 28
         && data.showPointNumbers is bool
         && isValidHexColor(data.frameColor)
@@ -123,6 +125,11 @@ service cloud.firestore {
         && isValidHexColor(data.whiteCheckerInnerColor)
         && isValidHexColor(data.blackCheckerColor)
         && isValidHexColor(data.blackCheckerInnerColor)
+        && (!('appBgColor' in data) || isValidHexColor(data.appBgColor))
+        && (!('panelBgColor' in data) || isValidHexColor(data.panelBgColor))
+        && (!('accentColor' in data) || isValidHexColor(data.accentColor))
+        && (!('checkerStyle' in data) || (data.checkerStyle is string && data.checkerStyle.size() <= 24 && data.checkerStyle in ['classic', 'smooth', 'premium']))
+        && (!('diceStyle' in data) || (data.diceStyle is string && data.diceStyle.size() <= 24 && data.diceStyle in ['classic', 'dark_gold', 'tactile_3d']))
         && (!('updatedBy' in data) || data.updatedBy == null || isValidId(data.updatedBy))
         && (!('updatedByUid' in data) || data.updatedByUid == null || isValidId(data.updatedByUid));
     }

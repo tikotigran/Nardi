@@ -13,14 +13,17 @@ import {
   DEFAULT_BOARD_THEME,
   areBoardThemesEqual,
   buildThemePreviewBoardState,
+  deriveAppThemeCssVars,
   sanitizeBoardThemeConfig,
 } from '../game/boardTheme';
-import { BoardThemeConfig, Player } from '../game/types';
+import { BoardThemeConfig, CheckerStyle, DiceStyle, Player } from '../game/types';
 import {
   fetchBoardThemeConfig,
   saveBoardThemeConfig,
 } from '../services/boardThemeService';
 import { BackgammonBoard } from './BackgammonBoard';
+import { CheckerPiece } from './CheckerPiece';
+import { DieFace } from './DiceTray';
 import { useI18n } from '../i18n/I18nContext';
 
 interface BoardDesignCustomizerProps {
@@ -46,7 +49,10 @@ type ColorThemeKey =
   | 'whiteCheckerColor'
   | 'whiteCheckerInnerColor'
   | 'blackCheckerColor'
-  | 'blackCheckerInnerColor';
+  | 'blackCheckerInnerColor'
+  | 'appBgColor'
+  | 'panelBgColor'
+  | 'accentColor';
 
 interface SliderDef {
   key: NumericThemeKey;
@@ -133,17 +139,87 @@ const COLOR_PICKERS: { key: ColorThemeKey; label: string }[] = [
   { key: 'blackCheckerInnerColor', label: 'Чёрные фишки (центр)' },
 ];
 
+const ENV_COLOR_PICKERS: {
+  key: 'appBgColor' | 'panelBgColor' | 'accentColor';
+  labelKey: 'designAppBgColor' | 'designPanelBgColor' | 'designAccentColor';
+}[] = [
+  { key: 'appBgColor', labelKey: 'designAppBgColor' },
+  { key: 'panelBgColor', labelKey: 'designPanelBgColor' },
+  { key: 'accentColor', labelKey: 'designAccentColor' },
+];
+
+const CHECKER_STYLE_OPTIONS: {
+  id: CheckerStyle;
+  titleKey:
+    | 'designCheckerStyleClassic'
+    | 'designCheckerStyleSmooth'
+    | 'designCheckerStylePremium';
+  descKey:
+    | 'designCheckerStyleClassicDesc'
+    | 'designCheckerStyleSmoothDesc'
+    | 'designCheckerStylePremiumDesc';
+}[] = [
+  {
+    id: 'classic',
+    titleKey: 'designCheckerStyleClassic',
+    descKey: 'designCheckerStyleClassicDesc',
+  },
+  {
+    id: 'smooth',
+    titleKey: 'designCheckerStyleSmooth',
+    descKey: 'designCheckerStyleSmoothDesc',
+  },
+  {
+    id: 'premium',
+    titleKey: 'designCheckerStylePremium',
+    descKey: 'designCheckerStylePremiumDesc',
+  },
+];
+
+const DICE_STYLE_OPTIONS: {
+  id: DiceStyle;
+  titleKey:
+    | 'designDiceStyleClassic'
+    | 'designDiceStyleDarkGold'
+    | 'designDiceStyleTactile3d';
+  descKey:
+    | 'designDiceStyleClassicDesc'
+    | 'designDiceStyleDarkGoldDesc'
+    | 'designDiceStyleTactile3dDesc';
+}[] = [
+  {
+    id: 'classic',
+    titleKey: 'designDiceStyleClassic',
+    descKey: 'designDiceStyleClassicDesc',
+  },
+  {
+    id: 'dark_gold',
+    titleKey: 'designDiceStyleDarkGold',
+    descKey: 'designDiceStyleDarkGoldDesc',
+  },
+  {
+    id: 'tactile_3d',
+    titleKey: 'designDiceStyleTactile3d',
+    descKey: 'designDiceStyleTactile3dDesc',
+  },
+];
+
 function formatFirestoreSaveError(err: unknown): string {
+  const rulesHint =
+    ' Убедитесь, что актуальные правила из firestore.rules опубликованы в Firebase Console (Firestore Database → Rules) для активного проекта и вы вошли как администратор.';
   if (err instanceof Error) {
     const msg = err.message.trim();
     if (msg.startsWith('{')) {
       try {
         const parsed = JSON.parse(msg) as { code?: string; error?: string };
+        const isDenied =
+          parsed.code === 'permission-denied' ||
+          (parsed.error ?? '').includes('permission-denied');
         if (parsed.code && parsed.error && !parsed.error.includes(parsed.code)) {
-          return `Ошибка Firestore (${parsed.code}): ${parsed.error}`;
+          return `Ошибка Firestore (${parsed.code}): ${parsed.error}${isDenied ? rulesHint : ''}`;
         }
         if (parsed.error) {
-          return `Ошибка Firestore: ${parsed.error}`;
+          return `Ошибка Firestore: ${parsed.error}${isDenied ? rulesHint : ''}`;
         }
       } catch {
         // Fallback to raw message
@@ -153,10 +229,12 @@ function formatFirestoreSaveError(err: unknown): string {
       'code' in err && typeof (err as { code?: unknown }).code === 'string'
         ? (err as { code: string }).code
         : '';
+    const isDenied =
+      code === 'permission-denied' || msg.includes('permission-denied');
     if (code && !msg.includes(code)) {
-      return `Ошибка (${code}): ${msg}`;
+      return `Ошибка (${code}): ${msg}${isDenied ? rulesHint : ''}`;
     }
-    return msg || 'Не удалось сохранить дизайн в Firestore.';
+    return (msg || 'Не удалось сохранить дизайн в Firestore.') + (isDenied ? rulesHint : '');
   }
   return String(err || 'Неизвестная ошибка при сохранении в Firestore.');
 }
@@ -229,6 +307,31 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
       [key]: value,
     }));
   };
+
+  const updateCheckerStyle = (checkerStyle: CheckerStyle) => {
+    hasLocalEditsRef.current = true;
+    setSaveError(null);
+    setSaveNotice(null);
+    setDraftTheme((prev) => ({
+      ...prev,
+      checkerStyle,
+    }));
+  };
+
+  const updateDiceStyle = (diceStyle: DiceStyle) => {
+    hasLocalEditsRef.current = true;
+    setSaveError(null);
+    setSaveNotice(null);
+    setDraftTheme((prev) => ({
+      ...prev,
+      diceStyle,
+    }));
+  };
+
+  const previewEnvCssVars = useMemo(
+    () => deriveAppThemeCssVars(draftTheme),
+    [draftTheme]
+  );
 
   const handleApplyPreset = (presetTheme: BoardThemeConfig, label: string) => {
     hasLocalEditsRef.current = true;
@@ -524,7 +627,130 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
             })}
           </div>
 
-          {/* Card 3: Surface & Checker Color Pickers */}
+          {/* Card 3: Checker Style & Dice Style (3 options each with live previews) */}
+          <div className="rounded-xl border border-[#3e2919] bg-[#140d09] p-4 space-y-4">
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#e5b869]">
+                {t('designCheckerStyleTitle')}
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {CHECKER_STYLE_OPTIONS.map((opt) => {
+                  const selected = draftTheme.checkerStyle === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateCheckerStyle(opt.id)}
+                      data-testid={`design-checker-style-${opt.id}`}
+                      className={`rounded-xl border p-3 text-left transition-colors cursor-pointer flex flex-col justify-between gap-2.5 ${
+                        selected
+                          ? 'border-[#d4a359] bg-[#2c1d13]'
+                          : 'border-[#352316] bg-[#1b120c] hover:border-[#5b3d26]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-center gap-2.5 py-1.5 rounded-lg bg-[#120b07]/80 border border-[#2c1d12]">
+                        <CheckerPiece
+                          owner="white"
+                          diameterPx={32}
+                          outerColor={draftTheme.whiteCheckerColor}
+                          innerColor={draftTheme.whiteCheckerInnerColor}
+                          reliefDepth={draftTheme.checkerReliefDepth}
+                          checkerStyle={opt.id}
+                        />
+                        <CheckerPiece
+                          owner="black"
+                          diameterPx={32}
+                          outerColor={draftTheme.blackCheckerColor}
+                          innerColor={draftTheme.blackCheckerInnerColor}
+                          reliefDepth={draftTheme.checkerReliefDepth}
+                          checkerStyle={opt.id}
+                        />
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold text-[#faf2e4]">
+                          {t(opt.titleKey)}
+                        </div>
+                        <div className="text-[11px] text-[#9c8467] leading-snug mt-0.5">
+                          {t(opt.descKey)}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-[#2d1e12] space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#e5b869]">
+                {t('designDiceStyleTitle')}
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {DICE_STYLE_OPTIONS.map((opt) => {
+                  const selected = draftTheme.diceStyle === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateDiceStyle(opt.id)}
+                      data-testid={`design-dice-style-${opt.id}`}
+                      className={`rounded-xl border p-3 text-left transition-colors cursor-pointer flex flex-col justify-between gap-2.5 ${
+                        selected
+                          ? 'border-[#d4a359] bg-[#2c1d13]'
+                          : 'border-[#352316] bg-[#1b120c] hover:border-[#5b3d26]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-center gap-2 py-2 rounded-lg bg-[#120b07]/80 border border-[#2c1d12]">
+                        <DieFace value={5} compact diceStyle={opt.id} />
+                        <DieFace value={1} compact diceStyle={opt.id} />
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold text-[#faf2e4]">
+                          {t(opt.titleKey)}
+                        </div>
+                        <div className="text-[11px] text-[#9c8467] leading-snug mt-0.5">
+                          {t(opt.descKey)}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Card 4: Global Background & Environment Colors */}
+          <div className="rounded-xl border border-[#3e2919] bg-[#140d09] p-4 space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#e5b869]">
+              {t('designEnvTitle')}
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {ENV_COLOR_PICKERS.map((item) => {
+                const colorVal = draftTheme[item.key];
+                return (
+                  <label
+                    key={item.key}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[#352316] bg-[#1b120c] px-2.5 py-2 text-xs cursor-pointer hover:border-[#5b3d26]"
+                  >
+                    <span className="text-[#dfd1bc] truncate">{t(item.labelKey)}</span>
+                    <span className="inline-flex items-center gap-1.5 shrink-0">
+                      <span className="font-mono-tabular text-[11px] uppercase text-[#a88e6d]">
+                        {colorVal}
+                      </span>
+                      <input
+                        type="color"
+                        value={colorVal}
+                        onChange={(e) => updateColorField(item.key, e.target.value)}
+                        data-testid={`design-color-${item.key}`}
+                        className="w-7 h-6 rounded border border-[#5b3d26] bg-transparent cursor-pointer p-0"
+                      />
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Card 5: Surface & Checker Color Pickers */}
           <div className="rounded-xl border border-[#3e2919] bg-[#140d09] p-4 space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#e5b869]">
               Палитра дерева и фишек
@@ -596,7 +822,8 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
           </div>
 
           <div
-            className="w-full flex flex-col"
+            style={previewEnvCssVars as React.CSSProperties}
+            className="w-full rounded-xl p-2.5 sm:p-3 wood-table-bg border border-[#3e2919]/80 flex flex-col gap-2"
             data-testid="design-live-preview-wrapper"
           >
             <BackgammonBoard
@@ -614,6 +841,26 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
               onExecuteOption={NOOP}
               onBoardRoll={NOOP}
             />
+
+            {/* Mini preview of surrounding panels & accent button */}
+            <div
+              className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-[11px]"
+              style={{
+                backgroundColor: draftTheme.panelBgColor,
+                borderColor: previewEnvCssVars['--app-panel-border'],
+              }}
+            >
+              <span className="text-[#dfd1bc] truncate">{t('turnPickChecker')}</span>
+              <span
+                className="px-2.5 py-1 rounded-md font-bold shrink-0"
+                style={{
+                  backgroundColor: draftTheme.accentColor,
+                  color: previewEnvCssVars['--app-accent-text'],
+                }}
+              >
+                {t('boardRollBtnNormal')}
+              </span>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#bfa98a] font-mono-tabular">

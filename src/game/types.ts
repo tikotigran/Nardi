@@ -310,6 +310,9 @@ export interface EconomyConfigDoc {
   updatedByUid?: string | null;
 }
 
+export type CheckerStyle = 'classic' | 'smooth' | 'premium';
+export type DiceStyle = 'classic' | 'dark_gold' | 'tactile_3d';
+
 export interface BoardThemeConfig {
   checkerStepPercent: number; // 30..95
   maxStackHeightPercent: number; // 60..95
@@ -321,7 +324,7 @@ export interface BoardThemeConfig {
   showRailGroove: boolean;
   railGrooveHeightPx: number; // 0..40
   frameWidthPx: number; // 4..24
-  barWidthPx: number; // 20..64
+  barWidthPx: number; // 5..64
   boardBorderRadiusPx: number; // 0..28
   showPointNumbers: boolean;
   frameColor: string;
@@ -335,6 +338,11 @@ export interface BoardThemeConfig {
   whiteCheckerInnerColor: string;
   blackCheckerColor: string;
   blackCheckerInnerColor: string;
+  appBgColor: string;
+  panelBgColor: string;
+  accentColor: string;
+  checkerStyle: CheckerStyle;
+  diceStyle: DiceStyle;
   updatedAt?: unknown;
   updatedAtMs?: number;
   updatedBy?: string | null;
