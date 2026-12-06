@@ -123,6 +123,12 @@ const GEOMETRY_SLIDERS: SliderDef[] = [
     label: 'Скругление углов доски',
     unit: 'px',
   },
+  {
+    key: 'boardMaxHeightPercent',
+    label: 'Высота (длина) доски',
+    unit: '%',
+    hint: 'Больше значение — выше игровая доска; при 98–100% занимает максимум экрана',
+  },
 ];
 
 const COLOR_PICKERS: { key: ColorThemeKey; label: string }[] = [
@@ -622,6 +628,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     data-testid={`design-slider-${slider.key}`}
                     className="w-full accent-[#d4a359] cursor-pointer disabled:cursor-not-allowed"
                   />
+                  {slider.hint && (
+                    <p className="text-[11px] text-[#8d7458]">{slider.hint}</p>
+                  )}
                 </div>
               );
             })}
@@ -866,7 +875,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#bfa98a] font-mono-tabular">
             <span>
               {draftTheme.checkerStepPercent}% · {draftTheme.maxStackHeightPercent}% ·{' '}
-              {draftTheme.checkerSizePercent}%
+              {draftTheme.checkerSizePercent}% · H {draftTheme.boardMaxHeightPercent}%
             </span>
             <span
               className={

@@ -24,6 +24,7 @@ export const BOARD_THEME_BOUNDS = {
   frameWidthPx: { min: 4, max: 24, defaultVal: 10 },
   barWidthPx: { min: 5, max: 64, defaultVal: 40 },
   boardBorderRadiusPx: { min: 0, max: 28, defaultVal: 16 },
+  boardMaxHeightPercent: { min: 35, max: 100, defaultVal: 55 },
 } as const;
 
 export const DEFAULT_BOARD_THEME: BoardThemeConfig = {
@@ -39,6 +40,7 @@ export const DEFAULT_BOARD_THEME: BoardThemeConfig = {
   frameWidthPx: 10,
   barWidthPx: 40,
   boardBorderRadiusPx: 16,
+  boardMaxHeightPercent: 55,
   showPointNumbers: false,
   frameColor: '#311c0f',
   barColor: '#2b180d',
@@ -224,6 +226,12 @@ export function sanitizeBoardThemeConfig(
       b.boardBorderRadiusPx.max,
       DEFAULT_BOARD_THEME.boardBorderRadiusPx
     ),
+    boardMaxHeightPercent: clampInt(
+      src.boardMaxHeightPercent,
+      b.boardMaxHeightPercent.min,
+      b.boardMaxHeightPercent.max,
+      DEFAULT_BOARD_THEME.boardMaxHeightPercent
+    ),
     showPointNumbers:
       typeof src.showPointNumbers === 'boolean'
         ? src.showPointNumbers
@@ -312,6 +320,7 @@ export function areBoardThemesEqual(
     a.frameWidthPx === b.frameWidthPx &&
     a.barWidthPx === b.barWidthPx &&
     a.boardBorderRadiusPx === b.boardBorderRadiusPx &&
+    a.boardMaxHeightPercent === b.boardMaxHeightPercent &&
     a.showPointNumbers === b.showPointNumbers &&
     a.frameColor === b.frameColor &&
     a.barColor === b.barColor &&
@@ -353,6 +362,7 @@ export function serializeBoardThemeForFirestore(
     frameWidthPx: s.frameWidthPx,
     barWidthPx: s.barWidthPx,
     boardBorderRadiusPx: s.boardBorderRadiusPx,
+    boardMaxHeightPercent: s.boardMaxHeightPercent,
     showPointNumbers: s.showPointNumbers,
     frameColor: s.frameColor,
     barColor: s.barColor,

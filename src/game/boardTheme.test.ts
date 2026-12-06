@@ -30,6 +30,7 @@ test('sanitizeBoardThemeConfig clamps all dimension sliders, styles, and colors 
     frameWidthPx: 1,
     barWidthPx: 100,
     boardBorderRadiusPx: -3,
+    boardMaxHeightPercent: 180,
     showPointNumbers: true,
     frameColor: 'not-a-color',
     oddPointColor: '#ABCDEF',
@@ -52,6 +53,7 @@ test('sanitizeBoardThemeConfig clamps all dimension sliders, styles, and colors 
   assert.equal(sanitized.frameWidthPx, 4);
   assert.equal(sanitized.barWidthPx, 64);
   assert.equal(sanitized.boardBorderRadiusPx, 0);
+  assert.equal(sanitized.boardMaxHeightPercent, 100);
   assert.equal(sanitized.showPointNumbers, true);
   assert.equal(sanitized.frameColor, DEFAULT_BOARD_THEME.frameColor);
   assert.equal(sanitized.oddPointColor, '#abcdef');
@@ -61,9 +63,11 @@ test('sanitizeBoardThemeConfig clamps all dimension sliders, styles, and colors 
   assert.equal(sanitized.checkerStyle, 'premium');
   assert.equal(sanitized.diceStyle, 'dark_gold');
 
-  const minBar = sanitizeBoardThemeConfig({ barWidthPx: 2 });
+  const minBar = sanitizeBoardThemeConfig({ barWidthPx: 2, boardMaxHeightPercent: 10 });
   assert.equal(minBar.barWidthPx, 5);
+  assert.equal(minBar.boardMaxHeightPercent, 35);
   assert.equal(sanitizeBoardThemeConfig({ barWidthPx: 5 }).barWidthPx, 5);
+  assert.equal(sanitizeBoardThemeConfig({}).boardMaxHeightPercent, 55);
 });
 
 test('BOARD_THEME_PRESETS includes all 3 named presets with valid sanitized configs', () => {
@@ -124,6 +128,7 @@ test('serializeBoardThemeForFirestore strips unknown keys and sets updatedBy and
       ...DEFAULT_BOARD_THEME,
       frameColor: '#123456',
       barWidthPx: 5,
+      boardMaxHeightPercent: 72,
       appBgColor: '#0c1218',
       checkerStyle: 'smooth',
       diceStyle: 'tactile_3d',
@@ -134,6 +139,7 @@ test('serializeBoardThemeForFirestore strips unknown keys and sets updatedBy and
   assert.equal(payload.updatedByUid, 'admin_uid_1');
   assert.equal(payload.frameColor, '#123456');
   assert.equal(payload.barWidthPx, 5);
+  assert.equal(payload.boardMaxHeightPercent, 72);
   assert.equal(payload.appBgColor, '#0c1218');
   assert.equal(payload.checkerStyle, 'smooth');
   assert.equal(payload.diceStyle, 'tactile_3d');
@@ -150,6 +156,7 @@ test('serializeBoardThemeForFirestore strips unknown keys and sets updatedBy and
       ...DEFAULT_BOARD_THEME,
       frameColor: '#123456',
       barWidthPx: 5,
+      boardMaxHeightPercent: 72,
       appBgColor: '#0c1218',
       checkerStyle: 'smooth',
       diceStyle: 'tactile_3d',

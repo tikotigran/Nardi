@@ -1935,58 +1935,6 @@ export default function App() {
 
   const canClickBoardToRoll = canRollNow && !autoRoll && !diceRolling;
 
-  const turnStatusMessage = useMemo<string | null>(() => {
-    if (room.status === 'lobby') {
-      return t('turnWaitOpp');
-    }
-    if (room.status === 'abandoned' || room.status === 'cancelled') {
-      return room.status === 'cancelled'
-        ? t('turnAdminClosed')
-        : t('turnOppLeft');
-    }
-    if (room.status === 'round_over' || room.status === 'match_over') {
-      return t('turnMatchDone');
-    }
-    if (gameState.turnPhase === 'opening_roll') {
-      const opening = gameState.openingRoll;
-      if (opening?.isTie) {
-        return t('turnTie', {
-          w: opening.whiteDie ?? '—',
-          b: opening.blackDie ?? '—',
-        });
-      }
-      if (room.opponent === 'online') {
-        const myDie =
-          localOnlineSide === 'white'
-            ? opening?.whiteDie ?? null
-            : opening?.blackDie ?? null;
-        if (myDie !== null) {
-          return t('turnOpeningYourDie', { die: myDie });
-        }
-      }
-      return null;
-    }
-    if (gameState.turnPhase === 'no_moves') return t('turnNoMoves');
-    if (isAITurn) return t('turnAiThinking');
-    if (isOnlineOpponentTurn) return t('turnOppTurn');
-    if (gameState.bar[gameState.currentPlayer] > 0) {
-      return t('turnBarFirst');
-    }
-    if (autoRoll && gameState.turnPhase === 'waiting_roll') {
-      return t('turnAutoRoll');
-    }
-    return null;
-  }, [
-    autoRoll,
-    gameState,
-    isAITurn,
-    isOnlineOpponentTurn,
-    localOnlineSide,
-    room.opponent,
-    room.status,
-    t,
-  ]);
-
   return (
     <div
       style={appThemeVars as React.CSSProperties}
@@ -2082,7 +2030,17 @@ export default function App() {
           onJoinTable={handleJoinLobbyTable}
         />
       ) : (
-        <main className="relative flex-1 min-h-0 w-full max-w-[1140px] mx-auto px-1 py-1 sm:px-2 sm:py-1.5 md:p-3 lg:max-h-[680px] lg:my-auto flex flex-col lg:flex-row items-stretch gap-1 md:gap-2 lg:gap-4">
+        <main
+          style={
+            {
+              '--main-lg-max-h':
+                boardTheme.boardMaxHeightPercent >= 98
+                  ? '98dvh'
+                  : `min(98dvh, ${Math.round(420 + boardTheme.boardMaxHeightPercent * 5)}px)`,
+            } as React.CSSProperties
+          }
+          className="relative flex-1 min-h-0 w-full max-w-[1140px] mx-auto px-1 py-1 sm:px-2 sm:py-1.5 md:p-3 lg:max-h-[var(--main-lg-max-h,695px)] lg:my-auto flex flex-col lg:flex-row items-stretch gap-1 md:gap-2 lg:gap-4"
+        >
           {/* Left Desktop Sidebar + Mobile Top/Bottom Panels */}
           <GameSidebar
             room={room}
@@ -2121,22 +2079,8 @@ export default function App() {
               onBoardRoll={handleRollDice}
             />
 
-            {/* Compact Action Bar (with optional concise alert line only when needed) */}
-            <div className="w-full max-w-[820px] shrink-0 flex flex-col gap-1">
-              {turnStatusMessage && (
-                <div
-                  className={`w-full px-2.5 py-0.5 rounded-md bg-[var(--app-panel-bg,#1b120c)]/90 border border-[var(--app-panel-border,#49301d)] text-center text-[11px] sm:text-xs font-medium truncate ${
-                    gameState.turnPhase === 'no_moves' ||
-                    gameState.openingRoll?.isTie
-                      ? 'text-[#f87171]'
-                      : 'text-[#d8c7ae]'
-                  }`}
-                  data-testid="turn-status"
-                >
-                  {turnStatusMessage}
-                </div>
-              )}
-
+            {/* Compact Action Bar */}
+            <div className="w-full max-w-[820px] shrink-0 flex flex-col">
               <div className="w-full flex items-center justify-end gap-1.5 px-2 py-1 rounded-lg bg-[var(--app-panel-bg,#1b120c)]/95 border border-[var(--app-panel-border,#49301d)] shadow-md">
                 {gameState.turnPhase !== 'opening_roll' && (
                   <button

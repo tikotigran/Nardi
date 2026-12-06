@@ -674,6 +674,14 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     '--board-bar-w': `${resolvedTheme.barWidthPx}px`,
   } as React.CSSProperties;
 
+  const mobileBoardMaxHeight =
+    resolvedTheme.boardMaxHeightPercent >= 98
+      ? 'none'
+      : `${resolvedTheme.boardMaxHeightPercent}dvh`;
+  const previewFieldMinHeightPx = Math.round(
+    230 + resolvedTheme.boardMaxHeightPercent * 3.1
+  );
+
   return (
     <div
       style={boardContainerStyle}
@@ -688,14 +696,15 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
       {/* Wooden Board Frame */}
       <div
-        style={{
-          padding: `${resolvedTheme.frameWidthPx}px`,
-          borderRadius: `${resolvedTheme.boardBorderRadiusPx}px`,
-        }}
+        style={
+          {
+            padding: `${resolvedTheme.frameWidthPx}px`,
+            borderRadius: `${resolvedTheme.boardBorderRadiusPx}px`,
+            '--board-max-h': mobileBoardMaxHeight,
+          } as React.CSSProperties
+        }
         className={`relative w-full flex-1 min-h-0 ${
-          previewMode
-            ? ''
-            : 'max-h-[min(370px,46dvh)] sm:max-h-[min(430px,52dvh)] md:max-h-[520px] lg:max-h-none'
+          previewMode ? '' : 'max-h-[var(--board-max-h)] lg:max-h-none'
         } wood-frame shadow-[0_24px_65px_rgba(0,0,0,0.72)] border flex flex-col`}
       >
         {state.turnPhase === 'no_moves' && (
@@ -718,10 +727,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
             {/* Main Playing Field: Left 6 | Bar | Right 6 */}
             <div
+              style={
+                previewMode ? { minHeight: `${previewFieldMinHeightPx}px` } : undefined
+              }
               className={`relative flex-1 ${
-                previewMode
-                  ? 'min-h-[290px] sm:min-h-[340px]'
-                  : 'min-h-[200px] md:min-h-[340px] lg:min-h-0'
+                previewMode ? '' : 'min-h-[200px] md:min-h-[340px] lg:min-h-0'
               } rounded-lg wood-field border-2 border-[#27160b] shadow-inner overflow-hidden grid grid-cols-[6fr_clamp(5px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(5px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr]`}
             >
               {/* Clean invisible clickable board area to roll dice without covering the center */}

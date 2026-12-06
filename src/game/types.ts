@@ -326,6 +326,7 @@ export interface BoardThemeConfig {
   frameWidthPx: number; // 4..24
   barWidthPx: number; // 5..64
   boardBorderRadiusPx: number; // 0..28
+  boardMaxHeightPercent: number; // 35..100
   showPointNumbers: boolean;
   frameColor: string;
   barColor: string;

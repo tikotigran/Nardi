@@ -99,6 +99,7 @@ service cloud.firestore {
           'whiteCheckerColor', 'whiteCheckerInnerColor',
           'blackCheckerColor', 'blackCheckerInnerColor',
           'appBgColor', 'panelBgColor', 'accentColor', 'checkerStyle', 'diceStyle',
+          'boardMaxHeightPercent',
           'updatedAt', 'updatedBy', 'updatedByUid'
         ])
         && data.checkerStepPercent is int && data.checkerStepPercent >= 30 && data.checkerStepPercent <= 95
@@ -113,6 +114,7 @@ service cloud.firestore {
         && data.frameWidthPx is int && data.frameWidthPx >= 4 && data.frameWidthPx <= 24
         && data.barWidthPx is int && data.barWidthPx >= 5 && data.barWidthPx <= 64
         && data.boardBorderRadiusPx is int && data.boardBorderRadiusPx >= 0 && data.boardBorderRadiusPx <= 28
+        && (!('boardMaxHeightPercent' in data) || (data.boardMaxHeightPercent is int && data.boardMaxHeightPercent >= 35 && data.boardMaxHeightPercent <= 100))
         && data.showPointNumbers is bool
         && isValidHexColor(data.frameColor)
         && isValidHexColor(data.barColor)

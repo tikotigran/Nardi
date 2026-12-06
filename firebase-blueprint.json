@@ -236,6 +236,7 @@
         "frameWidthPx": { "type": "integer" },
         "barWidthPx": { "type": "integer" },
         "boardBorderRadiusPx": { "type": "integer" },
+        "boardMaxHeightPercent": { "type": "integer" },
         "showPointNumbers": { "type": "boolean" },
         "frameColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
         "barColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
