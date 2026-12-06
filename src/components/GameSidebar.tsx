@@ -266,7 +266,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     <>
       {/* Desktop Left Sidebar */}
       <aside
-        className="hidden lg:flex lg:flex-col lg:w-[264px] h-full min-h-0 shrink-0 rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 p-2.5 justify-between gap-2 shadow-xl overflow-y-auto"
+        className="hidden lg:flex lg:flex-col lg:w-[264px] h-full min-h-0 shrink-0 rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 p-2.5 justify-between gap-2 shadow-xl overflow-y-auto overscroll-contain touch-pan-y"
         data-testid="desktop-sidebar"
       >
         {renderDesktopPlayerCard(topSide, 'opponent-card')}

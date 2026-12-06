@@ -275,6 +275,14 @@ export function syncTelegramSafeAreaCssVars(
         `${Math.round(contentBottom)}px`
       );
     }
+
+    const needsFullscreenFallbackTop =
+      webApp.isFullscreen === true &&
+      !(typeof contentTop === 'number' && contentTop > 0);
+    rootStyle.setProperty(
+      '--tg-js-fullscreen-min-top',
+      needsFullscreenFallbackTop ? '44px' : '0px'
+    );
   } catch {
     // Ignore DOM styling errors
   }
@@ -327,11 +335,18 @@ export function initializeTelegramWebApp(
     try {
       if (typeof webApp.requestFullscreen === 'function') {
         const result = webApp.requestFullscreen();
-        if (
-          result &&
-          typeof (result as Promise<unknown>).catch === 'function'
-        ) {
-          void (result as Promise<unknown>).catch(() => {});
+        if (result && typeof (result as Promise<unknown>).then === 'function') {
+          void (result as Promise<unknown>)
+            .then(() => {
+              try {
+                if (typeof webApp.disableVerticalSwipes === 'function') {
+                  webApp.disableVerticalSwipes();
+                }
+              } catch {
+                // Ignore WebView bridge errors
+              }
+            })
+            .catch(() => {});
         }
       }
     } catch {
@@ -370,6 +385,10 @@ export function notifyTelegramWebAppReady(backgroundColor?: string): void {
     );
     if (!isMiniApp) return;
 
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.add('tg-mini-app');
+    }
+
     if (!webApp) {
       if (!pendingScriptLoadListener && typeof document !== 'undefined') {
         const tgScript = document.querySelector(
@@ -402,13 +421,20 @@ export function notifyTelegramWebAppReady(backgroundColor?: string): void {
       typeof webApp.onEvent === 'function'
     ) {
       hasSubscribedSafeAreaEvents = true;
-      const handleSafeAreaUpdate = () => {
+      const handleViewportOrInsetUpdate = () => {
         syncTelegramSafeAreaCssVars(webApp);
+        try {
+          if (typeof webApp.disableVerticalSwipes === 'function') {
+            webApp.disableVerticalSwipes();
+          }
+        } catch {
+          // Ignore WebView bridge errors
+        }
       };
-      webApp.onEvent('safeAreaChanged', handleSafeAreaUpdate);
-      webApp.onEvent('contentSafeAreaChanged', handleSafeAreaUpdate);
-      webApp.onEvent('fullscreenChanged', handleSafeAreaUpdate);
-      webApp.onEvent('viewportChanged', handleSafeAreaUpdate);
+      webApp.onEvent('safeAreaChanged', handleViewportOrInsetUpdate);
+      webApp.onEvent('contentSafeAreaChanged', handleViewportOrInsetUpdate);
+      webApp.onEvent('fullscreenChanged', handleViewportOrInsetUpdate);
+      webApp.onEvent('viewportChanged', handleViewportOrInsetUpdate);
     }
   } catch {
     // Ignore WebView bridge errors

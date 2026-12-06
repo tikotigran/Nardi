@@ -292,6 +292,7 @@ export default function App() {
     activeOnlineCodeRef.current = null;
   }, []);
 
+  const inMiniApp = useMemo(() => isTelegramMiniApp(), []);
   const initialAppBgColorRef = useRef(boardTheme.appBgColor);
 
   useEffect(() => {
@@ -301,6 +302,20 @@ export default function App() {
       detachOnlineRoom();
     };
   }, [clearScheduledTimers, detachOnlineRoom]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle(
+      'app-playing-lock',
+      screen === 'playing'
+    );
+    if (inMiniApp) {
+      document.documentElement.classList.add('tg-mini-app');
+    }
+    return () => {
+      document.documentElement.classList.remove('app-playing-lock');
+    };
+  }, [inMiniApp, screen]);
 
   const authenticateInTelegramMiniApp = useCallback(async () => {
     notifyTelegramWebAppReady();
@@ -2051,14 +2066,16 @@ export default function App() {
   const canClickBoardToRoll = canRollNow && !autoRoll && !diceRolling;
 
   return (
-    <div
-      style={appThemeVars as React.CSSProperties}
-      className={
-        screen === 'playing'
-          ? 'h-[100dvh] max-h-[100dvh] overflow-hidden w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[calc(0.75rem+var(--app-safe-bottom))] lg:pb-0'
-          : 'min-h-screen w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
-      }
-    >
+    <div style={appThemeVars as React.CSSProperties}>
+      <div
+        className={
+          screen === 'playing'
+            ? 'h-[100dvh] max-h-[100dvh] overflow-hidden overscroll-none touch-none select-none w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[calc(0.75rem+var(--app-safe-bottom))] lg:pb-0'
+            : inMiniApp
+              ? 'h-[100dvh] max-h-[100dvh] overflow-y-auto overscroll-contain touch-pan-y w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
+              : 'min-h-screen w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
+        }
+      >
       {showRegistrationGate ? (
         <RegistrationModal
           authLoading={authLoading || (Boolean(authUser) && !cloudProfileLoaded)}
@@ -2154,7 +2171,7 @@ export default function App() {
                   : `min(98dvh, ${Math.round(420 + boardTheme.boardMaxHeightPercent * 5)}px)`,
             } as React.CSSProperties
           }
-          className="relative flex-1 min-h-0 w-full max-w-[1140px] mx-auto px-1 py-1 sm:px-2 sm:py-1.5 md:p-3 lg:max-h-[var(--main-lg-max-h,695px)] lg:my-auto flex flex-col lg:flex-row items-stretch gap-1 md:gap-2 lg:gap-4"
+          className="relative flex-1 min-h-0 w-full max-w-[1140px] mx-auto px-1 py-1 sm:px-2 sm:py-1.5 md:p-3 lg:max-h-[var(--main-lg-max-h,695px)] lg:my-auto flex flex-col lg:flex-row items-stretch gap-1 md:gap-2 lg:gap-4 touch-none overscroll-none"
         >
           {/* Left Desktop Sidebar + Mobile Top/Bottom Panels */}
           <GameSidebar
@@ -2235,6 +2252,7 @@ export default function App() {
           </div>
         </main>
       )}
+      </div>
 
       <RulesModal
         open={rulesOpen}

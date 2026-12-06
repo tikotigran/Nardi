@@ -117,7 +117,7 @@ test('getTelegramUserContext and buildTelegramProfileSeed build valid constraine
   });
 });
 
-test('initializeTelegramWebApp invokes ready, expand, disableVerticalSwipes, colors, and requestFullscreen safely', () => {
+test('initializeTelegramWebApp invokes ready, expand, disableVerticalSwipes, colors, and requestFullscreen safely', async () => {
   const calls: string[] = [];
   const webApp: TelegramWebAppLike = {
     ready: () => calls.push('ready'),
@@ -127,11 +127,12 @@ test('initializeTelegramWebApp invokes ready, expand, disableVerticalSwipes, col
     setBackgroundColor: (c) => calls.push(`bg:${c}`),
     requestFullscreen: () => {
       calls.push('requestFullscreen');
-      return Promise.reject(new Error('unsupported'));
+      return Promise.resolve();
     },
   };
 
   initializeTelegramWebApp(webApp, { backgroundColor: '#1E140D' });
+  await Promise.resolve();
   assert.deepEqual(calls, [
     'ready',
     'expand',
@@ -139,9 +140,13 @@ test('initializeTelegramWebApp invokes ready, expand, disableVerticalSwipes, col
     'header:#1e140d',
     'bg:#1e140d',
     'requestFullscreen',
+    'disableVerticalSwipes',
   ]);
 
-  // Older clients without 8.0+ methods and throwing bridges must not throw
+  // Rejected requestFullscreen and older clients without 8.0+ methods must not throw
+  initializeTelegramWebApp({
+    requestFullscreen: () => Promise.reject(new Error('unsupported')),
+  });
   const legacyCalls: string[] = [];
   initializeTelegramWebApp({
     ready: () => legacyCalls.push('ready'),

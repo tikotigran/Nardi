@@ -72,7 +72,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
           </div>
         </div>
 
-        <div className="p-6 overflow-y-auto space-y-5 text-sm leading-relaxed text-[#dfd1bc]">
+        <div className="p-6 overflow-y-auto overscroll-contain touch-pan-y space-y-5 text-sm leading-relaxed text-[#dfd1bc]">
           {tab === 'short' ? (
             <>
               <div>

@@ -87,7 +87,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       aria-modal="true"
       aria-labelledby="profile-modal-title"
     >
-      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-[#6e4b2d] bg-[#1b120c] text-[#f3ead8] shadow-2xl">
+      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto overscroll-contain touch-pan-y rounded-2xl border border-[#6e4b2d] bg-[#1b120c] text-[#f3ead8] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#3a2618]">
           <div className="flex items-center gap-2.5">
