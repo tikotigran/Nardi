@@ -677,7 +677,9 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   return (
     <div
       style={boardContainerStyle}
-      className="relative w-full max-w-[820px] flex-1 min-h-0 mx-auto flex flex-col gap-1 md:gap-0"
+      className={`relative w-full max-w-[820px] flex-1 min-h-0 mx-auto flex flex-col ${
+        previewMode ? 'gap-1 md:gap-0' : 'justify-center gap-1 md:gap-0'
+      }`}
       data-testid="backgammon-board"
       data-rotated={boardLayout.rotated ? 'true' : 'false'}
     >
@@ -690,7 +692,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           padding: `${resolvedTheme.frameWidthPx}px`,
           borderRadius: `${resolvedTheme.boardBorderRadiusPx}px`,
         }}
-        className="relative flex-1 min-h-0 wood-frame shadow-[0_24px_65px_rgba(0,0,0,0.72)] border flex flex-col"
+        className={`relative w-full flex-1 min-h-0 ${
+          previewMode
+            ? ''
+            : 'max-h-[min(370px,46dvh)] sm:max-h-[min(430px,52dvh)] md:max-h-[520px] lg:max-h-none'
+        } wood-frame shadow-[0_24px_65px_rgba(0,0,0,0.72)] border flex flex-col`}
       >
         {state.turnPhase === 'no_moves' && (
           <div
@@ -715,7 +721,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
               className={`relative flex-1 ${
                 previewMode
                   ? 'min-h-[290px] sm:min-h-[340px]'
-                  : 'min-h-[240px] md:min-h-[360px] lg:min-h-0'
+                  : 'min-h-[200px] md:min-h-[340px] lg:min-h-0'
               } rounded-lg wood-field border-2 border-[#27160b] shadow-inner overflow-hidden grid grid-cols-[6fr_clamp(5px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(5px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr]`}
             >
               {/* Clean invisible clickable board area to roll dice without covering the center */}

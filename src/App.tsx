@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
-import { Dices, ShieldCheck, Undo2 } from 'lucide-react';
+import { Dices, Undo2 } from 'lucide-react';
 import {
   playBearOffSound,
   playCheckerHitSound,
@@ -11,9 +11,7 @@ import {
 } from './audio/soundEffects';
 import { AccountPage } from './components/AccountPage';
 import { AdminDashboard } from './components/AdminDashboard';
-import { AdminDiceControlPanel } from './components/AdminDiceControlPanel';
 import { BackgammonBoard } from './components/BackgammonBoard';
-import { DraggableFloatingWindow } from './components/DraggableFloatingWindow';
 import { GameOverModal } from './components/GameOverModal';
 import { GameSidebar } from './components/GameSidebar';
 import { OnlineLobbyScreen } from './components/OnlineLobbyScreen';
@@ -112,14 +110,8 @@ import {
   fetchCloudUserProfile,
   saveCloudUserProfile,
 } from './services/userProfileService';
-import {
-  applyAdminForcedDiceToBoard,
-  assertAdminDiceAccess,
-  assertAdminDiceAllowedForStake,
-} from './services/adminDiceLogic';
 import { DEFAULT_ECONOMY_CONFIG } from './services/adminLogic';
 import {
-  adminForceRoomDice,
   checkUserIsAdmin,
   subscribeToEconomyConfig,
 } from './services/adminService';
@@ -227,10 +219,6 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [adminDiceOpen, setAdminDiceOpen] = useState(false);
-  const [adminDiceBusy, setAdminDiceBusy] = useState(false);
-  const [adminDiceError, setAdminDiceError] = useState<string | null>(null);
-  const [adminDiceNotice, setAdminDiceNotice] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const firebaseEnabled = useMemo(() => isFirebaseConfigured(), []);
@@ -264,7 +252,6 @@ export default function App() {
   const didAutoJoinUrlRef = useRef(false);
   const isSigningInRef = useRef(false);
   const closedStaleTablesRef = useRef<Set<string>>(new Set());
-  const adminDiceBtnRef = useRef<HTMLButtonElement | null>(null);
 
   roomRef.current = room;
   profileRef.current = profile;
@@ -683,6 +670,10 @@ export default function App() {
           if (
             prevRoom.boardState.currentPlayer !==
               nextRoom.boardState.currentPlayer ||
+            prevRoom.boardState.openingRoll?.isTie !==
+              nextRoom.boardState.openingRoll?.isTie ||
+            prevRoom.boardState.openingRoll?.attempt !==
+              nextRoom.boardState.openingRoll?.attempt ||
             prevRoom.roundNumber !== nextRoom.roundNumber ||
             prevRoom.status !== nextRoom.status ||
             nextRoom.status !== 'playing'
@@ -1648,115 +1639,6 @@ export default function App() {
     scheduleTimer,
   ]);
 
-  // Close admin dice popover whenever admin status, paid-table state, or active match state changes
-  useEffect(() => {
-    if (
-      !isAdmin ||
-      screen !== 'playing' ||
-      room.status !== 'playing' ||
-      (room.stake ?? 0) > 0
-    ) {
-      setAdminDiceOpen(false);
-      setAdminDiceError(null);
-      setAdminDiceNotice(null);
-    }
-  }, [isAdmin, room.stake, room.status, screen]);
-
-  const handleAdminForceDice = useCallback(
-    async (die1: number, die2: number, openingWinnerSide?: Player) => {
-      if (isAdmin !== true) return;
-      const currentRoom = roomRef.current;
-      if (screenRef.current !== 'playing' || currentRoom.status !== 'playing') {
-        return;
-      }
-
-      setAdminDiceError(null);
-      setAdminDiceNotice(null);
-      setSelectedSource(null);
-
-      try {
-        assertAdminDiceAccess(isAdmin);
-        assertAdminDiceAllowedForStake(currentRoom.stake ?? 0);
-      } catch (err) {
-        setAdminDiceError(
-          err instanceof Error ? err.message : 'Доступ запрещён.'
-        );
-        return;
-      }
-
-      if (
-        currentRoom.opponent === 'online' &&
-        currentRoom.roomCode &&
-        transportRef.current === 'firebase'
-      ) {
-        setAdminDiceBusy(true);
-        try {
-          await adminForceRoomDice({
-            roomCode: currentRoom.roomCode,
-            die1,
-            die2,
-            adminUid: currentActorId,
-            isAdmin,
-            openingWinnerSide,
-          });
-          setDiceRolling(true);
-          playDiceRollSound(mutedRef.current);
-          scheduleTimer(() => {
-            setDiceRolling(false);
-          }, 480);
-          setAdminDiceNotice(
-            die1 === die2
-              ? `Выставлен дубль ${die1}–${die2} (4 хода)`
-              : `Выставлены зары ${die1}–${die2}`
-          );
-          scheduleTimer(() => setAdminDiceNotice(null), 2800);
-        } catch (err) {
-          setAdminDiceError(
-            err instanceof Error ? err.message : 'Не удалось задать зары.'
-          );
-        } finally {
-          setAdminDiceBusy(false);
-        }
-        return;
-      }
-
-      clearScheduledTimers();
-      aiRunningTurnRef.current = null;
-
-      try {
-        const nextBoard = applyAdminForcedDiceToBoard(
-          currentRoom.boardState,
-          die1,
-          die2,
-          { isAdmin, stake: currentRoom.stake ?? 0, openingWinnerSide }
-        );
-        setDiceRolling(true);
-        playDiceRollSound(mutedRef.current);
-        applyBoardUpdate(() => nextBoard);
-        scheduleTimer(() => {
-          setDiceRolling(false);
-        }, 480);
-        setAdminDiceNotice(
-          die1 === die2
-            ? `Выставлен дубль ${die1}–${die2} (4 хода)`
-            : `Выставлены зары ${die1}–${die2}`
-        );
-        scheduleTimer(() => setAdminDiceNotice(null), 2800);
-      } catch (err) {
-        setAdminDiceError(
-          err instanceof Error ? err.message : 'Не удалось задать зары.'
-        );
-      }
-    },
-    [
-      applyBoardUpdate,
-      clearScheduledTimers,
-      currentActorId,
-      isAdmin,
-      scheduleTimer,
-    ]
-  );
-
   const handleExecuteOption = useCallback(
     (option: MoveOption) => {
       if (!isHumanTurn || gameState.turnPhase !== 'moving') return;
@@ -1797,7 +1679,7 @@ export default function App() {
     [gameState.turnPhase, isHumanTurn]
   );
 
-  // Automatic tie re-roll during opening_roll
+  // Reset tie state after displaying matching opening dice so players re-roll until a strict winner emerges
   useEffect(() => {
     if (
       screen !== 'playing' ||
@@ -1809,7 +1691,7 @@ export default function App() {
     }
 
     const attempt = gameState.openingRoll.attempt ?? 1;
-    const id = window.setTimeout(() => {
+    const runReset = () => {
       const currentRoom = roomRef.current;
       if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
         void resetTableOpeningTie(
@@ -1827,26 +1709,23 @@ export default function App() {
         return;
       }
 
-      const [wDie, bDie] = rollDicePair();
-      setDiceRolling(true);
-      playDiceRollSound(muted);
-      applyBoardUpdate((prev) =>
-        resolveOpeningRollPair(resetOpeningTie(prev), wDie, bDie)
-      );
-      scheduleTimer(() => {
-        setDiceRolling(false);
-      }, 380);
-    }, 1050);
+      setDiceRolling(false);
+      applyBoardUpdate((prev) => resetOpeningTie(prev));
+    };
 
-    return () => window.clearTimeout(id);
+    const id = window.setTimeout(runReset, 950);
+    const retryId = window.setInterval(runReset, 2400);
+
+    return () => {
+      window.clearTimeout(id);
+      window.clearInterval(retryId);
+    };
   }, [
     applyBoardUpdate,
     gameState.openingRoll?.attempt,
     gameState.openingRoll?.isTie,
     gameState.turnPhase,
-    muted,
     room.status,
-    scheduleTimer,
     screen,
   ]);
 
@@ -2029,18 +1908,13 @@ export default function App() {
       ) {
         handleUndo();
       } else if (e.key === 'Escape') {
-        if (adminDiceOpen) {
-          setAdminDiceOpen(false);
-        } else {
-          setSelectedSource(null);
-        }
+        setSelectedSource(null);
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    adminDiceOpen,
     gameState.winInfo,
     handleRollDice,
     handleUndo,
@@ -2061,7 +1935,7 @@ export default function App() {
 
   const canClickBoardToRoll = canRollNow && !autoRoll && !diceRolling;
 
-  const turnStatusMessage = useMemo(() => {
+  const turnStatusMessage = useMemo<string | null>(() => {
     if (room.status === 'lobby') {
       return t('turnWaitOpp');
     }
@@ -2089,57 +1963,20 @@ export default function App() {
         if (myDie !== null) {
           return t('turnOpeningYourDie', { die: myDie });
         }
-        return t('turnOpeningSingle');
       }
-      return autoRoll ? t('turnOpeningAuto') : t('turnOpeningPair');
+      return null;
     }
     if (gameState.turnPhase === 'no_moves') return t('turnNoMoves');
-    if (isAITurn) {
-      if (gameState.turnNumber === 1 && gameState.openingRoll) {
-        const aiDie =
-          aiSide === 'black'
-            ? gameState.openingRoll.blackDie
-            : gameState.openingRoll.whiteDie;
-        const humanDie =
-          aiSide === 'black'
-            ? gameState.openingRoll.whiteDie
-            : gameState.openingRoll.blackDie;
-        return t('turnAiWonOpening', {
-          ai: aiDie ?? '—',
-          human: humanDie ?? '—',
-        });
-      }
-      return t('turnAiThinking');
-    }
-    if (isOnlineOpponentTurn) {
-      if (gameState.turnNumber === 1 && gameState.openingRoll) {
-        return t('turnOppWonOpening');
-      }
-      return t('turnOppTurn');
-    }
-    if (gameState.turnPhase === 'waiting_roll') {
-      return autoRoll ? t('turnAutoRoll') : t('turnRollOrClick');
-    }
+    if (isAITurn) return t('turnAiThinking');
+    if (isOnlineOpponentTurn) return t('turnOppTurn');
     if (gameState.bar[gameState.currentPlayer] > 0) {
       return t('turnBarFirst');
     }
-    if (selectedSource !== null) {
-      return t('turnPickDest');
+    if (autoRoll && gameState.turnPhase === 'waiting_roll') {
+      return t('turnAutoRoll');
     }
-    if (
-      gameState.turnNumber === 1 &&
-      gameState.openingRoll &&
-      gameState.undoStack.length === 0
-    ) {
-      const w = gameState.openingRoll.whiteDie ?? '—';
-      const b = gameState.openingRoll.blackDie ?? '—';
-      const winnerLabel =
-        gameState.currentPlayer === 'white' ? t('white') : t('black');
-      return t('turnOpeningResultPick', { w, b, winner: winnerLabel });
-    }
-    return t('turnPickChecker');
+    return null;
   }, [
-    aiSide,
     autoRoll,
     gameState,
     isAITurn,
@@ -2147,7 +1984,6 @@ export default function App() {
     localOnlineSide,
     room.opponent,
     room.status,
-    selectedSource,
     t,
   ]);
 
@@ -2156,7 +1992,7 @@ export default function App() {
       style={appThemeVars as React.CSSProperties}
       className={
         screen === 'playing'
-          ? 'h-[100dvh] max-h-[100dvh] overflow-hidden w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
+          ? 'h-[100dvh] max-h-[100dvh] overflow-hidden w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[env(safe-area-inset-top)] pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:pb-0'
           : 'min-h-screen w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
       }
     >
@@ -2285,52 +2121,34 @@ export default function App() {
               onBoardRoll={handleRollDice}
             />
 
-            {/* Short Status Prompt Line directly above Compact Action Bar */}
+            {/* Compact Action Bar (with optional concise alert line only when needed) */}
             <div className="w-full max-w-[820px] shrink-0 flex flex-col gap-1">
-              <div
-                className={`w-full px-2.5 py-0.5 rounded-md bg-[var(--app-panel-bg,#1b120c)]/90 border border-[var(--app-panel-border,#49301d)] text-center text-[11px] sm:text-xs font-medium truncate ${
-                  gameState.turnPhase === 'no_moves' ||
-                  gameState.openingRoll?.isTie
-                    ? 'text-[#f87171]'
-                    : 'text-[#d8c7ae]'
-                }`}
-                data-testid="turn-status"
-              >
-                {turnStatusMessage}
-              </div>
+              {turnStatusMessage && (
+                <div
+                  className={`w-full px-2.5 py-0.5 rounded-md bg-[var(--app-panel-bg,#1b120c)]/90 border border-[var(--app-panel-border,#49301d)] text-center text-[11px] sm:text-xs font-medium truncate ${
+                    gameState.turnPhase === 'no_moves' ||
+                    gameState.openingRoll?.isTie
+                      ? 'text-[#f87171]'
+                      : 'text-[#d8c7ae]'
+                  }`}
+                  data-testid="turn-status"
+                >
+                  {turnStatusMessage}
+                </div>
+              )}
 
               <div className="w-full flex items-center justify-end gap-1.5 px-2 py-1 rounded-lg bg-[var(--app-panel-bg,#1b120c)]/95 border border-[var(--app-panel-border,#49301d)] shadow-md">
-                <button
-                  type="button"
-                  onClick={handleUndo}
-                  disabled={!isHumanTurn || gameState.undoStack.length === 0}
-                  className="lg:hidden inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--app-panel-border,#4a311f)] bg-[var(--app-panel-surface,#261911)] hover:bg-[var(--app-panel-surface-hover,#332217)] disabled:opacity-40 text-[#ebdec9] font-semibold text-xs transition-colors whitespace-nowrap"
-                >
-                  <Undo2 className="w-3.5 h-3.5" />
-                  <span>{t('boardUndoShort')}</span>
-                </button>
-
-                {isAdmin === true &&
-                  (room.stake ?? 0) <= 0 &&
-                  room.status === 'playing' &&
-                  gameState.turnPhase !== 'game_over' &&
-                  !gameState.winInfo && (
-                    <button
-                      ref={adminDiceBtnRef}
-                      type="button"
-                      onClick={() => setAdminDiceOpen((prev) => !prev)}
-                      data-testid="admin-dice-toggle-btn"
-                      aria-expanded={adminDiceOpen}
-                      className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-md border font-semibold text-xs transition-colors whitespace-nowrap cursor-pointer ${
-                        adminDiceOpen
-                          ? 'bg-[var(--app-panel-surface-hover,#362215)] border-[var(--app-accent,#e5b869)] text-[#faf2e4]'
-                          : 'bg-[var(--app-panel-surface,#261911)] border-[var(--app-panel-border,#6e4c2e)] hover:bg-[var(--app-panel-surface-hover,#332217)] text-[var(--app-accent,#e5b869)]'
-                      }`}
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                      <span>{t('boardAdminDiceBtn')}</span>
-                    </button>
-                  )}
+                {gameState.turnPhase !== 'opening_roll' && (
+                  <button
+                    type="button"
+                    onClick={handleUndo}
+                    disabled={!isHumanTurn || gameState.undoStack.length === 0}
+                    className="lg:hidden inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--app-panel-border,#4a311f)] bg-[var(--app-panel-surface,#261911)] hover:bg-[var(--app-panel-surface-hover,#332217)] disabled:opacity-40 text-[#ebdec9] font-semibold text-xs transition-colors whitespace-nowrap"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                    <span>{t('boardUndoShort')}</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -2348,39 +2166,6 @@ export default function App() {
                 </button>
               </div>
             </div>
-
-            <DraggableFloatingWindow
-              isOpen={
-                isAdmin === true &&
-                (room.stake ?? 0) <= 0 &&
-                adminDiceOpen &&
-                room.status === 'playing' &&
-                gameState.turnPhase !== 'game_over' &&
-                !gameState.winInfo
-              }
-              docked={false}
-              anchorRef={adminDiceBtnRef}
-              storageKey="narde_admin_dice_pos_v1"
-              testId="admin-dice-popover"
-            >
-              {({ dragHandleProps, isDragging, isFloating }) => (
-                <AdminDiceControlPanel
-                  isAdmin={isAdmin}
-                  stake={room.stake ?? 0}
-                  boardState={gameState}
-                  roomStatus={room.status}
-                  compact
-                  busy={adminDiceBusy}
-                  error={adminDiceError}
-                  notice={adminDiceNotice}
-                  dragHandleProps={dragHandleProps}
-                  isDragging={isDragging}
-                  isFloating={isFloating}
-                  onClose={() => setAdminDiceOpen(false)}
-                  onApplyDice={handleAdminForceDice}
-                />
-              )}
-            </DraggableFloatingWindow>
 
             {room.opponent === 'online' && room.status === 'lobby' && (
               <WaitingOpponentOverlay

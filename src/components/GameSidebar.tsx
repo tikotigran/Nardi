@@ -388,15 +388,17 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
           </div>
 
           <div className="space-y-1.5">
-            <button
-              type="button"
-              onClick={onUndo}
-              disabled={!canUndo}
-              className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--app-panel-border,#4a311f)] bg-[var(--app-panel-bg,#261911)] hover:bg-[var(--app-panel-surface-hover,#332217)] disabled:opacity-40 text-[#ebdec9] font-semibold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
-            >
-              <Undo2 className="w-3.5 h-3.5 text-[var(--app-accent,#e5b869)]" />
-              <span>{t('sideUndo')}</span>
-            </button>
+            {!isOpeningRoll && (
+              <button
+                type="button"
+                onClick={onUndo}
+                disabled={!canUndo}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--app-panel-border,#4a311f)] bg-[var(--app-panel-bg,#261911)] hover:bg-[var(--app-panel-surface-hover,#332217)] disabled:opacity-40 text-[#ebdec9] font-semibold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Undo2 className="w-3.5 h-3.5 text-[var(--app-accent,#e5b869)]" />
+                <span>{t('sideUndo')}</span>
+              </button>
+            )}
 
             <div className="grid grid-cols-2 gap-1.5">
               <button

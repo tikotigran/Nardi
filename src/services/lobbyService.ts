@@ -671,6 +671,8 @@ export async function resetTableOpeningTie(
     [tableId]: {
       ...existing,
       boardState: resetOpeningTie(curBoard),
+      turnDeadline: null,
+      turnStartedAtMs: null,
       updatedAtMs: Date.now(),
     },
   });

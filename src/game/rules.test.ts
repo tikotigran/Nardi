@@ -510,6 +510,45 @@ test('Opening roll starts match, handles ties with reroll, and starts winner imm
   assert.equal(nextTurn.openingRoll, null);
 });
 
+test('Opening roll repeats across multiple consecutive ties until one die is strictly higher', () => {
+  let state = createInitialGameState({
+    mode: 'short',
+    opponent: 'ai',
+    aiDifficulty: 'medium',
+  });
+
+  // Tie #1: 3 vs 3
+  state = resolveOpeningRollPair(state, 3, 3);
+  assert.equal(state.turnPhase, 'opening_roll');
+  assert.equal(state.openingRoll?.isTie, true);
+  assert.equal(state.openingRoll?.attempt, 1);
+  state = resetOpeningTie(state);
+  assert.equal(state.turnPhase, 'opening_roll');
+  assert.equal(state.openingRoll?.isTie, false);
+  assert.equal(state.openingRoll?.attempt, 2);
+
+  // Tie #2: 5 vs 5
+  state = resolveOpeningRollPair(state, 5, 5);
+  assert.equal(state.turnPhase, 'opening_roll');
+  assert.equal(state.openingRoll?.isTie, true);
+  assert.equal(state.openingRoll?.attempt, 2);
+  state = resetOpeningTie(state);
+  assert.equal(state.openingRoll?.attempt, 3);
+
+  // Tie #3: 1 vs 1
+  state = resolveOpeningRollPair(state, 1, 1);
+  assert.equal(state.turnPhase, 'opening_roll');
+  assert.equal(state.openingRoll?.isTie, true);
+  state = resetOpeningTie(state);
+  assert.equal(state.openingRoll?.attempt, 4);
+
+  // Attempt 4: White 6 vs Black 4 -> White strictly wins and moves immediately with [6, 4]
+  state = resolveOpeningRollPair(state, 6, 4);
+  assert.equal(state.turnPhase, 'moving');
+  assert.equal(state.currentPlayer, 'white');
+  assert.deepEqual(state.dice, [6, 4]);
+});
+
 test('Surrender in multi-round match (targetScore > 1) counts Mars (+2) only when opponent bore off >= 1 and surrenderer bore off 0', () => {
   const profile = createDefaultProfile();
   const baseRoom = createMatchRoom({

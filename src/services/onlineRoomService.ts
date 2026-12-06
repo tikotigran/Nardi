@@ -1046,8 +1046,9 @@ export async function resetOnlineOpeningTie(
       const nextBoard = resetOpeningTie(currentBoard);
       const payload = {
         boardState: sanitizeBoardStateForFirestore(nextBoard),
-        turnDeadline:
-          existing.turnDeadline === null ? null : Math.round(existing.turnDeadline),
+        turnDeadline: null,
+        turnStartedAt: null,
+        turnStartedAtMs: null,
         updatedAt: serverTimestamp(),
       };
       logRoomWrite('updateDoc', roomPath, payload, localRoomState);
