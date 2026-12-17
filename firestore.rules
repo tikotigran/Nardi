@@ -78,6 +78,22 @@ service cloud.firestore {
       return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
     }
 
+    function isValidDiceSoundUrl(val) {
+      return val is string && (
+        val.size() == 0
+        || (val.size() <= 2048 && val.matches('^https://.*'))
+        || (val.size() <= 650000 && val.matches('^data:audio/(mpeg|mp3|wav|x-wav|wave|ogg|webm|mp4|aac|flac)[^,]{0,40};base64,.*'))
+      );
+    }
+
+    function isValidCheckerSoundUrl(val) {
+      return val is string && (
+        val.size() == 0
+        || (val.size() <= 2048 && val.matches('^https://.*'))
+        || (val.size() <= 290000 && val.matches('^data:audio/(mpeg|mp3|wav|x-wav|wave|ogg|webm|mp4|aac|flac)[^,]{0,40};base64,.*'))
+      );
+    }
+
     function isValidBoardThemeConfig(data) {
       return data.keys().hasAll([
           'checkerStepPercent', 'maxStackHeightPercent', 'checkerSizePercent',
@@ -99,7 +115,8 @@ service cloud.firestore {
           'whiteCheckerColor', 'whiteCheckerInnerColor',
           'blackCheckerColor', 'blackCheckerInnerColor',
           'appBgColor', 'panelBgColor', 'accentColor', 'checkerStyle', 'diceStyle',
-          'boardMaxHeightPercent',
+          'boardMaxHeightPercent', 'diceSizePercent',
+          'checkerAnimationDurationMs', 'diceAnimationType', 'diceAnimationDurationMs', 'diceSoundUrl', 'checkerSoundUrl',
           'updatedAt', 'updatedBy', 'updatedByUid'
         ])
         && data.checkerStepPercent is int && data.checkerStepPercent >= 30 && data.checkerStepPercent <= 95
@@ -115,6 +132,12 @@ service cloud.firestore {
         && data.barWidthPx is int && data.barWidthPx >= 5 && data.barWidthPx <= 64
         && data.boardBorderRadiusPx is int && data.boardBorderRadiusPx >= 0 && data.boardBorderRadiusPx <= 28
         && (!('boardMaxHeightPercent' in data) || (data.boardMaxHeightPercent is int && data.boardMaxHeightPercent >= 35 && data.boardMaxHeightPercent <= 100))
+        && (!('diceSizePercent' in data) || (data.diceSizePercent is int && data.diceSizePercent >= 60 && data.diceSizePercent <= 160))
+        && (!('checkerAnimationDurationMs' in data) || (data.checkerAnimationDurationMs is int && data.checkerAnimationDurationMs >= 100 && data.checkerAnimationDurationMs <= 1000))
+        && (!('diceAnimationType' in data) || (data.diceAnimationType is string && data.diceAnimationType.size() <= 24 && data.diceAnimationType in ['spin', 'bounce', 'shake']))
+        && (!('diceAnimationDurationMs' in data) || (data.diceAnimationDurationMs is int && data.diceAnimationDurationMs >= 400 && data.diceAnimationDurationMs <= 2500))
+        && (!('diceSoundUrl' in data) || isValidDiceSoundUrl(data.diceSoundUrl))
+        && (!('checkerSoundUrl' in data) || isValidCheckerSoundUrl(data.checkerSoundUrl))
         && data.showPointNumbers is bool
         && isValidHexColor(data.frameColor)
         && isValidHexColor(data.barColor)

@@ -1,4 +1,11 @@
-import { BoardThemeConfig, CheckerStyle, DiceStyle, GameState, PointData } from './types';
+import {
+  BoardThemeConfig,
+  CheckerStyle,
+  DiceAnimationType,
+  DiceStyle,
+  GameState,
+  PointData,
+} from './types';
 
 export type BoardThemePresetId = 'classic_wood' | 'dark_walnut' | 'royal_emerald';
 
@@ -11,6 +18,7 @@ export interface BoardThemePreset {
 
 export const CHECKER_STYLE_IDS: readonly CheckerStyle[] = ['classic', 'smooth', 'premium'];
 export const DICE_STYLE_IDS: readonly DiceStyle[] = ['classic', 'dark_gold', 'tactile_3d'];
+export const DICE_ANIMATION_TYPE_IDS: readonly DiceAnimationType[] = ['spin', 'bounce', 'shake'];
 
 export const BOARD_THEME_BOUNDS = {
   checkerStepPercent: { min: 30, max: 95, defaultVal: 60 },
@@ -25,7 +33,17 @@ export const BOARD_THEME_BOUNDS = {
   barWidthPx: { min: 5, max: 64, defaultVal: 40 },
   boardBorderRadiusPx: { min: 0, max: 28, defaultVal: 16 },
   boardMaxHeightPercent: { min: 35, max: 100, defaultVal: 55 },
+  diceSizePercent: { min: 60, max: 160, defaultVal: 100 },
+  checkerAnimationDurationMs: { min: 100, max: 1000, defaultVal: 280 },
+  diceAnimationDurationMs: { min: 400, max: 2500, defaultVal: 750 },
 } as const;
+
+export const MAX_DICE_SOUND_FILE_BYTES = 450 * 1024; // 450 KB raw audio (~600 KB base64)
+export const MAX_DICE_SOUND_URL_LENGTH = 650_000;
+export const MAX_DICE_SOUND_HTTP_URL_LENGTH = 2048;
+
+export const MAX_CHECKER_SOUND_FILE_BYTES = 200 * 1024; // 200 KB raw audio (~275 KB base64)
+export const MAX_CHECKER_SOUND_URL_LENGTH = 290_000;
 
 export const DEFAULT_BOARD_THEME: BoardThemeConfig = {
   checkerStepPercent: 60,
@@ -58,6 +76,12 @@ export const DEFAULT_BOARD_THEME: BoardThemeConfig = {
   accentColor: '#d4a359',
   checkerStyle: 'classic',
   diceStyle: 'classic',
+  diceSizePercent: 100,
+  checkerAnimationDurationMs: 280,
+  diceAnimationType: 'bounce',
+  diceAnimationDurationMs: 750,
+  diceSoundUrl: '',
+  checkerSoundUrl: '',
 };
 
 export const BOARD_THEME_PRESETS: BoardThemePreset[] = [
@@ -142,6 +166,74 @@ export function sanitizeDiceStyle(
     return value;
   }
   return fallback;
+}
+
+export function sanitizeDiceAnimationType(
+  value: unknown,
+  fallback: DiceAnimationType = DEFAULT_BOARD_THEME.diceAnimationType
+): DiceAnimationType {
+  if (value === 'spin' || value === 'bounce' || value === 'shake') {
+    return value;
+  }
+  return fallback;
+}
+
+const HTTPS_SOUND_URL_RE = /^https:\/\/[^\s<>"]+$/i;
+const DATA_AUDIO_URL_RE =
+  /^data:audio\/(mpeg|mp3|wav|x-wav|wave|ogg|webm|mp4|aac|flac)(?:;[a-zA-Z0-9=+._-]+){0,3};base64,[A-Za-z0-9+/=]+$/i;
+
+export function isValidDiceSoundUrl(value: string): boolean {
+  if (value === '') return true;
+  if (value.startsWith('https://') || value.startsWith('HTTPS://')) {
+    return (
+      value.length <= MAX_DICE_SOUND_HTTP_URL_LENGTH &&
+      HTTPS_SOUND_URL_RE.test(value)
+    );
+  }
+  if (value.toLowerCase().startsWith('data:audio/')) {
+    return (
+      value.length <= MAX_DICE_SOUND_URL_LENGTH &&
+      DATA_AUDIO_URL_RE.test(value)
+    );
+  }
+  return false;
+}
+
+export function sanitizeDiceSoundUrl(
+  value: unknown,
+  fallback: string = DEFAULT_BOARD_THEME.diceSoundUrl
+): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (trimmed === '') return '';
+  return isValidDiceSoundUrl(trimmed) ? trimmed : fallback;
+}
+
+export function isValidCheckerSoundUrl(value: string): boolean {
+  if (value === '') return true;
+  if (value.startsWith('https://') || value.startsWith('HTTPS://')) {
+    return (
+      value.length <= MAX_DICE_SOUND_HTTP_URL_LENGTH &&
+      HTTPS_SOUND_URL_RE.test(value)
+    );
+  }
+  if (value.toLowerCase().startsWith('data:audio/')) {
+    return (
+      value.length <= MAX_CHECKER_SOUND_URL_LENGTH &&
+      DATA_AUDIO_URL_RE.test(value)
+    );
+  }
+  return false;
+}
+
+export function sanitizeCheckerSoundUrl(
+  value: unknown,
+  fallback: string = DEFAULT_BOARD_THEME.checkerSoundUrl
+): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (trimmed === '') return '';
+  return isValidCheckerSoundUrl(trimmed) ? trimmed : fallback;
 }
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -279,6 +371,36 @@ export function sanitizeBoardThemeConfig(
       DEFAULT_BOARD_THEME.checkerStyle
     ),
     diceStyle: sanitizeDiceStyle(src.diceStyle, DEFAULT_BOARD_THEME.diceStyle),
+    diceSizePercent: clampInt(
+      src.diceSizePercent,
+      b.diceSizePercent.min,
+      b.diceSizePercent.max,
+      DEFAULT_BOARD_THEME.diceSizePercent
+    ),
+    checkerAnimationDurationMs: clampInt(
+      src.checkerAnimationDurationMs,
+      b.checkerAnimationDurationMs.min,
+      b.checkerAnimationDurationMs.max,
+      DEFAULT_BOARD_THEME.checkerAnimationDurationMs
+    ),
+    diceAnimationType: sanitizeDiceAnimationType(
+      src.diceAnimationType,
+      DEFAULT_BOARD_THEME.diceAnimationType
+    ),
+    diceAnimationDurationMs: clampInt(
+      src.diceAnimationDurationMs,
+      b.diceAnimationDurationMs.min,
+      b.diceAnimationDurationMs.max,
+      DEFAULT_BOARD_THEME.diceAnimationDurationMs
+    ),
+    diceSoundUrl: sanitizeDiceSoundUrl(
+      src.diceSoundUrl,
+      DEFAULT_BOARD_THEME.diceSoundUrl
+    ),
+    checkerSoundUrl: sanitizeCheckerSoundUrl(
+      src.checkerSoundUrl,
+      DEFAULT_BOARD_THEME.checkerSoundUrl
+    ),
     ...(typeof src.updatedBy === 'string'
       ? { updatedBy: src.updatedBy }
       : {}),
@@ -337,7 +459,13 @@ export function areBoardThemesEqual(
     a.panelBgColor === b.panelBgColor &&
     a.accentColor === b.accentColor &&
     a.checkerStyle === b.checkerStyle &&
-    a.diceStyle === b.diceStyle
+    a.diceStyle === b.diceStyle &&
+    a.diceSizePercent === b.diceSizePercent &&
+    a.checkerAnimationDurationMs === b.checkerAnimationDurationMs &&
+    a.diceAnimationType === b.diceAnimationType &&
+    a.diceAnimationDurationMs === b.diceAnimationDurationMs &&
+    a.diceSoundUrl === b.diceSoundUrl &&
+    a.checkerSoundUrl === b.checkerSoundUrl
   );
 }
 
@@ -380,6 +508,12 @@ export function serializeBoardThemeForFirestore(
     accentColor: s.accentColor,
     checkerStyle: s.checkerStyle,
     diceStyle: s.diceStyle,
+    diceSizePercent: s.diceSizePercent,
+    checkerAnimationDurationMs: s.checkerAnimationDurationMs,
+    diceAnimationType: s.diceAnimationType,
+    diceAnimationDurationMs: s.diceAnimationDurationMs,
+    diceSoundUrl: s.diceSoundUrl,
+    checkerSoundUrl: s.checkerSoundUrl,
     updatedBy: adminUid,
     updatedByUid: adminUid,
   };

@@ -1,5 +1,13 @@
-import React from 'react';
-import { DiceStyle, DieSlot } from '../game/types';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  DiceFramePose,
+  DiceThrowTrajectory,
+  buildDiceThrowTrajectories,
+  computeScaledDieSizePx,
+  createSeededRng,
+  sampleDiceTrajectory,
+} from '../game/dicePhysics';
+import { DiceAnimationType, DiceStyle, DieSlot } from '../game/types';
 
 export interface DiceFaceProps {
   value: number;
@@ -9,6 +17,12 @@ export interface DiceFaceProps {
   onBoard?: boolean;
   tiltClass?: string;
   diceStyle?: DiceStyle;
+  diceSizePercent?: number;
+  diceAnimationType?: DiceAnimationType;
+  diceAnimationDurationMs?: number;
+  rollNonce?: number;
+  dieIndex?: number;
+  throwFromSide?: 'left' | 'right';
 }
 
 const PIP_POSITIONS: Record<number, [number, number][]> = {
@@ -45,6 +59,541 @@ const PIP_POSITIONS: Record<number, [number, number][]> = {
   ],
 };
 
+interface FaceSpec {
+  faceValue: number;
+  baseTransform: (halfPx: number) => string;
+  shadeOverlay: string;
+}
+
+// Standard opposite-faces-sum-to-7 layout matching DIE_FACE_ORIENTATIONS in dicePhysics.ts
+const CUBE_FACES: readonly FaceSpec[] = [
+  {
+    faceValue: 1,
+    baseTransform: (h) => `rotateY(0deg) translateZ(${h}px)`,
+    shadeOverlay: 'rgba(255, 255, 255, 0.03)',
+  },
+  {
+    faceValue: 6,
+    baseTransform: (h) => `rotateY(180deg) translateZ(${h}px)`,
+    shadeOverlay: 'rgba(0, 0, 0, 0.04)',
+  },
+  {
+    faceValue: 2,
+    baseTransform: (h) => `rotateY(90deg) translateZ(${h}px)`,
+    shadeOverlay: 'rgba(0, 0, 0, 0.07)',
+  },
+  {
+    faceValue: 5,
+    baseTransform: (h) => `rotateY(-90deg) translateZ(${h}px)`,
+    shadeOverlay: 'rgba(255, 255, 255, 0.05)',
+  },
+  {
+    faceValue: 3,
+    baseTransform: (h) => `rotateX(90deg) translateZ(${h}px)`,
+    shadeOverlay: 'rgba(255, 255, 255, 0.06)',
+  },
+  {
+    faceValue: 4,
+    baseTransform: (h) => `rotateX(-90deg) translateZ(${h}px)`,
+    shadeOverlay: 'rgba(0, 0, 0, 0.1)',
+  },
+];
+
+function getDiceMaterial(diceStyle: DiceStyle) {
+  if (diceStyle === 'dark_gold') {
+    return {
+      faceBg:
+        'linear-gradient(145deg, #322720 0%, #1c1511 55%, #0e0a08 100%)',
+      faceBorder: '1px solid rgba(196, 150, 74, 0.85)',
+      faceInsetShadow:
+        'inset 0 1px 2px rgba(247, 212, 134, 0.34), inset 0 -2px 4px rgba(0, 0, 0, 0.72)',
+      coreColor: '#15100d',
+      radiusPct: '18%',
+      pipBg: (faceValue: number) => (faceValue === 1 ? '#fbbf24' : '#f3d285'),
+      pipShadow:
+        '0 0 3px rgba(244, 203, 120, 0.55), inset 0 -1px 1px rgba(120, 74, 16, 0.65)',
+      showDimple: false,
+    };
+  }
+
+  if (diceStyle === 'tactile_3d') {
+    return {
+      faceBg:
+        'linear-gradient(145deg, #ffffff 0%, #eef2f7 56%, #d0d8e4 100%)',
+      faceBorder: '1px solid rgba(132, 144, 162, 0.85)',
+      faceInsetShadow:
+        'inset 0 2px 3px rgba(255, 255, 255, 0.96), inset 0 -2px 4px rgba(84, 96, 114, 0.42)',
+      coreColor: '#cbd3df',
+      radiusPct: '22%',
+      pipBg: (faceValue: number) => (faceValue === 1 ? '#dc2626' : '#111827'),
+      pipShadow:
+        'inset 0 1.5px 2px rgba(0, 0, 0, 0.75), 0 0.5px 0 rgba(255, 255, 255, 0.8)',
+      showDimple: true,
+    };
+  }
+
+  return {
+    faceBg:
+      'linear-gradient(145deg, #fdf9f1 0%, #f0e4ce 58%, #d7c4a4 100%)',
+    faceBorder: '1px solid rgba(146, 119, 82, 0.82)',
+    faceInsetShadow:
+      'inset 0 1.5px 2px rgba(255, 255, 255, 0.92), inset 0 -2px 4px rgba(105, 76, 44, 0.36)',
+    coreColor: '#d9c6a5',
+    radiusPct: '18%',
+    pipBg: (faceValue: number) => (faceValue === 1 ? '#8b261d' : '#1f1510'),
+    pipShadow:
+      'inset 0 1.2px 1.6px rgba(0, 0, 0, 0.68), 0 0.5px 0 rgba(255, 255, 255, 0.5)',
+    showDimple: false,
+  };
+}
+
+function applyPoseToElements(
+  carrierEl: HTMLDivElement | null,
+  cubeEl: HTMLDivElement | null,
+  shadowEl: HTMLDivElement | null,
+  pose: DiceFramePose,
+  used: boolean,
+  dieSizePx: number
+): void {
+  if (carrierEl) {
+    const liftY = -pose.heightPx * 0.28;
+    const liftZ = pose.heightPx * 1.15;
+    const airScale = 1 + (pose.heightPx / Math.max(20, dieSizePx)) * 0.16;
+    const finalScale = used ? airScale * 0.92 : airScale;
+    carrierEl.style.left = `${pose.xPct.toFixed(2)}%`;
+    carrierEl.style.top = `${pose.yPct.toFixed(2)}%`;
+    carrierEl.style.transform = `translate3d(-50%, -50%, 0) translate3d(0px, ${liftY.toFixed(
+      2
+    )}px, ${liftZ.toFixed(2)}px) scale(${finalScale.toFixed(4)})`;
+    carrierEl.style.opacity = String(used ? pose.opacity * 0.44 : pose.opacity);
+  }
+
+  if (cubeEl) {
+    cubeEl.style.transform = `rotateZ(${pose.rz.toFixed(
+      2
+    )}deg) rotateX(${pose.rx.toFixed(2)}deg) rotateY(${pose.ry.toFixed(2)}deg)`;
+  }
+
+  if (shadowEl) {
+    shadowEl.style.left = `${pose.xPct.toFixed(2)}%`;
+    shadowEl.style.top = `${pose.yPct.toFixed(2)}%`;
+    shadowEl.style.transform = `translate3d(-50%, -50%, 0) translate3d(${pose.shadowOffsetX.toFixed(
+      2
+    )}px, ${pose.shadowOffsetY.toFixed(2)}px, 0) rotate(${pose.rz.toFixed(
+      2
+    )}deg) scale(${(used ? pose.shadowScale * 0.88 : pose.shadowScale).toFixed(4)})`;
+    shadowEl.style.filter = `blur(${pose.shadowBlurPx.toFixed(2)}px)`;
+    shadowEl.style.opacity = String(
+      used ? pose.shadowOpacity * 0.45 : pose.shadowOpacity
+    );
+  }
+}
+
+interface Die3DInstanceProps {
+  value: number;
+  used: boolean;
+  dieSizePx: number;
+  diceStyle: DiceStyle;
+  diceAnimationType: DiceAnimationType;
+  rolling: boolean;
+  trajectory: DiceThrowTrajectory;
+  carrierRef: (el: HTMLDivElement | null) => void;
+  cubeRef: (el: HTMLDivElement | null) => void;
+  shadowRef: (el: HTMLDivElement | null) => void;
+}
+
+const Die3DInstance: React.FC<Die3DInstanceProps> = ({
+  value,
+  used,
+  dieSizePx,
+  diceStyle,
+  diceAnimationType,
+  rolling,
+  trajectory,
+  carrierRef,
+  cubeRef,
+  shadowRef,
+}) => {
+  const mat = getDiceMaterial(diceStyle);
+  const halfPx = dieSizePx / 2;
+  const pipSizePx = Math.max(3.6, Math.round(dieSizePx * 0.195 * 10) / 10);
+
+  return (
+    <>
+      {/* Dynamic ground shadow that scales, shifts, and softens with throw height & die size */}
+      <div
+        ref={shadowRef}
+        aria-hidden="true"
+        data-testid="die-3d-shadow"
+        className="pointer-events-none absolute rounded-[24%]"
+        style={{
+          width: `${dieSizePx}px`,
+          height: `${dieSizePx}px`,
+          background:
+            'radial-gradient(ellipse at center, rgba(10, 5, 2, 0.82) 0%, rgba(12, 6, 2, 0.46) 58%, rgba(12, 6, 2, 0) 100%)',
+          willChange: 'transform, opacity, filter',
+        }}
+      />
+
+      {/* 3D Die Carrier (position + height lift) */}
+      <div
+        ref={carrierRef}
+        data-testid="die-3d"
+        data-die-value={value}
+        data-die-size-px={dieSizePx}
+        data-dice-style={diceStyle}
+        data-dice-animation={diceAnimationType}
+        data-dice-rolling={rolling ? 'true' : 'false'}
+        data-land-x={trajectory.endXPct.toFixed(1)}
+        data-land-y={trajectory.endYPct.toFixed(1)}
+        data-land-angle={trajectory.endRz.toFixed(1)}
+        className={`pointer-events-none absolute select-none transition-[filter] duration-150 ${
+          used ? 'grayscale-[45%]' : ''
+        }`}
+        style={{
+          width: `${dieSizePx}px`,
+          height: `${dieSizePx}px`,
+          transformStyle: 'preserve-3d',
+          willChange: 'transform, opacity',
+        }}
+        aria-label={`Кубик ${value}${used ? ' (использован)' : ''}`}
+      >
+        {/* 6-Face CSS 3D Cube */}
+        <div
+          ref={cubeRef}
+          className="dice-3d-cube"
+          style={{
+            width: `${dieSizePx}px`,
+            height: `${dieSizePx}px`,
+          }}
+        >
+          {/* Solid internal core planes prevent corner gaps on rounded faces */}
+          <div
+            aria-hidden="true"
+            className="dice-3d-core"
+            style={{
+              backgroundColor: mat.coreColor,
+              transform: 'translateZ(0px)',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="dice-3d-core"
+            style={{
+              backgroundColor: mat.coreColor,
+              transform: 'rotateX(90deg)',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="dice-3d-core"
+            style={{
+              backgroundColor: mat.coreColor,
+              transform: 'rotateY(90deg)',
+            }}
+          />
+
+          {CUBE_FACES.map((face) => {
+            const pips = PIP_POSITIONS[face.faceValue] || PIP_POSITIONS[1];
+            const pipColor = mat.pipBg(face.faceValue);
+            return (
+              <div
+                key={face.faceValue}
+                className="dice-3d-face"
+                data-die-face={face.faceValue}
+                style={{
+                  background: mat.faceBg,
+                  border: mat.faceBorder,
+                  borderRadius: mat.radiusPct,
+                  boxShadow: mat.faceInsetShadow,
+                  transform: face.baseTransform(halfPx),
+                }}
+              >
+                {/* Directional 3D face shading */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    borderRadius: mat.radiusPct,
+                    backgroundColor: face.shadeOverlay,
+                  }}
+                />
+
+                {mat.showDimple && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-[10%] rounded-full border border-[#bcc5d3]/65 bg-gradient-to-br from-white/50 to-transparent"
+                  />
+                )}
+
+                {pips.map(([px, py], pIdx) => (
+                  <span
+                    key={pIdx}
+                    className="absolute rounded-full -translate-x-1/2 -translate-y-1/2"
+                    style={{
+                      left: `${px}%`,
+                      top: `${py}%`,
+                      width: `${pipSizePx}px`,
+                      height: `${pipSizePx}px`,
+                      background: pipColor,
+                      boxShadow: mat.pipShadow,
+                    }}
+                  />
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </>
+  );
+};
+
+interface Dice3DStageProps {
+  items: Array<{ value: number; used: boolean }>;
+  rolling: boolean;
+  diceStyle: DiceStyle;
+  diceSizePercent: number;
+  diceAnimationType: DiceAnimationType;
+  diceAnimationDurationMs: number;
+  rollNonce: number;
+  throwFromSide: 'left' | 'right';
+  doubleSlots?: DieSlot[];
+  caption?: string;
+}
+
+const Dice3DStage: React.FC<Dice3DStageProps> = ({
+  items,
+  rolling,
+  diceStyle,
+  diceSizePercent,
+  diceAnimationType,
+  diceAnimationDurationMs,
+  rollNonce,
+  throwFromSide,
+  doubleSlots,
+  caption,
+}) => {
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const carrierRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const cubeRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const shadowRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const rafRef = useRef<number | null>(null);
+
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({
+    w: 220,
+    h: 260,
+  });
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 40 && rect.height > 40) {
+        setStageSize((prev) =>
+          Math.abs(prev.w - rect.width) < 2 && Math.abs(prev.h - rect.height) < 2
+            ? prev
+            : { w: rect.width, h: rect.height }
+        );
+      }
+    };
+
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
+
+  // Responsive 3D die size scaled by admin diceSizePercent (60..160) & safe container limits
+  const dieSizePx = useMemo(
+    () =>
+      computeScaledDieSizePx({
+        containerWidthPx: stageSize.w,
+        containerHeightPx: stageSize.h,
+        diceSizePercent,
+      }),
+    [diceSizePercent, stageSize.h, stageSize.w]
+  );
+
+  const valuesKey = items.map((it) => it.value).join(',');
+  // Regenerate fresh random seed on every new rollNonce or dice value set
+  const rollKey = rollNonce > 0 ? `roll-${rollNonce}-${valuesKey}` : `idle-${valuesKey}`;
+  const rollSeedRef = useRef<{ key: string; seed: number }>({
+    key: '',
+    seed: 1,
+  });
+  if (rollSeedRef.current.key !== rollKey) {
+    rollSeedRef.current = {
+      key: rollKey,
+      seed: Math.floor(Math.random() * 0x7fffffff) || 1,
+    };
+  }
+  const rollSeed = rollSeedRef.current.seed;
+
+  const trajectories = useMemo(() => {
+    const el = stageRef.current;
+    const rect = el?.getBoundingClientRect();
+    const w = rect && rect.width > 40 ? rect.width : stageSize.w;
+    const h = rect && rect.height > 40 ? rect.height : stageSize.h;
+    return buildDiceThrowTrajectories({
+      values: items.map((it) => it.value),
+      containerWidthPx: w,
+      containerHeightPx: h,
+      dieSizePx,
+      animationType: diceAnimationType,
+      throwFromSide,
+      rng: createSeededRng(rollSeed),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rollSeed, dieSizePx, stageSize.w, stageSize.h, diceAnimationType, throwFromSide]);
+
+  const usedFlagsRef = useRef<boolean[]>(items.map((it) => it.used));
+  usedFlagsRef.current = items.map((it) => it.used);
+
+  // Drive silky-smooth 60fps 3D physics directly on GPU-composited transforms (no per-frame React re-renders)
+  useLayoutEffect(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const applyAtProgress = (progress: number) => {
+      trajectories.forEach((traj, idx) => {
+        const pose = sampleDiceTrajectory(traj, progress);
+        applyPoseToElements(
+          carrierRefs.current[idx] ?? null,
+          cubeRefs.current[idx] ?? null,
+          shadowRefs.current[idx] ?? null,
+          pose,
+          Boolean(usedFlagsRef.current[idx]),
+          traj.dieSizePx
+        );
+      });
+    };
+
+    if (!rolling || prefersReducedMotion) {
+      applyAtProgress(1);
+      return;
+    }
+
+    const durationMs = Math.max(400, Math.min(2500, Math.round(diceAnimationDurationMs)));
+    const startTime = performance.now();
+    applyAtProgress(0);
+
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / durationMs);
+      applyAtProgress(progress);
+      if (progress < 1) {
+        rafRef.current = window.requestAnimationFrame(step);
+      } else {
+        rafRef.current = null;
+      }
+    };
+
+    rafRef.current = window.requestAnimationFrame(step);
+
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [diceAnimationDurationMs, rolling, trajectories]);
+
+  // Update used-state dimming immediately without moving landed dice
+  useEffect(() => {
+    if (rolling) return;
+    trajectories.forEach((traj, idx) => {
+      const pose = sampleDiceTrajectory(traj, 1);
+      applyPoseToElements(
+        carrierRefs.current[idx] ?? null,
+        cubeRefs.current[idx] ?? null,
+        shadowRefs.current[idx] ?? null,
+        pose,
+        Boolean(items[idx]?.used),
+        traj.dieSizePx
+      );
+    });
+  }, [items, rolling, trajectories]);
+
+  return (
+    <div
+      ref={stageRef}
+      className="dice-3d-stage pointer-events-none relative w-full h-full overflow-visible"
+      data-testid="dice-tray"
+      data-dice-animation={diceAnimationType}
+      data-dice-rolling={rolling ? 'true' : 'false'}
+    >
+      {items.map((item, idx) => {
+        const traj = trajectories[idx];
+        if (!traj) return null;
+        return (
+          <Die3DInstance
+            key={`${rollKey}-${idx}`}
+            value={item.value}
+            used={item.used}
+            dieSizePx={dieSizePx}
+            diceStyle={diceStyle}
+            diceAnimationType={diceAnimationType}
+            rolling={rolling}
+            trajectory={traj}
+            carrierRef={(el) => {
+              carrierRefs.current[idx] = el;
+            }}
+            cubeRef={(el) => {
+              cubeRefs.current[idx] = el;
+            }}
+            shadowRef={(el) => {
+              shadowRefs.current[idx] = el;
+            }}
+          />
+        );
+      })}
+
+      {/* Compact doubles indicator tucked below the central scatter zone */}
+      {doubleSlots && doubleSlots.length === 4 && (
+        <div
+          className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[23%] inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-[#1c1008]/75 border border-[#6e4829]/75 shadow-md"
+          aria-label="Ходы дубля"
+          data-testid="dice-doubles-indicator"
+        >
+          {doubleSlots.map((slot, i) => (
+            <span
+              key={i}
+              className={`w-2 h-2 rounded-full transition-opacity ${
+                slot.used
+                  ? 'bg-[#6e5640]/45'
+                  : 'bg-[#e5b869] shadow-[0_0_4px_rgba(229,184,105,0.78)]'
+              }`}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Optional opening-roll side caption */}
+      {caption && (
+        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[25%]">
+          <span className="px-2 py-0.5 rounded bg-[#1b1008]/82 text-[10px] font-semibold text-[#ecdcc4] shadow">
+            {caption}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const DieFace: React.FC<DiceFaceProps> = ({
   value,
   used = false,
@@ -53,80 +602,50 @@ export const DieFace: React.FC<DiceFaceProps> = ({
   onBoard = false,
   tiltClass = '',
   diceStyle = 'classic',
+  diceSizePercent = 100,
+  diceAnimationType = 'bounce',
+  diceAnimationDurationMs = 750,
+  rollNonce = 0,
+  throwFromSide = 'right',
 }) => {
+  // On-board opening roll die renders as a full 6-face 3D tumbling cube
+  if (onBoard) {
+    return (
+      <Dice3DStage
+        items={[{ value, used }]}
+        rolling={rolling}
+        diceStyle={diceStyle}
+        diceSizePercent={diceSizePercent}
+        diceAnimationType={diceAnimationType}
+        diceAnimationDurationMs={diceAnimationDurationMs}
+        rollNonce={rollNonce}
+        throwFromSide={throwFromSide}
+      />
+    );
+  }
+
+  // Compact static preview die (used in Admin Design style picker swatches)
+  const mat = getDiceMaterial(diceStyle);
   const pips = PIP_POSITIONS[value] || PIP_POSITIONS[1];
-
-  const sizeClass = onBoard
-    ? 'w-8 h-8 sm:w-9 sm:h-9 md:w-10 md:h-10'
-    : compact
-    ? 'w-8 h-8'
-    : 'w-8 h-8 sm:w-9 sm:h-9';
-
-  const isDarkGold = diceStyle === 'dark_gold';
-  const isTactile3d = diceStyle === 'tactile_3d';
-
-  const radiusClass = isTactile3d ? 'rounded-xl' : 'rounded-lg';
-
-  const faceStyle: React.CSSProperties = isDarkGold
-    ? {
-        background:
-          'linear-gradient(145deg, #2d231d 0%, #191310 56%, #0d0907 100%)',
-        border: '1px solid #b88c46',
-      }
-    : isTactile3d
-    ? {
-        background:
-          'linear-gradient(145deg, #ffffff 0%, #eaedf3 58%, #cbd3df 100%)',
-        border: '1.5px solid #8a95a5',
-      }
-    : {
-        background:
-          'linear-gradient(145deg, #fcf8f0 0%, #efe4cf 62%, #d4c2a4 100%)',
-        border: '1px solid #8f744f',
-      };
-
-  const shadowClass = used
-    ? 'opacity-40 scale-90 grayscale-[40%] shadow-[0_2px_4px_rgba(0,0,0,0.35)]'
-    : isDarkGold
-    ? onBoard
-      ? 'opacity-100 scale-100 shadow-[0_6px_14px_rgba(0,0,0,0.68),0_2px_4px_rgba(0,0,0,0.5),inset_0_1px_1px_rgba(244,203,120,0.3)]'
-      : 'opacity-100 scale-100 shadow-[0_4px_10px_rgba(0,0,0,0.55),inset_0_1px_1px_rgba(244,203,120,0.28)]'
-    : isTactile3d
-    ? onBoard
-      ? 'opacity-100 scale-100 shadow-[0_7px_16px_rgba(12,18,28,0.55),0_2px_0_#94a0b2,inset_0_2px_2px_rgba(255,255,255,0.98)]'
-      : 'opacity-100 scale-100 shadow-[0_5px_12px_rgba(12,18,28,0.45),0_2px_0_#94a0b2,inset_0_2px_2px_rgba(255,255,255,0.98)]'
-    : onBoard
-    ? 'opacity-100 scale-100 shadow-[0_6px_14px_rgba(20,10,4,0.58),0_2px_4px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.95)]'
-    : 'opacity-100 scale-100 shadow-[0_4px_10px_rgba(0,0,0,0.48),inset_0_1px_1px_rgba(255,255,255,0.95)]';
-
-  const pipBg = isDarkGold
-    ? value === 1
-      ? '#fbbf24'
-      : '#f3d285'
-    : isTactile3d
-    ? value === 1
-      ? '#dc2626'
-      : '#111827'
-    : value === 1
-    ? '#8b261d'
-    : '#1f1510';
-
-  const pipShadow = isDarkGold
-    ? '0 0 3px rgba(244, 203, 120, 0.55), inset 0 -1px 1px rgba(120, 74, 16, 0.6)'
-    : isTactile3d
-    ? 'inset 0 1.5px 2px rgba(0, 0, 0, 0.72), 0 0.5px 0 rgba(255, 255, 255, 0.75)'
-    : 'inset 0 1px 1px rgba(0,0,0,0.6)';
+  const sizeClass = compact ? 'w-8 h-8' : 'w-8 h-8 sm:w-9 sm:h-9';
+  const radiusClass = diceStyle === 'tactile_3d' ? 'rounded-xl' : 'rounded-lg';
 
   return (
     <div
       data-dice-style={diceStyle}
-      className={`relative ${radiusClass} transition-all duration-200 select-none ${sizeClass} ${
-        rolling ? (onBoard ? 'animate-dice-throw-board' : 'animate-dice-tumble') : tiltClass
-      } ${shadowClass}`}
-      style={faceStyle}
+      data-dice-animation={diceAnimationType}
+      data-dice-rolling={rolling ? 'true' : 'false'}
+      className={`relative ${radiusClass} select-none ${sizeClass} ${tiltClass} ${
+        used ? 'opacity-40 scale-90 grayscale-[40%]' : 'opacity-100 scale-100'
+      }`}
+      style={{
+        background: mat.faceBg,
+        border: mat.faceBorder,
+        boxShadow: `${mat.faceInsetShadow}, 0 4px 10px rgba(0,0,0,0.48)`,
+      }}
       aria-label={`Кубик ${value}${used ? ' (использован)' : ''}`}
     >
-      {isTactile3d && (
+      {mat.showDimple && (
         <span
           aria-hidden="true"
           className="absolute inset-[10%] rounded-full border border-[#bcc5d3]/65 bg-gradient-to-br from-white/50 to-transparent pointer-events-none"
@@ -135,14 +654,12 @@ export const DieFace: React.FC<DiceFaceProps> = ({
       {pips.map(([x, y], idx) => (
         <span
           key={idx}
-          className={`absolute rounded-full -translate-x-1/2 -translate-y-1/2 ${
-            onBoard ? 'w-1.5 h-1.5 sm:w-[7px] sm:h-[7px]' : 'w-1.5 h-1.5'
-          }`}
+          className="absolute w-1.5 h-1.5 rounded-full -translate-x-1/2 -translate-y-1/2"
           style={{
             left: `${x}%`,
             top: `${y}%`,
-            background: pipBg,
-            boxShadow: pipShadow,
+            background: mat.pipBg(value),
+            boxShadow: mat.pipShadow,
           }}
         />
       ))}
@@ -156,6 +673,11 @@ interface DiceTrayProps {
   rolling: boolean;
   onBoard?: boolean;
   diceStyle?: DiceStyle;
+  diceSizePercent?: number;
+  diceAnimationType?: DiceAnimationType;
+  diceAnimationDurationMs?: number;
+  rollNonce?: number;
+  throwFromSide?: 'left' | 'right';
 }
 
 export const DiceTray: React.FC<DiceTrayProps> = ({
@@ -164,6 +686,11 @@ export const DiceTray: React.FC<DiceTrayProps> = ({
   rolling,
   onBoard = false,
   diceStyle = 'classic',
+  diceSizePercent = 100,
+  diceAnimationType = 'bounce',
+  diceAnimationDurationMs = 750,
+  rollNonce = 0,
+  throwFromSide = 'right',
 }) => {
   if (!dice) {
     return null;
@@ -171,69 +698,70 @@ export const DiceTray: React.FC<DiceTrayProps> = ({
 
   const isDouble = dice[0] === dice[1];
 
+  if (onBoard) {
+    const items = isDouble
+      ? [
+          {
+            value: diceSlots[0]?.value ?? dice[0],
+            used: diceSlots.every((s) => s.used),
+          },
+          {
+            value: diceSlots[1]?.value ?? dice[1],
+            used: diceSlots.filter((s) => !s.used).length <= 1,
+          },
+        ]
+      : diceSlots.slice(0, 2).map((slot) => ({
+          value: slot.value,
+          used: slot.used,
+        }));
+
+    return (
+      <Dice3DStage
+        items={items}
+        rolling={rolling}
+        diceStyle={diceStyle}
+        diceSizePercent={diceSizePercent}
+        diceAnimationType={diceAnimationType}
+        diceAnimationDurationMs={diceAnimationDurationMs}
+        rollNonce={rollNonce}
+        throwFromSide={throwFromSide}
+        doubleSlots={isDouble ? diceSlots : undefined}
+      />
+    );
+  }
+
   return (
     <div
-      className={`inline-flex items-center ${
-        onBoard ? 'gap-2 sm:gap-2.5' : 'gap-2'
-      }`}
+      className="inline-flex items-center gap-2"
       data-testid="dice-tray"
+      data-dice-animation={diceAnimationType}
+      data-dice-rolling={rolling ? 'true' : 'false'}
     >
-      {isDouble ? (
-        <>
-          <DieFace
-            value={diceSlots[0]?.value ?? dice[0]}
-            used={diceSlots.every((s) => s.used)}
-            rolling={rolling}
-            onBoard={onBoard}
-            diceStyle={diceStyle}
-            tiltClass={onBoard ? '-rotate-3' : ''}
-          />
-          <DieFace
-            value={diceSlots[1]?.value ?? dice[1]}
-            used={diceSlots.filter((s) => !s.used).length <= 1}
-            rolling={rolling}
-            onBoard={onBoard}
-            diceStyle={diceStyle}
-            tiltClass={onBoard ? 'rotate-3 translate-y-0.5' : ''}
-          />
-          <div
-            className={`flex flex-col gap-1 pl-1 py-1 px-1 rounded-md ${
-              onBoard ? 'bg-[#1c1008]/65 border border-[#5f3d23]/70' : ''
-            }`}
-            aria-label="Ходы дубля"
-          >
-            {diceSlots.map((slot, i) => (
-              <span
-                key={i}
-                className={`w-2 h-2 rounded-full transition-opacity ${
-                  slot.used
-                    ? 'bg-[#6e5640]/45'
-                    : 'bg-[#e5b869] shadow-[0_0_4px_rgba(229,184,105,0.75)]'
-                }`}
-              />
-            ))}
-          </div>
-        </>
-      ) : (
-        diceSlots.map((slot, idx) => (
-          <DieFace
-            key={idx}
-            value={slot.value}
-            used={slot.used}
-            rolling={rolling}
-            onBoard={onBoard}
-            diceStyle={diceStyle}
-            tiltClass={
-              onBoard
-                ? idx === 0
-                  ? '-rotate-3'
-                  : 'rotate-2 translate-y-0.5'
-                : ''
-            }
-          />
-        ))
-      )}
+      {(isDouble
+        ? [
+            {
+              value: diceSlots[0]?.value ?? dice[0],
+              used: diceSlots.every((s) => s.used),
+            },
+            {
+              value: diceSlots[1]?.value ?? dice[1],
+              used: diceSlots.filter((s) => !s.used).length <= 1,
+            },
+          ]
+        : diceSlots
+      ).map((slot, idx) => (
+        <DieFace
+          key={idx}
+          value={slot.value}
+          used={slot.used}
+          rolling={rolling}
+          diceStyle={diceStyle}
+          diceAnimationType={diceAnimationType}
+          diceAnimationDurationMs={diceAnimationDurationMs}
+          rollNonce={rollNonce}
+          dieIndex={idx}
+        />
+      ))}
     </div>
   );
 };
-

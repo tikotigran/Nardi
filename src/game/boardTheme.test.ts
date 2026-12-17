@@ -177,3 +177,187 @@ test('adjustHexColor, deriveAppThemeCssVars, and deriveBoardSurfaceCssVars produ
   assert.ok(vars['--board-field-bg'].includes(DEFAULT_BOARD_THEME.fieldColor));
 });
 
+test('sanitizeBoardThemeConfig validates checkerAnimationDurationMs and diceSoundUrl safely', () => {
+  assert.equal(sanitizeBoardThemeConfig({}).checkerAnimationDurationMs, 280);
+  assert.equal(sanitizeBoardThemeConfig({}).diceSoundUrl, '');
+
+  assert.equal(
+    sanitizeBoardThemeConfig({ checkerAnimationDurationMs: 25 }).checkerAnimationDurationMs,
+    100
+  );
+  assert.equal(
+    sanitizeBoardThemeConfig({ checkerAnimationDurationMs: 2500 }).checkerAnimationDurationMs,
+    1000
+  );
+  assert.equal(
+    sanitizeBoardThemeConfig({ checkerAnimationDurationMs: 420 }).checkerAnimationDurationMs,
+    420
+  );
+
+  const httpsUrl = 'https://cdn.example.com/sounds/dice-roll.mp3';
+  const dataUrl = 'data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4Ljc2LjEwMAAAAAAAAAAAAAAA';
+  assert.equal(sanitizeBoardThemeConfig({ diceSoundUrl: httpsUrl }).diceSoundUrl, httpsUrl);
+  assert.equal(sanitizeBoardThemeConfig({ diceSoundUrl: dataUrl }).diceSoundUrl, dataUrl);
+
+  // Reject insecure or non-audio URLs
+  assert.equal(sanitizeBoardThemeConfig({ diceSoundUrl: 'http://insecure.example.com/dice.mp3' }).diceSoundUrl, '');
+  assert.equal(sanitizeBoardThemeConfig({ diceSoundUrl: 'javascript:alert(1)' }).diceSoundUrl, '');
+  assert.equal(sanitizeBoardThemeConfig({ diceSoundUrl: 'data:text/html;base64,PGh0bWw+' }).diceSoundUrl, '');
+
+  const serialized = serializeBoardThemeForFirestore(
+    {
+      ...DEFAULT_BOARD_THEME,
+      checkerAnimationDurationMs: 550,
+      diceSoundUrl: httpsUrl,
+    },
+    'admin_1'
+  );
+  assert.equal(serialized.checkerAnimationDurationMs, 550);
+  assert.equal(serialized.diceSoundUrl, httpsUrl);
+  assert.equal(
+    areBoardThemesEqual(
+      { ...DEFAULT_BOARD_THEME, checkerAnimationDurationMs: 550, diceSoundUrl: httpsUrl },
+      { ...DEFAULT_BOARD_THEME, checkerAnimationDurationMs: 550, diceSoundUrl: httpsUrl }
+    ),
+    true
+  );
+  assert.equal(
+    areBoardThemesEqual(
+      { ...DEFAULT_BOARD_THEME, checkerAnimationDurationMs: 280 },
+      { ...DEFAULT_BOARD_THEME, checkerAnimationDurationMs: 550 }
+    ),
+    false
+  );
+});
+
+test('sanitizeBoardThemeConfig validates diceAnimationType and diceAnimationDurationMs cleanly', () => {
+  assert.equal(sanitizeBoardThemeConfig({}).diceAnimationType, 'bounce');
+  assert.equal(sanitizeBoardThemeConfig({}).diceAnimationDurationMs, 750);
+
+  assert.equal(sanitizeBoardThemeConfig({ diceAnimationType: 'spin' }).diceAnimationType, 'spin');
+  assert.equal(sanitizeBoardThemeConfig({ diceAnimationType: 'bounce' }).diceAnimationType, 'bounce');
+  assert.equal(sanitizeBoardThemeConfig({ diceAnimationType: 'shake' }).diceAnimationType, 'shake');
+  assert.equal(
+    sanitizeBoardThemeConfig({ diceAnimationType: 'invalid_mode' as unknown as 'spin' }).diceAnimationType,
+    'bounce'
+  );
+
+  assert.equal(sanitizeBoardThemeConfig({ diceAnimationDurationMs: 120 }).diceAnimationDurationMs, 400);
+  assert.equal(sanitizeBoardThemeConfig({ diceAnimationDurationMs: 9000 }).diceAnimationDurationMs, 2500);
+  assert.equal(sanitizeBoardThemeConfig({ diceAnimationDurationMs: 1350 }).diceAnimationDurationMs, 1350);
+
+  const serialized = serializeBoardThemeForFirestore(
+    {
+      ...DEFAULT_BOARD_THEME,
+      diceAnimationType: 'shake',
+      diceAnimationDurationMs: 1450,
+    },
+    'admin_dice_1'
+  );
+  assert.equal(serialized.diceAnimationType, 'shake');
+  assert.equal(serialized.diceAnimationDurationMs, 1450);
+
+  assert.equal(
+    areBoardThemesEqual(
+      { ...DEFAULT_BOARD_THEME, diceAnimationType: 'spin', diceAnimationDurationMs: 900 },
+      { ...DEFAULT_BOARD_THEME, diceAnimationType: 'spin', diceAnimationDurationMs: 900 }
+    ),
+    true
+  );
+  assert.equal(
+    areBoardThemesEqual(
+      { ...DEFAULT_BOARD_THEME, diceAnimationType: 'spin', diceAnimationDurationMs: 900 },
+      { ...DEFAULT_BOARD_THEME, diceAnimationType: 'shake', diceAnimationDurationMs: 900 }
+    ),
+    false
+  );
+  assert.equal(
+    areBoardThemesEqual(
+      { ...DEFAULT_BOARD_THEME, diceAnimationType: 'spin', diceAnimationDurationMs: 900 },
+      { ...DEFAULT_BOARD_THEME, diceAnimationType: 'spin', diceAnimationDurationMs: 1200 }
+    ),
+    false
+  );
+});
+
+test('sanitizeBoardThemeConfig validates checkerSoundUrl safely and serializes it for Firestore', () => {
+  assert.equal(sanitizeBoardThemeConfig({}).checkerSoundUrl, '');
+
+  const httpsUrl = 'https://cdn.example.com/sounds/checker-clack.mp3';
+  const dataUrl = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=';
+  assert.equal(sanitizeBoardThemeConfig({ checkerSoundUrl: httpsUrl }).checkerSoundUrl, httpsUrl);
+  assert.equal(sanitizeBoardThemeConfig({ checkerSoundUrl: dataUrl }).checkerSoundUrl, dataUrl);
+
+  // Reject insecure, non-audio, or oversized data URLs
+  assert.equal(
+    sanitizeBoardThemeConfig({ checkerSoundUrl: 'http://insecure.example.com/clack.mp3' }).checkerSoundUrl,
+    ''
+  );
+  assert.equal(
+    sanitizeBoardThemeConfig({ checkerSoundUrl: 'javascript:alert(1)' }).checkerSoundUrl,
+    ''
+  );
+  assert.equal(
+    sanitizeBoardThemeConfig({ checkerSoundUrl: 'data:text/plain;base64,SGVsbG8=' }).checkerSoundUrl,
+    ''
+  );
+
+  const serialized = serializeBoardThemeForFirestore(
+    {
+      ...DEFAULT_BOARD_THEME,
+      checkerSoundUrl: httpsUrl,
+    },
+    'admin_checker_1'
+  );
+  assert.equal(serialized.checkerSoundUrl, httpsUrl);
+
+  assert.equal(
+    areBoardThemesEqual(
+      { ...DEFAULT_BOARD_THEME, checkerSoundUrl: httpsUrl },
+      { ...DEFAULT_BOARD_THEME, checkerSoundUrl: httpsUrl }
+    ),
+    true
+  );
+  assert.equal(
+    areBoardThemesEqual(
+      { ...DEFAULT_BOARD_THEME, checkerSoundUrl: '' },
+      { ...DEFAULT_BOARD_THEME, checkerSoundUrl: httpsUrl }
+    ),
+    false
+  );
+});
+
+test('sanitizeBoardThemeConfig validates diceSizePercent (60..160) and serializes it for Firestore', () => {
+  assert.equal(sanitizeBoardThemeConfig({}).diceSizePercent, 100);
+  assert.equal(sanitizeBoardThemeConfig({ diceSizePercent: 25 }).diceSizePercent, 60);
+  assert.equal(sanitizeBoardThemeConfig({ diceSizePercent: 220 }).diceSizePercent, 160);
+  assert.equal(sanitizeBoardThemeConfig({ diceSizePercent: 135 }).diceSizePercent, 135);
+
+  const serialized = serializeBoardThemeForFirestore(
+    {
+      ...DEFAULT_BOARD_THEME,
+      diceSizePercent: 145,
+    },
+    'admin_dice_size_1'
+  );
+  assert.equal(serialized.diceSizePercent, 145);
+
+  assert.equal(
+    areBoardThemesEqual(
+      { ...DEFAULT_BOARD_THEME, diceSizePercent: 145 },
+      { ...DEFAULT_BOARD_THEME, diceSizePercent: 145 }
+    ),
+    true
+  );
+  assert.equal(
+    areBoardThemesEqual(
+      { ...DEFAULT_BOARD_THEME, diceSizePercent: 100 },
+      { ...DEFAULT_BOARD_THEME, diceSizePercent: 145 }
+    ),
+    false
+  );
+});
+
+
+
+

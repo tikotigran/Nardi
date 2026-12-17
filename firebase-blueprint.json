@@ -254,6 +254,12 @@
         "accentColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
         "checkerStyle": { "type": "string", "enum": ["classic", "smooth", "premium"] },
         "diceStyle": { "type": "string", "enum": ["classic", "dark_gold", "tactile_3d"] },
+        "diceSizePercent": { "type": "integer" },
+        "checkerAnimationDurationMs": { "type": "integer" },
+        "diceAnimationType": { "type": "string", "enum": ["spin", "bounce", "shake"] },
+        "diceAnimationDurationMs": { "type": "integer" },
+        "diceSoundUrl": { "type": "string", "maxLength": 650000 },
+        "checkerSoundUrl": { "type": "string", "maxLength": 290000 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedByUid": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }

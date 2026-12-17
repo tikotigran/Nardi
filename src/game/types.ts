@@ -312,6 +312,7 @@ export interface EconomyConfigDoc {
 
 export type CheckerStyle = 'classic' | 'smooth' | 'premium';
 export type DiceStyle = 'classic' | 'dark_gold' | 'tactile_3d';
+export type DiceAnimationType = 'spin' | 'bounce' | 'shake';
 
 export interface BoardThemeConfig {
   checkerStepPercent: number; // 30..95
@@ -344,6 +345,12 @@ export interface BoardThemeConfig {
   accentColor: string;
   checkerStyle: CheckerStyle;
   diceStyle: DiceStyle;
+  diceSizePercent: number; // 60..160
+  checkerAnimationDurationMs: number; // 100..1000
+  diceAnimationType: DiceAnimationType; // 'spin' | 'bounce' | 'shake'
+  diceAnimationDurationMs: number; // 400..2500
+  diceSoundUrl: string; // '' | https://... | data:audio/...;base64,...
+  checkerSoundUrl: string; // '' | https://... | data:audio/...;base64,...
   updatedAt?: unknown;
   updatedAtMs?: number;
   updatedBy?: string | null;

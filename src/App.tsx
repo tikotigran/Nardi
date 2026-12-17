@@ -2,12 +2,17 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { User } from 'firebase/auth';
 import { Dices, Undo2 } from 'lucide-react';
 import {
+  initAudioUnlock,
   playBearOffSound,
   playCheckerHitSound,
   playCheckerMoveSound,
   playDiceRollSound,
   playNoMovesSound,
   playVictorySound,
+  setActiveCheckerSoundUrl,
+  setActiveDiceDurationMs,
+  setActiveDiceSoundUrl,
+  unlockAudioNow,
 } from './audio/soundEffects';
 import { AccountPage } from './components/AccountPage';
 import { AdminDashboard } from './components/AdminDashboard';
@@ -215,6 +220,23 @@ export default function App() {
     applyTelegramThemeColors(boardTheme.appBgColor);
   }, [boardTheme.appBgColor]);
 
+  useEffect(() => {
+    setActiveDiceSoundUrl(boardTheme.diceSoundUrl);
+  }, [boardTheme.diceSoundUrl]);
+
+  useEffect(() => {
+    setActiveCheckerSoundUrl(boardTheme.checkerSoundUrl);
+  }, [boardTheme.checkerSoundUrl]);
+
+  useEffect(() => {
+    setActiveDiceDurationMs(boardTheme.diceAnimationDurationMs);
+  }, [boardTheme.diceAnimationDurationMs]);
+
+  const checkerAnimDurationRef = useRef(boardTheme.checkerAnimationDurationMs);
+  checkerAnimDurationRef.current = boardTheme.checkerAnimationDurationMs;
+  const diceRollDurationRef = useRef(boardTheme.diceAnimationDurationMs);
+  diceRollDurationRef.current = boardTheme.diceAnimationDurationMs;
+
   const [lobbyTables, setLobbyTables] = useState<OnlineTableDoc[]>([]);
   const [lobbyLoading, setLobbyLoading] = useState(false);
   const [onlineBusy, setOnlineBusy] = useState(false);
@@ -227,6 +249,8 @@ export default function App() {
     null
   );
   const [diceRolling, setDiceRolling] = useState(false);
+  const [diceRollNonce, setDiceRollNonce] = useState(0);
+  const [isBoardAnimating, setIsBoardAnimating] = useState(false);
   const [autoRoll, setAutoRoll] = useState(false);
   const [muted, setMuted] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -295,9 +319,19 @@ export default function App() {
   const inMiniApp = useMemo(() => isTelegramMiniApp(), []);
   const initialAppBgColorRef = useRef(boardTheme.appBgColor);
 
+  const showRegistrationGate =
+    !getInitialAutostart() &&
+    (authLoading || (authUser ? !cloudProfileLoaded : !guestEntered));
+
+  const isLobbyViewportLocked =
+    !showRegistrationGate &&
+    (screen === 'lobby' || (screen === 'admin' && !isAdmin));
+
   useEffect(() => {
     notifyTelegramWebAppReady(initialAppBgColorRef.current);
+    const detachAudioUnlock = initAudioUnlock();
     return () => {
+      detachAudioUnlock();
       clearScheduledTimers();
       detachOnlineRoom();
     };
@@ -307,7 +341,7 @@ export default function App() {
     if (typeof document === 'undefined') return;
     document.documentElement.classList.toggle(
       'app-playing-lock',
-      screen === 'playing'
+      screen === 'playing' || isLobbyViewportLocked
     );
     if (inMiniApp) {
       document.documentElement.classList.add('tg-mini-app');
@@ -315,7 +349,7 @@ export default function App() {
     return () => {
       document.documentElement.classList.remove('app-playing-lock');
     };
-  }, [inMiniApp, screen]);
+  }, [inMiniApp, isLobbyViewportLocked, screen]);
 
   const authenticateInTelegramMiniApp = useCallback(async () => {
     notifyTelegramWebAppReady();
@@ -744,8 +778,18 @@ export default function App() {
             } else if (nextRoom.status === 'playing') {
               const prevBoard = prevRoom.boardState;
               const nextBoard = nextRoom.boardState;
+              const triggerRemoteDiceAnimation = () => {
+                const dur = diceRollDurationRef.current;
+                setDiceRollNonce((n) => n + 1);
+                setDiceRolling(true);
+                playDiceRollSound(mutedRef.current, undefined, { durationMs: dur });
+                scheduleTimer(() => {
+                  setDiceRolling(false);
+                }, dur);
+              };
+
               if (adminRollChanged) {
-                playDiceRollSound(mutedRef.current);
+                triggerRemoteDiceAnimation();
               } else if (
                 nextBoard.turnPhase === 'opening_roll' &&
                 (prevBoard.openingRoll?.whiteDie !==
@@ -753,7 +797,7 @@ export default function App() {
                   prevBoard.openingRoll?.blackDie !==
                     nextBoard.openingRoll?.blackDie)
               ) {
-                playDiceRollSound(mutedRef.current);
+                triggerRemoteDiceAnimation();
               } else if (
                 nextBoard.turnPhase === 'no_moves' &&
                 (prevBoard.turnPhase !== 'no_moves' ||
@@ -767,44 +811,48 @@ export default function App() {
                   prevBoard.turnPhase === 'opening_roll' ||
                   prevBoard.turnNumber !== nextBoard.turnNumber)
               ) {
-                playDiceRollSound(mutedRef.current);
-              } else if (
-                nextBoard.lastMove &&
-                JSON.stringify(nextBoard.lastMove) !==
-                  JSON.stringify(prevBoard.lastMove)
-              ) {
-                if (nextBoard.lastMove.to === 'off') {
-                  playBearOffSound(mutedRef.current);
-                } else if (nextBoard.lastMove.isHit) {
-                  playCheckerHitSound(mutedRef.current);
-                } else {
-                  playCheckerMoveSound(mutedRef.current);
-                }
+                triggerRemoteDiceAnimation();
               }
             }
           }
 
+          const isOpeningRollResult =
+            prevRoom.boardState.turnPhase === 'opening_roll' &&
+            (nextRoom.boardState.turnPhase === 'moving' ||
+              Boolean(nextRoom.boardState.openingRoll?.isTie));
+
+          const shouldResetRollVisual =
+            prevRoom.roundNumber !== nextRoom.roundNumber ||
+            prevRoom.status !== nextRoom.status ||
+            nextRoom.status !== 'playing' ||
+            prevRoom.boardState.openingRoll?.attempt !==
+              nextRoom.boardState.openingRoll?.attempt ||
+            (prevRoom.boardState.currentPlayer !==
+              nextRoom.boardState.currentPlayer &&
+              !isOpeningRollResult);
+
           if (
+            shouldResetRollVisual ||
             prevRoom.boardState.currentPlayer !==
               nextRoom.boardState.currentPlayer ||
             prevRoom.boardState.openingRoll?.isTie !==
-              nextRoom.boardState.openingRoll?.isTie ||
-            prevRoom.boardState.openingRoll?.attempt !==
-              nextRoom.boardState.openingRoll?.attempt ||
-            prevRoom.roundNumber !== nextRoom.roundNumber ||
-            prevRoom.status !== nextRoom.status ||
-            nextRoom.status !== 'playing'
+              nextRoom.boardState.openingRoll?.isTie
           ) {
             setSelectedSource(null);
+          }
+
+          if (shouldResetRollVisual) {
             setDiceRolling(false);
           }
 
           if (adminRollChanged && nextRoom.status === 'playing') {
+            const adminDur = diceRollDurationRef.current;
             setSelectedSource(null);
+            setDiceRollNonce((n) => n + 1);
             setDiceRolling(true);
             scheduleTimer(() => {
               setDiceRolling(false);
-            }, 480);
+            }, adminDur);
           }
 
           roomRef.current = nextRoom;
@@ -1677,51 +1725,53 @@ export default function App() {
     [authUser]
   );
 
+  const handleCheckerLanded = useCallback(
+    (info: { isHit: boolean; isBearOff: boolean }) => {
+      if (mutedRef.current) return;
+      if (info.isBearOff) {
+        playBearOffSound(false);
+      } else if (info.isHit) {
+        playCheckerHitSound(false);
+      } else {
+        playCheckerMoveSound(false);
+      }
+    },
+    []
+  );
+
   const playSoundForOption = useCallback(
-    (option: MoveOption, nextWin: boolean) => {
+    (_option: MoveOption, nextWin: boolean) => {
       if (nextWin) {
         playVictorySound(muted);
-        return;
-      }
-      if (option.to === 'off') {
-        playBearOffSound(muted);
-      } else if (option.hitsCount > 0) {
-        playCheckerHitSound(muted);
-      } else {
-        playCheckerMoveSound(muted);
       }
     },
     [muted]
   );
 
   const playSoundForStep = useCallback(
-    (step: MoveStep, nextWin: boolean) => {
+    (_step: MoveStep, nextWin: boolean) => {
       if (nextWin) {
         playVictorySound(muted);
-        return;
-      }
-      if (step.to === 'off') {
-        playBearOffSound(muted);
-      } else if (step.isHit) {
-        playCheckerHitSound(muted);
-      } else {
-        playCheckerMoveSound(muted);
       }
     },
     [muted]
   );
 
   const handleRollDice = useCallback(() => {
-    if (diceRolling || !canRollNow) {
+    unlockAudioNow();
+    if (diceRolling || isBoardAnimating || !canRollNow) {
       return;
     }
+
+    const rollDurationMs = diceRollDurationRef.current;
 
     if (gameState.turnPhase === 'opening_roll') {
       const currentRoom = roomRef.current;
       if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
         const die = rollSingleDie();
+        setDiceRollNonce((n) => n + 1);
         setDiceRolling(true);
-        playDiceRollSound(muted);
+        playDiceRollSound(muted, undefined, { durationMs: rollDurationMs });
         void submitTableOpeningDie(
           transportRef.current,
           currentRoom.roomCode,
@@ -1737,33 +1787,36 @@ export default function App() {
         });
         scheduleTimer(() => {
           setDiceRolling(false);
-        }, 380);
+        }, rollDurationMs);
         return;
       }
 
       const [wDie, bDie] = rollDicePair();
+      setDiceRollNonce((n) => n + 1);
       setDiceRolling(true);
-      playDiceRollSound(muted);
+      playDiceRollSound(muted, undefined, { durationMs: rollDurationMs });
       applyBoardUpdate((prev) => resolveOpeningRollPair(prev, wDie, bDie));
       scheduleTimer(() => {
         setDiceRolling(false);
-      }, 380);
+      }, rollDurationMs);
       return;
     }
 
     const [d1, d2] = rollDicePair();
+    setDiceRollNonce((n) => n + 1);
     setDiceRolling(true);
-    playDiceRollSound(muted);
+    playDiceRollSound(muted, undefined, { durationMs: rollDurationMs });
     applyBoardUpdate((prev) => startTurnWithDice(prev, d1, d2));
 
     scheduleTimer(() => {
       setDiceRolling(false);
-    }, 380);
+    }, rollDurationMs);
   }, [
     applyBoardUpdate,
     canRollNow,
     diceRolling,
     gameState.turnPhase,
+    isBoardAnimating,
     localOnlineSide,
     muted,
     scheduleTimer,
@@ -1771,7 +1824,8 @@ export default function App() {
 
   const handleExecuteOption = useCallback(
     (option: MoveOption) => {
-      if (!isHumanTurn || gameState.turnPhase !== 'moving') return;
+      unlockAudioNow();
+      if (!isHumanTurn || isBoardAnimating || gameState.turnPhase !== 'moving') return;
       if (option.steps.length === 0) return;
 
       setSelectedSource(null);
@@ -1791,22 +1845,34 @@ export default function App() {
         return next;
       });
     },
-    [applyBoardUpdate, gameState.turnPhase, isHumanTurn, playSoundForOption]
+    [
+      applyBoardUpdate,
+      gameState.turnPhase,
+      isBoardAnimating,
+      isHumanTurn,
+      playSoundForOption,
+    ]
   );
 
   const handleUndo = useCallback(() => {
-    if (!isHumanTurn || gameState.undoStack.length === 0) return;
-    playCheckerMoveSound(muted);
+    unlockAudioNow();
+    if (!isHumanTurn || isBoardAnimating || gameState.undoStack.length === 0) return;
     applyBoardUpdate((prev) => undoLastMoveStep(prev));
     setSelectedSource(null);
-  }, [applyBoardUpdate, gameState.undoStack.length, isHumanTurn, muted]);
+  }, [
+    applyBoardUpdate,
+    gameState.undoStack.length,
+    isBoardAnimating,
+    isHumanTurn,
+  ]);
 
   const handleSelectSource = useCallback(
     (source: number | 'bar') => {
-      if (!isHumanTurn || gameState.turnPhase !== 'moving') return;
+      unlockAudioNow();
+      if (!isHumanTurn || isBoardAnimating || gameState.turnPhase !== 'moving') return;
       setSelectedSource((prev) => (prev === source ? null : source));
     },
-    [gameState.turnPhase, isHumanTurn]
+    [gameState.turnPhase, isBoardAnimating, isHumanTurn]
   );
 
   // Reset tie state after displaying matching opening dice so players re-roll until a strict winner emerges
@@ -1843,8 +1909,9 @@ export default function App() {
       applyBoardUpdate((prev) => resetOpeningTie(prev));
     };
 
-    const id = window.setTimeout(runReset, 950);
-    const retryId = window.setInterval(runReset, 2400);
+    const tieResetDelayMs = Math.max(950, diceRollDurationRef.current + 350);
+    const id = window.setTimeout(runReset, tieResetDelayMs);
+    const retryId = window.setInterval(runReset, Math.max(2400, tieResetDelayMs + 1400));
 
     return () => {
       window.clearTimeout(id);
@@ -1936,8 +2003,10 @@ export default function App() {
 
       scheduleTimer(() => {
         const [d1, d2] = rollDicePair();
+        const rollDurationMs = diceRollDurationRef.current;
+        setDiceRollNonce((n) => n + 1);
         setDiceRolling(true);
-        playDiceRollSound(muted);
+        playDiceRollSound(muted, undefined, { durationMs: rollDurationMs });
         applyBoardUpdate((prev) =>
           prev.turnPhase === 'waiting_roll' && prev.currentPlayer === aiSide
             ? startTurnWithDice(prev, d1, d2)
@@ -1946,7 +2015,7 @@ export default function App() {
 
         scheduleTimer(() => {
           setDiceRolling(false);
-        }, 380);
+        }, rollDurationMs);
       }, 480);
       return;
     }
@@ -1957,7 +2026,9 @@ export default function App() {
     ) {
       const wonOpeningRoll = aiRunningTurnRef.current !== gameState.turnNumber;
       aiRunningTurnRef.current = -gameState.turnNumber;
-      const initialPauseMs = wonOpeningRoll ? 900 : 0;
+      const initialPauseMs = wonOpeningRoll
+        ? Math.max(900, diceRollDurationRef.current + 200)
+        : Math.max(0, diceRollDurationRef.current - 260);
 
       const plannedSteps = chooseAITurnMoves(
         gameState,
@@ -1971,6 +2042,11 @@ export default function App() {
         return;
       }
 
+      const aiStepIntervalMs = Math.max(
+        460,
+        checkerAnimDurationRef.current + 180
+      );
+
       plannedSteps.forEach((step, idx) => {
         scheduleTimer(() => {
           applyBoardUpdate((prev) => {
@@ -1979,7 +2055,7 @@ export default function App() {
             playSoundForStep(step, Boolean(next.winInfo));
             return next;
           });
-        }, initialPauseMs + 620 * (idx + 1));
+        }, initialPauseMs + aiStepIntervalMs * (idx + 1));
       });
 
       scheduleTimer(() => {
@@ -1987,7 +2063,7 @@ export default function App() {
           if (prev.winInfo || prev.currentPlayer !== aiSide) return prev;
           return confirmTurn(prev);
         });
-      }, initialPauseMs + 620 * plannedSteps.length + 520);
+      }, initialPauseMs + aiStepIntervalMs * plannedSteps.length + Math.max(380, checkerAnimDurationRef.current + 120));
     }
   }, [
     aiSide,
@@ -1999,10 +2075,6 @@ export default function App() {
     room.status,
     scheduleTimer,
   ]);
-
-  const showRegistrationGate =
-    !getInitialAutostart() &&
-    (authLoading || (authUser ? !cloudProfileLoaded : !guestEntered));
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -2063,7 +2135,8 @@ export default function App() {
     [gameState]
   );
 
-  const canClickBoardToRoll = canRollNow && !autoRoll && !diceRolling;
+  const canClickBoardToRoll =
+    canRollNow && !autoRoll && !diceRolling && !isBoardAnimating;
 
   return (
     <div style={appThemeVars as React.CSSProperties}>
@@ -2071,9 +2144,11 @@ export default function App() {
         className={
           screen === 'playing'
             ? 'h-[100dvh] max-h-[100dvh] overflow-hidden overscroll-none touch-none select-none w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[calc(0.75rem+var(--app-safe-bottom))] lg:pb-0'
-            : inMiniApp
-              ? 'h-[100dvh] max-h-[100dvh] overflow-y-auto overscroll-contain touch-pan-y w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
-              : 'min-h-screen w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
+            : isLobbyViewportLocked
+              ? 'h-[100dvh] max-h-[100dvh] overflow-hidden overscroll-none w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
+              : inMiniApp
+                ? 'h-[100dvh] max-h-[100dvh] overflow-y-auto overscroll-contain touch-pan-y w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
+                : 'min-h-screen w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
         }
       >
       {showRegistrationGate ? (
@@ -2183,7 +2258,7 @@ export default function App() {
             secondsLeft={secondsLeft}
             autoRoll={autoRoll}
             muted={muted}
-            canUndo={isHumanTurn && gameState.undoStack.length > 0}
+            canUndo={isHumanTurn && !isBoardAnimating && gameState.undoStack.length > 0}
             canSurrender={room.status === 'playing'}
             onToggleAutoRoll={() => setAutoRoll((prev) => !prev)}
             onToggleMute={() => setMuted((m) => !m)}
@@ -2205,10 +2280,13 @@ export default function App() {
               selectedSource={selectedSource}
               isHumanTurn={isHumanTurn}
               diceRolling={diceRolling}
+              diceRollNonce={diceRollNonce}
               canClickBoardToRoll={canClickBoardToRoll}
               onSelectSource={handleSelectSource}
               onExecuteOption={handleExecuteOption}
               onBoardRoll={handleRollDice}
+              onAnimatingChange={setIsBoardAnimating}
+              onCheckerLanded={handleCheckerLanded}
             />
 
             {/* Compact Action Bar */}
@@ -2218,7 +2296,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleUndo}
-                    disabled={!isHumanTurn || gameState.undoStack.length === 0}
+                    disabled={!isHumanTurn || isBoardAnimating || gameState.undoStack.length === 0}
                     className="lg:hidden inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--app-panel-border,#4a311f)] bg-[var(--app-panel-surface,#261911)] hover:bg-[var(--app-panel-surface-hover,#332217)] disabled:opacity-40 text-[#ebdec9] font-semibold text-xs transition-colors whitespace-nowrap"
                   >
                     <Undo2 className="w-3.5 h-3.5" />
@@ -2229,7 +2307,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleRollDice}
-                  disabled={!canRollNow || diceRolling}
+                  disabled={!canRollNow || diceRolling || isBoardAnimating}
                   data-testid="roll-dice-btn"
                   className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-1 sm:py-1.5 rounded-md bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:bg-[var(--app-panel-surface,#332216)] disabled:text-[#7c654d] text-[var(--app-accent-text,#1a1008)] font-bold text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                 >

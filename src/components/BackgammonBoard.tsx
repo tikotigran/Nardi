@@ -1,9 +1,15 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_BOARD_THEME,
   adjustHexColor,
   deriveBoardSurfaceCssVars,
 } from '../game/boardTheme';
+import {
+  CheckerFlightSpec,
+  CheckerLocation,
+  buildHiddenCheckerSlots,
+  detectCheckerFlights,
+} from '../game/checkerAnimation';
 import { BoardThemeConfig, GameState, MoveOption, MoveStep, Player } from '../game/types';
 import { getBoardViewLayout } from '../game/boardView';
 import {
@@ -24,10 +30,39 @@ interface BackgammonBoardProps {
   selectedSource: number | 'bar' | null;
   isHumanTurn: boolean;
   diceRolling: boolean;
+  diceRollNonce?: number;
   canClickBoardToRoll: boolean;
   onSelectSource: (source: number | 'bar') => void;
   onExecuteOption: (option: MoveOption) => void;
   onBoardRoll: () => void;
+  onAnimatingChange?: (animating: boolean) => void;
+  onCheckerLanded?: (info: {
+    flights: CheckerFlightSpec[];
+    isHit: boolean;
+    isBearOff: boolean;
+  }) => void;
+}
+
+interface RenderedFlightItem {
+  spec: CheckerFlightSpec;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  diameterPx: number;
+}
+
+interface ActiveFlightBatch {
+  id: string;
+  items: RenderedFlightItem[];
+  hiddenSlots: Map<string, number>;
+  durationMs: number;
+}
+
+interface QueuedFlightStep {
+  flights: CheckerFlightSpec[];
+  prevState: GameState;
+  targetState: GameState;
 }
 
 function buildPointSvgPath(params: {
@@ -91,10 +126,13 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   selectedSource,
   isHumanTurn,
   diceRolling,
+  diceRollNonce = 0,
   canClickBoardToRoll,
   onSelectSource,
   onExecuteOption,
   onBoardRoll,
+  onAnimatingChange,
+  onCheckerLanded,
 }) => {
   const { t } = useI18n();
   const resolvedTheme = theme ?? DEFAULT_BOARD_THEME;
@@ -103,13 +141,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     [resolvedTheme]
   );
 
-  const { points, bar, borneOff, currentPlayer, config, lastMove, turnPhase, openingRoll } =
-    state;
-  const boardLayout = getBoardViewLayout(config.mode, viewerSide);
-  const topSide: Player = boardLayout.topBearOffSide;
-  const bottomSide: Player = boardLayout.bottomBearOffSide;
-  const svgUid = useId().replace(/:/g, '');
-
+  const boardRootRef = useRef<HTMLDivElement | null>(null);
   const quadrantTopLeftRef = useRef<HTMLDivElement | null>(null);
   const [slotSize, setSlotSize] = useState<{ width: number; height: number }>({
     width: 56,
@@ -159,6 +191,331 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       slotSize.width,
     ]
   );
+
+  const boardLayout = getBoardViewLayout(state.config.mode, viewerSide);
+  const topSide: Player = boardLayout.topBearOffSide;
+  const bottomSide: Player = boardLayout.bottomBearOffSide;
+  const svgUid = useId().replace(/:/g, '');
+
+  const topPointsSet = useMemo(
+    () => new Set<number>([...boardLayout.topLeft, ...boardLayout.topRight]),
+    [boardLayout.topLeft, boardLayout.topRight]
+  );
+
+  // Visual state queue for smooth sequential checker flight animations
+  const [displayedPiecesState, setDisplayedPiecesState] = useState<GameState>(state);
+  const [activeFlightBatch, setActiveFlightBatch] = useState<ActiveFlightBatch | null>(
+    null
+  );
+  const [flightMoved, setFlightMoved] = useState(false);
+
+  const prevPropStateRef = useRef<GameState>(state);
+  const latestPropStateRef = useRef<GameState>(state);
+  const flightQueueRef = useRef<QueuedFlightStep[]>([]);
+  const isBatchRunningRef = useRef(false);
+  const flightTimerRef = useRef<number | null>(null);
+  const raf1Ref = useRef<number | null>(null);
+  const raf2Ref = useRef<number | null>(null);
+  const animationDurationRef = useRef(resolvedTheme.checkerAnimationDurationMs);
+  animationDurationRef.current = resolvedTheme.checkerAnimationDurationMs;
+  const onCheckerLandedRef = useRef(onCheckerLanded);
+  onCheckerLandedRef.current = onCheckerLanded;
+  latestPropStateRef.current = state;
+
+  const clearFlightTimers = useCallback(() => {
+    if (flightTimerRef.current !== null) {
+      window.clearTimeout(flightTimerRef.current);
+      flightTimerRef.current = null;
+    }
+    if (raf1Ref.current !== null) {
+      window.cancelAnimationFrame(raf1Ref.current);
+      raf1Ref.current = null;
+    }
+    if (raf2Ref.current !== null) {
+      window.cancelAnimationFrame(raf2Ref.current);
+      raf2Ref.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearFlightTimers();
+    };
+  }, [clearFlightTimers]);
+
+  const measureLocationCenter = useCallback(
+    (
+      loc: CheckerLocation,
+      owner: Player,
+      stackIndex: number,
+      totalCountAtLoc: number
+    ): { x: number; y: number; diameterPx: number } | null => {
+      const root = boardRootRef.current;
+      if (!root) return null;
+      const rootRect = root.getBoundingClientRect();
+      if (rootRect.width <= 0 || rootRect.height <= 0) return null;
+
+      const { checkerDiameter: D, basePad, maxStackHeight } = geometry;
+
+      if (typeof loc === 'number') {
+        const ptEl = root.querySelector(
+          `[data-point="${loc}"]`
+        ) as HTMLElement | null;
+        if (!ptEl) return null;
+        const rect = ptEl.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+        const isTop = topPointsSet.has(loc);
+        const stack = computeCheckerStackLayout({
+          count: Math.max(1, totalCountAtLoc),
+          checkerDiameter: D,
+          maxStackHeight,
+          stepPercent: resolvedTheme.checkerStepPercent,
+        });
+        const offset =
+          stack.offsets[Math.min(stackIndex, stack.offsets.length - 1)] ?? 0;
+        const x = rect.left - rootRect.left + rect.width / 2;
+        const y = isTop
+          ? rect.top - rootRect.top + basePad + offset + D / 2
+          : rect.bottom - rootRect.top - basePad - offset - D / 2;
+        return { x, y, diameterPx: D };
+      }
+
+      if (loc === 'bar') {
+        const barEl = root.querySelector(
+          `[data-bar-side="${owner}"]`
+        ) as HTMLElement | null;
+        if (!barEl) return null;
+        const rect = barEl.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+        const barDiameter = Math.max(16, Math.min(28, Math.round(D * 0.72)));
+        return {
+          x: rect.left - rootRect.left + rect.width / 2,
+          y: rect.top - rootRect.top + rect.height / 2,
+          diameterPx: barDiameter,
+        };
+      }
+
+      // Bear-off tray: pick whichever (desktop or mobile) is currently visible
+      const desktopTray = root.querySelector(
+        `[data-testid="bearoff-${owner}"]`
+      ) as HTMLElement | null;
+      const mobileTray = root.querySelector(
+        `[data-testid="bearoff-mobile-${owner}"]`
+      ) as HTMLElement | null;
+      const candidates = [desktopTray, mobileTray];
+      for (const el of candidates) {
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          return {
+            x: rect.left - rootRect.left + rect.width / 2,
+            y: rect.top - rootRect.top + rect.height / 2,
+            diameterPx: Math.max(18, Math.round(D * 0.85)),
+          };
+        }
+      }
+      return null;
+    },
+    [geometry, resolvedTheme.checkerStepPercent, topPointsSet]
+  );
+
+  const startNextQueuedBatch = useCallback(() => {
+    clearFlightTimers();
+
+    while (flightQueueRef.current.length > 0) {
+      const nextStep = flightQueueRef.current.shift()!;
+      const renderedItems: RenderedFlightItem[] = [];
+
+      for (const spec of nextStep.flights) {
+        const srcTotal =
+          typeof spec.from === 'number'
+            ? nextStep.prevState.points[spec.from]?.count ?? 1
+            : spec.from === 'bar'
+            ? nextStep.prevState.bar[spec.owner]
+            : nextStep.prevState.borneOff[spec.owner];
+        const dstTotal =
+          typeof spec.to === 'number'
+            ? nextStep.targetState.points[spec.to]?.count ?? 1
+            : spec.to === 'bar'
+            ? nextStep.targetState.bar[spec.owner]
+            : nextStep.targetState.borneOff[spec.owner];
+
+        const fromPos = measureLocationCenter(
+          spec.from,
+          spec.owner,
+          spec.sourceStackIndex,
+          Math.max(1, srcTotal)
+        );
+        const toPos = measureLocationCenter(
+          spec.to,
+          spec.owner,
+          spec.destStackIndex,
+          Math.max(1, dstTotal)
+        );
+        if (!fromPos || !toPos) continue;
+        renderedItems.push({
+          spec,
+          fromX: fromPos.x,
+          fromY: fromPos.y,
+          toX: toPos.x,
+          toY: toPos.y,
+          diameterPx: Math.max(fromPos.diameterPx, toPos.diameterPx),
+        });
+      }
+
+      setDisplayedPiecesState(nextStep.targetState);
+
+      const isHit =
+        nextStep.flights.some((f) => Boolean(f.isHitFlight)) ||
+        Boolean(nextStep.targetState.lastMove?.isHit);
+      const isBearOff =
+        nextStep.flights.some((f) => f.to === 'off') ||
+        nextStep.targetState.lastMove?.to === 'off';
+
+      if (renderedItems.length === 0) {
+        onCheckerLandedRef.current?.({
+          flights: nextStep.flights,
+          isHit,
+          isBearOff,
+        });
+        continue;
+      }
+
+      isBatchRunningRef.current = true;
+      const maxDuration = renderedItems.reduce(
+        (acc, item) => Math.max(acc, item.spec.durationMs),
+        100
+      );
+      const batchId = renderedItems.map((i) => i.spec.id).join('_');
+
+      setFlightMoved(false);
+      setActiveFlightBatch({
+        id: batchId,
+        items: renderedItems,
+        hiddenSlots: buildHiddenCheckerSlots(nextStep.flights),
+        durationMs: maxDuration,
+      });
+
+      raf1Ref.current = window.requestAnimationFrame(() => {
+        raf2Ref.current = window.requestAnimationFrame(() => {
+          setFlightMoved(true);
+        });
+      });
+
+      flightTimerRef.current = window.setTimeout(() => {
+        setActiveFlightBatch(null);
+        setFlightMoved(false);
+        isBatchRunningRef.current = false;
+        onCheckerLandedRef.current?.({
+          flights: nextStep.flights,
+          isHit,
+          isBearOff,
+        });
+        if (flightQueueRef.current.length > 0) {
+          startNextQueuedBatch();
+        } else {
+          setDisplayedPiecesState(latestPropStateRef.current);
+        }
+      }, maxDuration + 24);
+
+      return;
+    }
+
+    isBatchRunningRef.current = false;
+    setActiveFlightBatch(null);
+    setFlightMoved(false);
+    setDisplayedPiecesState(latestPropStateRef.current);
+  }, [clearFlightTimers, measureLocationCenter]);
+
+  useEffect(() => {
+    const prev = prevPropStateRef.current;
+    prevPropStateRef.current = state;
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReducedMotion) {
+      const reducedFlights = detectCheckerFlights(
+        prev,
+        state,
+        animationDurationRef.current
+      );
+      clearFlightTimers();
+      flightQueueRef.current = [];
+      isBatchRunningRef.current = false;
+      setActiveFlightBatch(null);
+      setDisplayedPiecesState(state);
+      if (reducedFlights.length > 0) {
+        onCheckerLandedRef.current?.({
+          flights: reducedFlights,
+          isHit:
+            reducedFlights.some((f) => Boolean(f.isHitFlight)) ||
+            Boolean(state.lastMove?.isHit),
+          isBearOff:
+            reducedFlights.some((f) => f.to === 'off') ||
+            state.lastMove?.to === 'off',
+        });
+      }
+      return;
+    }
+
+    // Reset / new round / mode change -> snap cleanly without stale flights
+    if (
+      state.config.mode !== prev.config.mode ||
+      state.turnNumber < prev.turnNumber ||
+      state.turnNumber - prev.turnNumber > 1
+    ) {
+      clearFlightTimers();
+      flightQueueRef.current = [];
+      isBatchRunningRef.current = false;
+      setActiveFlightBatch(null);
+      setFlightMoved(false);
+      setDisplayedPiecesState(state);
+      return;
+    }
+
+    const flights = detectCheckerFlights(
+      prev,
+      state,
+      animationDurationRef.current
+    );
+
+    if (flights.length === 0) {
+      if (state.lastMove && state.lastMove !== prev.lastMove) {
+        onCheckerLandedRef.current?.({
+          flights: [],
+          isHit: Boolean(state.lastMove.isHit),
+          isBearOff: state.lastMove.to === 'off',
+        });
+      }
+      if (!isBatchRunningRef.current && flightQueueRef.current.length === 0) {
+        setDisplayedPiecesState(state);
+      }
+      return;
+    }
+
+    flightQueueRef.current.push({
+      flights,
+      prevState: prev,
+      targetState: state,
+    });
+
+    if (!isBatchRunningRef.current) {
+      startNextQueuedBatch();
+    }
+  }, [clearFlightTimers, previewMode, startNextQueuedBatch, state]);
+
+  const isAnimating = activeFlightBatch !== null;
+
+  useEffect(() => {
+    onAnimatingChange?.(isAnimating);
+  }, [isAnimating, onAnimatingChange]);
+
+  const effectiveIsHumanTurn = isHumanTurn && !isAnimating;
+  const { points, bar, borneOff, lastMove } = displayedPiecesState;
+  const { currentPlayer, config, turnPhase, openingRoll } = state;
 
   const legalSources = new Set<number | 'bar'>(legalSteps.map((s) => s.from));
 
@@ -213,12 +570,12 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
   const renderPoint = (pointNum: number, isTop: boolean) => {
     const pt = points[pointNum];
-    const isSourceLegal = isHumanTurn && legalSources.has(pointNum);
-    const isSelected = selectedSource === pointNum;
-    const targetOption = isHumanTurn ? getOptionForTarget(pointNum) : undefined;
+    const isSourceLegal = effectiveIsHumanTurn && legalSources.has(pointNum);
+    const isSelected = !isAnimating && selectedSource === pointNum;
+    const targetOption = effectiveIsHumanTurn ? getOptionForTarget(pointNum) : undefined;
     const isTargetLegal = Boolean(targetOption);
     const isOdd = pointNum % 2 === 1;
-    const isLastDest = lastMove?.to === pointNum;
+    const isLastDest = !isAnimating && lastMove?.to === pointNum;
 
     const { pointWidth: W, pointHeight: H, checkerDiameter: D, basePad, maxStackHeight } =
       geometry;
@@ -241,7 +598,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     });
 
     const handleClick = () => {
-      if (!isHumanTurn) return;
+      if (!effectiveIsHumanTurn) return;
       if (targetOption) {
         onExecuteOption(targetOption);
         return;
@@ -362,8 +719,14 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         {/* All Checkers Stacked with Realistic Overlap & Increasing Z-Index */}
         {pt.count > 0 &&
           pt.owner &&
-          stack.offsets.map((offset, idx) => {
-            const isTopChecker = idx === pt.count - 1;
+          (() => {
+            const hiddenAtPoint =
+              activeFlightBatch?.hiddenSlots.get(`pt:${pointNum}:${pt.owner}`) ?? 0;
+            return stack.offsets.map((offset, idx) => {
+              if (idx >= pt.count - hiddenAtPoint) {
+                return null;
+              }
+              const isTopChecker = idx === pt.count - 1;
             const posStyle: React.CSSProperties = isTop
               ? {
                   top: `${basePad + offset}px`,
@@ -404,7 +767,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 />
               </div>
             );
-          })}
+          });
+        })()}
 
         {/* Legal Destination Marker (supports single & multi-step totals) */}
         {isTargetLegal && targetOption && (
@@ -431,8 +795,9 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
   const renderBarSlot = (side: Player) => {
     const canSelectSideBar =
-      isHumanTurn && currentPlayer === side && legalSources.has('bar');
+      effectiveIsHumanTurn && currentPlayer === side && legalSources.has('bar');
     const count = bar[side];
+    const hiddenAtBar = activeFlightBatch?.hiddenSlots.get(`bar:${side}`) ?? 0;
     const barDiameter = Math.max(16, Math.min(28, Math.round(geometry.checkerDiameter * 0.72)));
     const barStack = computeCheckerStackLayout({
       count,
@@ -460,6 +825,9 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             style={{ height: `${barStack.totalHeight}px` }}
           >
             {barStack.offsets.map((offset, idx) => {
+              if (idx >= count - hiddenAtBar) {
+                return null;
+              }
               const isTopChecker = idx === count - 1;
               return (
                 <div
@@ -526,7 +894,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     </div>
   );
 
-  const bearOffOption = isHumanTurn ? getOptionForTarget('off') : undefined;
+  const bearOffOption = effectiveIsHumanTurn ? getOptionForTarget('off') : undefined;
 
   const renderBearOffTray = (side: Player, position: 'top' | 'bottom') => {
     const canBearOffSide = Boolean(bearOffOption && currentPlayer === side);
@@ -684,12 +1052,14 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
   return (
     <div
+      ref={boardRootRef}
       style={boardContainerStyle}
       className={`relative w-full max-w-[820px] flex-1 min-h-0 mx-auto flex flex-col ${
         previewMode ? 'gap-1 md:gap-0' : 'justify-center gap-1 md:gap-0'
       }`}
       data-testid="backgammon-board"
       data-rotated={boardLayout.rotated ? 'true' : 'false'}
+      data-animating={isAnimating ? 'true' : 'false'}
     >
       {/* Mobile Top Horizontal Bear-off Tray (< 768px) */}
       {renderHorizontalBearOffTray(boardLayout.topBearOffSide, 'top')}
@@ -787,7 +1157,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   if (leftDie === null && !openingRoll.isTie) return null;
                   return (
                     <div
-                      className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center justify-center gap-1"
+                      className="pointer-events-none absolute inset-0 z-20"
                       data-testid="board-opening-die-left"
                     >
                       {leftDie !== null && (
@@ -795,11 +1165,16 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                           value={leftDie}
                           rolling={diceRolling}
                           onBoard
+                          throwFromSide="left"
                           diceStyle={resolvedTheme.diceStyle}
-                          tiltClass="-rotate-3"
+                          diceSizePercent={resolvedTheme.diceSizePercent}
+                          diceAnimationType={resolvedTheme.diceAnimationType}
+                          diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
+                          rollNonce={diceRollNonce}
+                          dieIndex={0}
                         />
                       )}
-                      <span className="px-2 py-0.5 rounded bg-[#1b1008]/80 text-[10px] font-semibold text-[#ecdcc4] shadow">
+                      <span className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[23%] px-2 py-0.5 rounded bg-[#1b1008]/82 text-[10px] font-semibold text-[#ecdcc4] shadow">
                         {topSide === 'white' ? t('white') : t('black')}
                       </span>
                     </div>
@@ -809,7 +1184,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 state.dice &&
                 currentPlayer !== viewerSide && (
                   <div
-                    className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 z-20 flex items-center justify-center"
+                    className="pointer-events-none absolute inset-0 z-20"
                     data-testid="board-dice-left"
                   >
                     <DiceTray
@@ -817,7 +1192,12 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                       diceSlots={state.diceSlots}
                       rolling={diceRolling}
                       onBoard
+                      throwFromSide="left"
                       diceStyle={resolvedTheme.diceStyle}
+                      diceSizePercent={resolvedTheme.diceSizePercent}
+                      diceAnimationType={resolvedTheme.diceAnimationType}
+                      diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
+                      rollNonce={diceRollNonce}
                     />
                   </div>
                 )
@@ -866,7 +1246,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   if (rightDie === null && !openingRoll.isTie) return null;
                   return (
                     <div
-                      className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center justify-center gap-1"
+                      className="pointer-events-none absolute inset-0 z-20"
                       data-testid="board-opening-die-right"
                     >
                       {rightDie !== null && (
@@ -874,11 +1254,16 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                           value={rightDie}
                           rolling={diceRolling}
                           onBoard
+                          throwFromSide="right"
                           diceStyle={resolvedTheme.diceStyle}
-                          tiltClass="rotate-2"
+                          diceSizePercent={resolvedTheme.diceSizePercent}
+                          diceAnimationType={resolvedTheme.diceAnimationType}
+                          diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
+                          rollNonce={diceRollNonce}
+                          dieIndex={1}
                         />
                       )}
-                      <span className="px-2 py-0.5 rounded bg-[#1b1008]/80 text-[10px] font-semibold text-[#ecdcc4] shadow">
+                      <span className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[23%] px-2 py-0.5 rounded bg-[#1b1008]/82 text-[10px] font-semibold text-[#ecdcc4] shadow">
                         {bottomSide === 'white' ? t('white') : t('black')}
                       </span>
                     </div>
@@ -888,7 +1273,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 state.dice &&
                 currentPlayer === viewerSide && (
                   <div
-                    className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 z-20 flex items-center justify-center"
+                    className="pointer-events-none absolute inset-0 z-20"
                     data-testid="board-dice-right"
                   >
                     <DiceTray
@@ -896,7 +1281,12 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                       diceSlots={state.diceSlots}
                       rolling={diceRolling}
                       onBoard
+                      throwFromSide="right"
                       diceStyle={resolvedTheme.diceStyle}
+                      diceSizePercent={resolvedTheme.diceSizePercent}
+                      diceAnimationType={resolvedTheme.diceAnimationType}
+                      diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
+                      rollNonce={diceRollNonce}
                     />
                   </div>
                 )
@@ -921,6 +1311,67 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
       {/* Mobile Bottom Horizontal Bear-off Tray (< 768px) */}
       {renderHorizontalBearOffTray(boardLayout.bottomBearOffSide, 'bottom')}
+
+      {/* Smooth Flying Checker Overlay Layer */}
+      {activeFlightBatch && activeFlightBatch.items.length > 0 && (
+        <div
+          key={activeFlightBatch.id}
+          className="pointer-events-none absolute inset-0 z-40 overflow-visible"
+          data-testid="checker-flight-layer"
+          aria-hidden="true"
+        >
+          {activeFlightBatch.items.map((item) => {
+            const half = item.diameterPx / 2;
+            const targetX = flightMoved ? item.toX - half : item.fromX - half;
+            const targetY = flightMoved ? item.toY - half : item.fromY - half;
+            const outerColor =
+              item.spec.owner === 'white'
+                ? resolvedTheme.whiteCheckerColor
+                : resolvedTheme.blackCheckerColor;
+            const innerColor =
+              item.spec.owner === 'white'
+                ? resolvedTheme.whiteCheckerInnerColor
+                : resolvedTheme.blackCheckerInnerColor;
+
+            return (
+              <div
+                key={item.spec.id}
+                data-testid="flying-checker"
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: `${item.diameterPx}px`,
+                  height: `${item.diameterPx}px`,
+                  transform: `translate3d(${targetX}px, ${targetY}px, 0)`,
+                  transition: flightMoved
+                    ? `transform ${item.spec.durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`
+                    : 'none',
+                  willChange: 'transform',
+                }}
+              >
+                <div
+                  className={flightMoved ? 'animate-checker-flight-lift' : ''}
+                  style={
+                    {
+                      '--checker-flight-ms': `${item.spec.durationMs}ms`,
+                    } as React.CSSProperties
+                  }
+                >
+                  <CheckerPiece
+                    owner={item.spec.owner}
+                    diameterPx={item.diameterPx}
+                    outerColor={outerColor}
+                    innerColor={innerColor}
+                    reliefDepth={resolvedTheme.checkerReliefDepth}
+                    checkerStyle={resolvedTheme.checkerStyle}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

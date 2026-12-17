@@ -235,12 +235,12 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
 
   return (
     <main
-      className="min-h-screen w-full wood-table-bg px-3 py-4 sm:px-8 sm:py-7 flex flex-col"
+      className="flex-1 min-h-0 h-full w-full overflow-hidden overscroll-none wood-table-bg px-2.5 py-2 sm:px-6 sm:py-5 flex flex-col"
       data-testid="online-lobby-screen"
     >
-      <div className="max-w-6xl w-full mx-auto flex-1 flex flex-col gap-4 sm:gap-5">
+      <div className="max-w-6xl w-full mx-auto flex-1 min-h-0 flex flex-col gap-2.5 sm:gap-4">
         {/* Minimalist Single-Row Top Bar: Brand left, Balance + Profile Menu right */}
-        <header className="flex items-center justify-between gap-2 sm:gap-4 rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 px-2.5 py-2 sm:px-5 sm:py-3 shadow-lg">
+        <header className="shrink-0 touch-none flex items-center justify-between gap-2 sm:gap-4 rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 px-2.5 py-1.5 sm:px-5 sm:py-3 shadow-lg">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             <svg
               viewBox="0 0 56 56"
@@ -449,14 +449,14 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
         </header>
 
         {/* Lobby Workspace: Title + Actions, Mode Filter + Refresh, Open Tables */}
-        <section className="rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 p-4 sm:p-5 space-y-3.5 shadow-xl flex-1 flex flex-col">
+        <section className="rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 p-3 sm:p-5 gap-2.5 sm:gap-3.5 shadow-xl flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* Panel Header Row 1: Title + Meta on left, Bot & Create Table buttons on right */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <h2 className="font-display text-lg sm:text-xl font-bold text-[#faf2e4] whitespace-nowrap">
+          <div className="shrink-0 touch-none flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <h2 className="font-display text-base sm:text-xl font-bold text-[#faf2e4] whitespace-nowrap">
                 {t('lobbyOnlineTitle')}
               </h2>
-              <div className="flex items-center gap-2 text-xs text-[#bfa98a]">
+              <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-[#bfa98a]">
                 <span className="tabular-nums">
                   {t('lobbyOpenTablesCount', { count: visibleTables.length })}
                 </span>
@@ -475,7 +475,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 disabled={busy}
                 onClick={() => openSetupModal('ai')}
                 data-testid="open-bot-match-btn"
-                className="inline-flex items-center justify-center gap-1.5 h-10 px-3 sm:px-4 rounded-xl border border-[#624328] bg-[#2b1c12] hover:bg-[#3a2618] disabled:opacity-50 text-xs sm:text-sm font-semibold text-[#faf2e4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 h-9 sm:h-10 px-2.5 sm:px-4 rounded-xl border border-[#624328] bg-[#2b1c12] hover:bg-[#3a2618] disabled:opacity-50 text-xs sm:text-sm font-semibold text-[#faf2e4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Cpu className="w-4 h-4 text-[#d4a359] shrink-0" />
                 <span className="truncate">{t('lobbyPlayBot')}</span>
@@ -486,7 +486,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 disabled={busy || isBanned}
                 onClick={() => openSetupModal('online')}
                 data-testid="open-create-table-btn"
-                className="inline-flex items-center justify-center gap-1.5 h-10 px-3 sm:px-4 rounded-xl bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--app-accent-text,#1a1008)] shadow-[0_6px_18px_rgba(212,163,89,0.2)] transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                className="inline-flex items-center justify-center gap-1.5 h-9 sm:h-10 px-2.5 sm:px-4 rounded-xl bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--app-accent-text,#1a1008)] shadow-[0_6px_18px_rgba(212,163,89,0.2)] transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
               >
                 <Plus className="w-4 h-4 shrink-0" />
                 <span className="truncate">{t('lobbyCreateTable')}</span>
@@ -495,7 +495,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
           </div>
 
           {/* Panel Header Row 2: Mode Filter + Refresh */}
-          <div className="flex items-center justify-between gap-2.5 pb-3.5 border-b border-[#342215]">
+          <div className="shrink-0 touch-none flex items-center justify-between gap-2 pb-2.5 sm:pb-3.5 border-b border-[#342215]">
             <div
               className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#120b07] border border-[#3a2618] overflow-x-auto"
               role="group"
@@ -564,47 +564,48 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             </div>
           )}
 
-          {/* Open Tables Grid */}
+          {/* Open Tables Scrollable Area */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y flex flex-col">
           {visibleTables.length === 0 ? (
             <div
-              className="flex-1 flex flex-col items-center justify-center text-center py-12 px-4"
+              className="flex-1 min-h-0 flex flex-col items-center justify-center text-center py-4 sm:py-10 px-2.5 sm:px-4 touch-none"
               data-testid="lobby-empty-state"
             >
-              <div className="w-14 h-14 rounded-2xl bg-[#261910] border border-[#4c3422] flex items-center justify-center mb-3.5">
-                <Users className="w-7 h-7 text-[#d4a359]" />
+              <div className="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-[#261910] border border-[#4c3422] flex items-center justify-center mb-2.5 sm:mb-3.5 shrink-0">
+                <Users className="w-5 h-5 sm:w-7 sm:h-7 text-[#d4a359]" />
               </div>
-              <h3 className="font-display text-2xl font-bold text-[#faf2e4]">
+              <h3 className="font-display text-xl sm:text-2xl font-bold text-[#faf2e4] leading-tight">
                 {filter === 'all' ? t('lobbyEmptyAll') : t('lobbyEmptyFiltered')}
               </h3>
-              <p className="mt-1.5 text-sm text-[#bfa98a] max-w-md">
+              <p className="mt-1 sm:mt-1.5 text-xs sm:text-sm text-[#bfa98a] max-w-md leading-snug">
                 {t('lobbyEmptyDesc')}
               </p>
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+              <div className="mt-3.5 sm:mt-5 grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-center gap-2 sm:gap-3 w-full max-w-sm sm:max-w-none">
                 <button
                   type="button"
                   disabled={busy || isBanned}
                   onClick={() => openSetupModal('online')}
                   data-testid="empty-create-table-btn"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--app-accent-text,#1a1008)] transition-all whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                 >
-                  <Plus className="w-4 h-4" />
-                  <span>{t('lobbyCreateTable')}</span>
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{t('lobbyCreateTable')}</span>
                 </button>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => openSetupModal('ai')}
                   data-testid="empty-play-bot-btn"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-[#5d4024] bg-[#261910] hover:bg-[#332216] text-sm font-semibold text-[#faf2e4] transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:px-5 sm:py-2.5 rounded-xl border border-[#5d4024] bg-[#261910] hover:bg-[#332216] text-xs sm:text-sm font-semibold text-[#faf2e4] transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  <Cpu className="w-4 h-4 text-[#d4a359]" />
-                  <span>{t('lobbyPlayBot')}</span>
+                  <Cpu className="w-4 h-4 text-[#d4a359] shrink-0" />
+                  <span className="truncate">{t('lobbyPlayBot')}</span>
                 </button>
               </div>
             </div>
           ) : (
             <div
-              className="grid grid-cols-1 md:grid-cols-2 gap-3.5"
+              className="grid grid-cols-1 md:grid-cols-2 gap-3 pb-1"
               data-testid="open-tables-list"
             >
               {visibleTables.map((table) => {
@@ -744,6 +745,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               })}
             </div>
           )}
+          </div>
         </section>
       </div>
 
@@ -756,7 +758,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
           aria-labelledby="create-table-title"
           data-testid="create-table-modal"
         >
-          <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl border border-[#6e4c2e] bg-[#1d130d] text-[#f3ead8] p-5 sm:p-6 shadow-2xl">
+          <div className="w-full max-w-md max-h-[92vh] overflow-y-auto overscroll-contain touch-pan-y rounded-2xl border border-[#6e4c2e] bg-[#1d130d] text-[#f3ead8] p-5 sm:p-6 shadow-2xl">
             <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-[#342215]">
               <div className="flex items-center gap-2.5">
                 {setupTargetKind === 'ai' ? (

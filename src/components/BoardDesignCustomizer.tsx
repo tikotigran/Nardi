@@ -2,25 +2,48 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Dices,
+  MoveRight,
   Palette,
+  Play,
   RotateCcw,
   Save,
   Sparkles,
+  Upload,
+  Volume2,
 } from 'lucide-react';
 import {
   BOARD_THEME_BOUNDS,
   BOARD_THEME_PRESETS,
   DEFAULT_BOARD_THEME,
+  MAX_CHECKER_SOUND_FILE_BYTES,
+  MAX_DICE_SOUND_FILE_BYTES,
   areBoardThemesEqual,
   buildThemePreviewBoardState,
   deriveAppThemeCssVars,
+  isValidCheckerSoundUrl,
+  isValidDiceSoundUrl,
   sanitizeBoardThemeConfig,
 } from '../game/boardTheme';
-import { BoardThemeConfig, CheckerStyle, DiceStyle, Player } from '../game/types';
+import {
+  BoardThemeConfig,
+  CheckerStyle,
+  DiceAnimationType,
+  DiceStyle,
+  GameState,
+  Player,
+} from '../game/types';
+import { rollDicePair } from '../game/rules';
 import {
   fetchBoardThemeConfig,
   saveBoardThemeConfig,
 } from '../services/boardThemeService';
+import {
+  previewCheckerPlaceSound,
+  previewDiceRollSound,
+  stopActiveDiceSound,
+  unlockAudioNow,
+} from '../audio/soundEffects';
 import { BackgammonBoard } from './BackgammonBoard';
 import { CheckerPiece } from './CheckerPiece';
 import { DieFace } from './DiceTray';
@@ -210,6 +233,30 @@ const DICE_STYLE_OPTIONS: {
   },
 ];
 
+const DICE_ANIMATION_OPTIONS: {
+  id: DiceAnimationType;
+  title: string;
+  desc: string;
+}[] = [
+  {
+    id: 'spin',
+    title: 'Плавное вращение на месте',
+    desc: 'Классический спин и смена граней',
+  },
+  {
+    id: 'bounce',
+    title: 'Бросок с подлётом и отскоком',
+    desc: 'Вылет на доску с 3D-прыжками и затуханием',
+  },
+  {
+    id: 'shake',
+    title: 'Интенсивная тряска / перекат',
+    desc: 'Быстрые смещения, повороты и вибрация',
+  },
+];
+
+const PREVIEW_CHECKER_ROUTE: readonly number[] = [24, 21, 15, 8];
+
 function formatFirestoreSaveError(err: unknown): string {
   const rulesHint =
     ' Убедитесь, что актуальные правила из firestore.rules опубликованы в Firebase Console (Firestore Database → Rules) для активного проекта и вы вошли как администратор.';
@@ -259,7 +306,45 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [soundUrlInput, setSoundUrlInput] = useState<string>(() =>
+    currentTheme.diceSoundUrl && currentTheme.diceSoundUrl.startsWith('https://')
+      ? currentTheme.diceSoundUrl
+      : ''
+  );
+  const [soundError, setSoundError] = useState<string | null>(null);
+  const [uploadedSoundName, setUploadedSoundName] = useState<string | null>(null);
+  const soundFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [checkerSoundUrlInput, setCheckerSoundUrlInput] = useState<string>(() =>
+    currentTheme.checkerSoundUrl &&
+    currentTheme.checkerSoundUrl.startsWith('https://')
+      ? currentTheme.checkerSoundUrl
+      : ''
+  );
+  const [checkerSoundError, setCheckerSoundError] = useState<string | null>(null);
+  const [uploadedCheckerSoundName, setUploadedCheckerSoundName] = useState<
+    string | null
+  >(null);
+  const checkerSoundFileInputRef = useRef<HTMLInputElement | null>(null);
   const hasLocalEditsRef = useRef(false);
+
+  useEffect(() => {
+    if (!hasLocalEditsRef.current) {
+      const next = sanitizeBoardThemeConfig(currentTheme);
+      setSoundUrlInput(
+        next.diceSoundUrl.startsWith('https://') ? next.diceSoundUrl : ''
+      );
+      if (!next.diceSoundUrl.startsWith('data:audio/')) {
+        setUploadedSoundName(null);
+      }
+      setCheckerSoundUrlInput(
+        next.checkerSoundUrl.startsWith('https://') ? next.checkerSoundUrl : ''
+      );
+      if (!next.checkerSoundUrl.startsWith('data:audio/')) {
+        setUploadedCheckerSoundName(null);
+      }
+    }
+  }, [currentTheme]);
 
   // Sync draft from Firestore when not actively editing locally
   useEffect(() => {
@@ -285,7 +370,23 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isFirebase]);
 
-  const previewState = useMemo(() => buildThemePreviewBoardState(), []);
+  const [previewState, setPreviewState] = useState<GameState>(() =>
+    buildThemePreviewBoardState()
+  );
+  const [previewDiceRolling, setPreviewDiceRolling] = useState(false);
+  const [previewDiceNonce, setPreviewDiceNonce] = useState(0);
+  const [previewCheckerAnimating, setPreviewCheckerAnimating] = useState(false);
+  const previewCheckerStepRef = useRef(0);
+  const previewDiceTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewDiceTimerRef.current !== null) {
+        window.clearTimeout(previewDiceTimerRef.current);
+      }
+      stopActiveDiceSound();
+    };
+  }, []);
 
   const hasUnsavedChanges = useMemo(
     () => !areBoardThemesEqual(draftTheme, sanitizeBoardThemeConfig(currentTheme)),
@@ -334,15 +435,273 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
     }));
   };
 
+  const updateDiceAnimationType = (diceAnimationType: DiceAnimationType) => {
+    hasLocalEditsRef.current = true;
+    setSaveError(null);
+    setSaveNotice(null);
+    setDraftTheme((prev) => ({
+      ...prev,
+      diceAnimationType,
+    }));
+  };
+
+  const handleTestCheckerMove = () => {
+    if (previewCheckerAnimating) return;
+    unlockAudioNow();
+    const stepIdx = previewCheckerStepRef.current;
+    const fromPt = PREVIEW_CHECKER_ROUTE[stepIdx % PREVIEW_CHECKER_ROUTE.length];
+    const toPt = PREVIEW_CHECKER_ROUTE[(stepIdx + 1) % PREVIEW_CHECKER_ROUTE.length];
+    previewCheckerStepRef.current = (stepIdx + 1) % PREVIEW_CHECKER_ROUTE.length;
+
+    setPreviewState((prev) => {
+      const nextPoints = prev.points.map((p) => ({ ...p }));
+      const src = nextPoints[fromPt];
+      if (!src || src.owner !== 'white' || src.count < 1) {
+        return buildThemePreviewBoardState();
+      }
+      src.count -= 1;
+      if (src.count <= 0) {
+        src.owner = null;
+        src.count = 0;
+      }
+      const dst = nextPoints[toPt];
+      if (dst.owner === 'white') {
+        dst.count += 1;
+      } else {
+        dst.owner = 'white';
+        dst.count = 1;
+      }
+      return {
+        ...prev,
+        points: nextPoints,
+      };
+    });
+  };
+
+  const handleTestDiceRoll = () => {
+    if (previewDiceTimerRef.current !== null) {
+      window.clearTimeout(previewDiceTimerRef.current);
+      previewDiceTimerRef.current = null;
+    }
+
+    const [d1, d2] = rollDicePair();
+    const durationMs = draftTheme.diceAnimationDurationMs;
+    const slots =
+      d1 === d2
+        ? [
+            { value: d1, used: false },
+            { value: d1, used: false },
+            { value: d1, used: false },
+            { value: d1, used: false },
+          ]
+        : [
+            { value: d1, used: false },
+            { value: d2, used: false },
+          ];
+
+    setPreviewState((prev) => ({
+      ...prev,
+      currentPlayer: previewSide,
+      dice: [d1, d2],
+      diceSlots: slots,
+    }));
+    setPreviewDiceNonce((n) => n + 1);
+    setPreviewDiceRolling(true);
+    previewDiceRollSound(draftTheme.diceSoundUrl, durationMs);
+
+    previewDiceTimerRef.current = window.setTimeout(() => {
+      setPreviewDiceRolling(false);
+      previewDiceTimerRef.current = null;
+    }, durationMs);
+  };
+
   const previewEnvCssVars = useMemo(
     () => deriveAppThemeCssVars(draftTheme),
     [draftTheme]
   );
 
+  const handleDiceSoundUrlChange = (rawUrl: string) => {
+    setSoundUrlInput(rawUrl);
+    setSoundError(null);
+    setSaveError(null);
+    setSaveNotice(null);
+    const trimmed = rawUrl.trim();
+    if (trimmed === '') {
+      hasLocalEditsRef.current = true;
+      setUploadedSoundName(null);
+      setDraftTheme((prev) => ({ ...prev, diceSoundUrl: '' }));
+      return;
+    }
+    if (!trimmed.toLowerCase().startsWith('https://')) {
+      setSoundError('Укажите корректную HTTPS-ссылку (https://...) на аудиофайл.');
+      return;
+    }
+    if (!isValidDiceSoundUrl(trimmed)) {
+      setSoundError('Некорректный или слишком длинный URL аудиофайла.');
+      return;
+    }
+    hasLocalEditsRef.current = true;
+    setUploadedSoundName(null);
+    setDraftTheme((prev) => ({ ...prev, diceSoundUrl: trimmed }));
+  };
+
+  const handleDiceSoundFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setSoundError(null);
+    setSaveError(null);
+    setSaveNotice(null);
+
+    const ext = file.name.toLowerCase().split('.').pop() ?? '';
+    const allowedExt = ['mp3', 'wav', 'ogg', 'webm', 'm4a', 'aac'];
+    const isAudioMime =
+      file.type.startsWith('audio/') || allowedExt.includes(ext);
+    if (!isAudioMime) {
+      setSoundError('Поддерживаются аудиофайлы .mp3, .wav и .ogg.');
+      return;
+    }
+    if (file.size > MAX_DICE_SOUND_FILE_BYTES) {
+      setSoundError(
+        `Файл слишком большой (${Math.round(file.size / 1024)} КБ). Максимум — ${Math.round(
+          MAX_DICE_SOUND_FILE_BYTES / 1024
+        )} КБ для сохранения в Firestore, либо укажите HTTPS-ссылку.`
+      );
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result || !isValidDiceSoundUrl(result)) {
+        setSoundError(
+          'Не удалось подготовить аудиофайл. Используйте .mp3, .wav или .ogg до 450 КБ.'
+        );
+        return;
+      }
+      hasLocalEditsRef.current = true;
+      setSoundUrlInput('');
+      setUploadedSoundName(`${file.name} (${Math.max(1, Math.round(file.size / 1024))} КБ)`);
+      setDraftTheme((prev) => ({ ...prev, diceSoundUrl: result }));
+    };
+    reader.onerror = () => {
+      setSoundError('Ошибка чтения аудиофайла.');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleResetDiceSound = () => {
+    hasLocalEditsRef.current = true;
+    setSoundUrlInput('');
+    setUploadedSoundName(null);
+    setSoundError(null);
+    setSaveError(null);
+    setSaveNotice(null);
+    setDraftTheme((prev) => ({ ...prev, diceSoundUrl: '' }));
+  };
+
+  const handleCheckerSoundUrlChange = (rawUrl: string) => {
+    setCheckerSoundUrlInput(rawUrl);
+    setCheckerSoundError(null);
+    setSaveError(null);
+    setSaveNotice(null);
+    const trimmed = rawUrl.trim();
+    if (trimmed === '') {
+      hasLocalEditsRef.current = true;
+      setUploadedCheckerSoundName(null);
+      setDraftTheme((prev) => ({ ...prev, checkerSoundUrl: '' }));
+      return;
+    }
+    if (!trimmed.toLowerCase().startsWith('https://')) {
+      setCheckerSoundError(
+        'Укажите корректную HTTPS-ссылку (https://...) на аудиофайл.'
+      );
+      return;
+    }
+    if (!isValidCheckerSoundUrl(trimmed)) {
+      setCheckerSoundError('Некорректный или слишком длинный URL аудиофайла.');
+      return;
+    }
+    hasLocalEditsRef.current = true;
+    setUploadedCheckerSoundName(null);
+    setDraftTheme((prev) => ({ ...prev, checkerSoundUrl: trimmed }));
+  };
+
+  const handleCheckerSoundFileUpload = (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setCheckerSoundError(null);
+    setSaveError(null);
+    setSaveNotice(null);
+
+    const ext = file.name.toLowerCase().split('.').pop() ?? '';
+    const allowedExt = ['mp3', 'wav', 'ogg', 'webm', 'm4a', 'aac'];
+    const isAudioMime =
+      file.type.startsWith('audio/') || allowedExt.includes(ext);
+    if (!isAudioMime) {
+      setCheckerSoundError('Поддерживаются аудиофайлы .mp3, .wav и .ogg.');
+      return;
+    }
+    if (file.size > MAX_CHECKER_SOUND_FILE_BYTES) {
+      setCheckerSoundError(
+        `Файл слишком большой (${Math.round(file.size / 1024)} КБ). Максимум — ${Math.round(
+          MAX_CHECKER_SOUND_FILE_BYTES / 1024
+        )} КБ для сохранения в Firestore, либо укажите HTTPS-ссылку.`
+      );
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result || !isValidCheckerSoundUrl(result)) {
+        setCheckerSoundError(
+          'Не удалось подготовить аудиофайл. Используйте .mp3, .wav или .ogg до 200 КБ.'
+        );
+        return;
+      }
+      hasLocalEditsRef.current = true;
+      setCheckerSoundUrlInput('');
+      setUploadedCheckerSoundName(
+        `${file.name} (${Math.max(1, Math.round(file.size / 1024))} КБ)`
+      );
+      setDraftTheme((prev) => ({ ...prev, checkerSoundUrl: result }));
+    };
+    reader.onerror = () => {
+      setCheckerSoundError('Ошибка чтения аудиофайла.');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleResetCheckerSound = () => {
+    hasLocalEditsRef.current = true;
+    setCheckerSoundUrlInput('');
+    setUploadedCheckerSoundName(null);
+    setCheckerSoundError(null);
+    setSaveError(null);
+    setSaveNotice(null);
+    setDraftTheme((prev) => ({ ...prev, checkerSoundUrl: '' }));
+  };
+
   const handleApplyPreset = (presetTheme: BoardThemeConfig, label: string) => {
     hasLocalEditsRef.current = true;
     setSaveError(null);
-    setDraftTheme(sanitizeBoardThemeConfig(presetTheme));
+    setDraftTheme((prev) =>
+      sanitizeBoardThemeConfig({
+        ...presetTheme,
+        diceSizePercent: prev.diceSizePercent,
+        checkerAnimationDurationMs: prev.checkerAnimationDurationMs,
+        diceAnimationType: prev.diceAnimationType,
+        diceAnimationDurationMs: prev.diceAnimationDurationMs,
+        diceSoundUrl: prev.diceSoundUrl,
+        checkerSoundUrl: prev.checkerSoundUrl,
+      })
+    );
     setSaveNotice(
       `Выбран пресет «${label}» в предпросмотре. Нажмите «Сохранить и применить для всех», чтобы записать в Firestore.`
     );
@@ -351,6 +710,12 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
   const handleResetDefault = () => {
     hasLocalEditsRef.current = true;
     setSaveError(null);
+    setSoundError(null);
+    setSoundUrlInput('');
+    setUploadedSoundName(null);
+    setCheckerSoundError(null);
+    setCheckerSoundUrlInput('');
+    setUploadedCheckerSoundName(null);
     setDraftTheme(DEFAULT_BOARD_THEME);
     setSaveNotice(
       'Установлены стандартные параметры в предпросмотре. Нажмите «Сохранить и применить для всех», чтобы сохранить.'
@@ -724,6 +1089,371 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   );
                 })}
               </div>
+
+              {/* Dice size slider (60%..160%, 100% = standard) */}
+              <div className="pt-2.5 space-y-1">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <label
+                    htmlFor="slider-diceSizePercent"
+                    className="font-medium text-[#e6d7be]"
+                  >
+                    Размер заров (кубиков)
+                  </label>
+                  <span
+                    className="font-mono-tabular font-bold text-[#e5b869] shrink-0"
+                    data-testid="design-dice-size-value"
+                  >
+                    {draftTheme.diceSizePercent}%
+                  </span>
+                </div>
+                <input
+                  id="slider-diceSizePercent"
+                  type="range"
+                  min={BOARD_THEME_BOUNDS.diceSizePercent.min}
+                  max={BOARD_THEME_BOUNDS.diceSizePercent.max}
+                  step={1}
+                  value={draftTheme.diceSizePercent}
+                  onChange={(e) =>
+                    updateNumberField('diceSizePercent', Number(e.target.value))
+                  }
+                  data-testid="design-slider-diceSizePercent"
+                  className="w-full accent-[#d4a359] cursor-pointer"
+                />
+                <p className="text-[11px] text-[#8d7458]">
+                  60% — компактные · 100% — стандарт · 160% — крупные (тень и разброс подстраиваются автоматически)
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Card 3.5: Checker & Dice Animations + Synchronized Dice Sound */}
+          <div
+            className="rounded-xl border border-[#3e2919] bg-[#140d09] p-4 space-y-4"
+            data-testid="design-animation-sound-card"
+          >
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#e5b869]">
+              Анимация фишек, заров и звук
+            </h3>
+
+            {/* Checker movement speed slider */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <label
+                  htmlFor="slider-checkerAnimationDurationMs"
+                  className="font-medium text-[#e6d7be]"
+                >
+                  Скорость движения фишек
+                </label>
+                <span
+                  className="font-mono-tabular font-bold text-[#e5b869] shrink-0"
+                  data-testid="design-animation-speed-value"
+                >
+                  {draftTheme.checkerAnimationDurationMs} мс
+                </span>
+              </div>
+              <input
+                id="slider-checkerAnimationDurationMs"
+                type="range"
+                min={BOARD_THEME_BOUNDS.checkerAnimationDurationMs.min}
+                max={BOARD_THEME_BOUNDS.checkerAnimationDurationMs.max}
+                step={10}
+                value={draftTheme.checkerAnimationDurationMs}
+                onChange={(e) =>
+                  updateNumberField(
+                    'checkerAnimationDurationMs',
+                    Number(e.target.value)
+                  )
+                }
+                data-testid="design-slider-checkerAnimationDurationMs"
+                className="w-full accent-[#d4a359] cursor-pointer"
+              />
+              <p className="text-[11px] text-[#8d7458]">
+                100 мс — очень быстро · 280 мс — оптимально · 1000 мс — плавно и медленно
+              </p>
+            </div>
+
+            {/* Dice roll animation type (3 modes) & duration slider */}
+            <div className="pt-3 border-t border-[#2d1e12] space-y-3">
+              <div className="space-y-2">
+                <div className="text-xs font-medium text-[#e6d7be] inline-flex items-center gap-1.5">
+                  <Dices className="w-3.5 h-3.5 text-[#d4a359]" />
+                  <span>Тип анимации броска заров</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {DICE_ANIMATION_OPTIONS.map((opt) => {
+                    const selected = draftTheme.diceAnimationType === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateDiceAnimationType(opt.id)}
+                        data-testid={`design-dice-anim-${opt.id}`}
+                        className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                          selected
+                            ? 'border-[#d4a359] bg-[#2c1d13]'
+                            : 'border-[#352316] bg-[#1b120c] hover:border-[#5b3d26]'
+                        }`}
+                      >
+                        <div className="text-xs font-bold text-[#faf2e4] leading-snug">
+                          {opt.title}
+                        </div>
+                        <div className="text-[11px] text-[#9c8467] leading-snug mt-0.5">
+                          {opt.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <label
+                    htmlFor="slider-diceAnimationDurationMs"
+                    className="font-medium text-[#e6d7be]"
+                  >
+                    Длительность прокручивания заров
+                  </label>
+                  <span
+                    className="font-mono-tabular font-bold text-[#e5b869] shrink-0"
+                    data-testid="design-dice-duration-value"
+                  >
+                    {draftTheme.diceAnimationDurationMs} мс
+                  </span>
+                </div>
+                <input
+                  id="slider-diceAnimationDurationMs"
+                  type="range"
+                  min={BOARD_THEME_BOUNDS.diceAnimationDurationMs.min}
+                  max={BOARD_THEME_BOUNDS.diceAnimationDurationMs.max}
+                  step={50}
+                  value={draftTheme.diceAnimationDurationMs}
+                  onChange={(e) =>
+                    updateNumberField(
+                      'diceAnimationDurationMs',
+                      Number(e.target.value)
+                    )
+                  }
+                  data-testid="design-slider-diceAnimationDurationMs"
+                  className="w-full accent-[#d4a359] cursor-pointer"
+                />
+                <p className="text-[11px] text-[#8d7458]">
+                  400 мс — резкий бросок · 750 мс — стандарт · 2500 мс — долгое вращение. Звук автоматически синхронизируется с этой длительностью.
+                </p>
+              </div>
+            </div>
+
+            {/* Dice roll sound customization */}
+            <div className="pt-3 border-t border-[#2d1e12] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#e6d7be] inline-flex items-center gap-1.5">
+                  <Volume2 className="w-3.5 h-3.5 text-[#d4a359]" />
+                  <span>Звук броска кубиков (заров)</span>
+                </span>
+                <span
+                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
+                    draftTheme.diceSoundUrl
+                      ? 'border-[#4ade80]/50 bg-[#15311f] text-[#86efac]'
+                      : 'border-[#4a321e] bg-[#1e140d] text-[#bfa98a]'
+                  }`}
+                  data-testid="design-dice-sound-status"
+                >
+                  {draftTheme.diceSoundUrl
+                    ? draftTheme.diceSoundUrl.startsWith('data:audio/')
+                      ? uploadedSoundName
+                        ? `Файл: ${uploadedSoundName}`
+                        : `Загруженный файл (${Math.max(
+                            1,
+                            Math.round((draftTheme.diceSoundUrl.length * 0.75) / 1024)
+                          )} КБ)`
+                      : 'Свой звук по URL'
+                    : 'Стандартный (деревянные кости)'}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="dice-sound-url-input"
+                  className="block text-[11px] text-[#a88e6d]"
+                >
+                  Прямая HTTPS-ссылка на аудиофайл (.mp3 / .wav / .ogg)
+                </label>
+                <input
+                  id="dice-sound-url-input"
+                  type="url"
+                  value={soundUrlInput}
+                  onChange={(e) => handleDiceSoundUrlChange(e.target.value)}
+                  placeholder="https://example.com/dice-roll.mp3"
+                  data-testid="design-dice-sound-url-input"
+                  className="w-full rounded-lg border border-[#3d281a] bg-[#1b120c] px-3 py-2 text-xs text-[#faf2e4] placeholder:text-[#6f5a43] focus:outline-none focus:border-[#d4a359]"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={soundFileInputRef}
+                  type="file"
+                  accept=".mp3,.wav,.ogg,audio/mpeg,audio/wav,audio/ogg"
+                  onChange={handleDiceSoundFileUpload}
+                  data-testid="design-dice-sound-file-input"
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => soundFileInputRef.current?.click()}
+                  data-testid="design-upload-dice-sound-btn"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#523722] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#ecdcc4] transition-colors cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 text-[#d4a359]" />
+                  <span>Загрузить файл (.mp3 / .wav / .ogg)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    previewDiceRollSound(
+                      draftTheme.diceSoundUrl,
+                      draftTheme.diceAnimationDurationMs
+                    )
+                  }
+                  data-testid="design-preview-dice-sound-btn"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#5d4024] bg-[#2b1c12] hover:bg-[#3b2719] text-xs font-semibold text-[#f3d48c] transition-colors cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 text-[#e5b869]" />
+                  <span>Прослушать</span>
+                </button>
+
+                {draftTheme.diceSoundUrl && (
+                  <button
+                    type="button"
+                    onClick={handleResetDiceSound}
+                    data-testid="design-reset-dice-sound-btn"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#562925] bg-[#2a1513] hover:bg-[#3a1c19] text-xs font-semibold text-[#fca5a5] transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Сбросить на стандартный</span>
+                  </button>
+                )}
+              </div>
+
+              <p className="text-[11px] text-[#8d7458]">
+                Загружаемый файл сохраняется прямо в настройках Firestore (до 450 КБ). Для более тяжёлых файлов вставьте прямую HTTPS-ссылку.
+              </p>
+
+              {soundError && (
+                <div
+                  className="flex items-start gap-2 rounded-lg border border-[#7f1d1d] bg-[#2a1111] px-2.5 py-2 text-[11px] text-[#fca5a5]"
+                  data-testid="design-dice-sound-error"
+                >
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{soundError}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Checker placement sound customization */}
+            <div className="pt-3 border-t border-[#2d1e12] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#e6d7be] inline-flex items-center gap-1.5">
+                  <Volume2 className="w-3.5 h-3.5 text-[#d4a359]" />
+                  <span>Звук постановки фишки («щёлк» о доску)</span>
+                </span>
+                <span
+                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
+                    draftTheme.checkerSoundUrl
+                      ? 'border-[#4ade80]/50 bg-[#15311f] text-[#86efac]'
+                      : 'border-[#4a321e] bg-[#1e140d] text-[#bfa98a]'
+                  }`}
+                  data-testid="design-checker-sound-status"
+                >
+                  {draftTheme.checkerSoundUrl
+                    ? draftTheme.checkerSoundUrl.startsWith('data:audio/')
+                      ? uploadedCheckerSoundName
+                        ? `Файл: ${uploadedCheckerSoundName}`
+                        : `Загруженный файл (${Math.max(
+                            1,
+                            Math.round((draftTheme.checkerSoundUrl.length * 0.75) / 1024)
+                          )} КБ)`
+                      : 'Свой звук по URL'
+                    : 'Стандартный (щёлк дерева)'}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="checker-sound-url-input"
+                  className="block text-[11px] text-[#a88e6d]"
+                >
+                  Прямая HTTPS-ссылка на аудиофайл (.mp3 / .wav / .ogg)
+                </label>
+                <input
+                  id="checker-sound-url-input"
+                  type="url"
+                  value={checkerSoundUrlInput}
+                  onChange={(e) => handleCheckerSoundUrlChange(e.target.value)}
+                  placeholder="https://example.com/checker-clack.mp3"
+                  data-testid="design-checker-sound-url-input"
+                  className="w-full rounded-lg border border-[#3d281a] bg-[#1b120c] px-3 py-2 text-xs text-[#faf2e4] placeholder:text-[#6f5a43] focus:outline-none focus:border-[#d4a359]"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={checkerSoundFileInputRef}
+                  type="file"
+                  accept=".mp3,.wav,.ogg,audio/mpeg,audio/wav,audio/ogg"
+                  onChange={handleCheckerSoundFileUpload}
+                  data-testid="design-checker-sound-file-input"
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => checkerSoundFileInputRef.current?.click()}
+                  data-testid="design-upload-checker-sound-btn"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#523722] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#ecdcc4] transition-colors cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 text-[#d4a359]" />
+                  <span>Загрузить файл (.mp3 / .wav / .ogg)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    previewCheckerPlaceSound(draftTheme.checkerSoundUrl)
+                  }
+                  data-testid="design-preview-checker-sound-btn"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#5d4024] bg-[#2b1c12] hover:bg-[#3b2719] text-xs font-semibold text-[#f3d48c] transition-colors cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 text-[#e5b869]" />
+                  <span>Прослушать</span>
+                </button>
+
+                {draftTheme.checkerSoundUrl && (
+                  <button
+                    type="button"
+                    onClick={handleResetCheckerSound}
+                    data-testid="design-reset-checker-sound-btn"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#562925] bg-[#2a1513] hover:bg-[#3a1c19] text-xs font-semibold text-[#fca5a5] transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Сбросить на стандартный</span>
+                  </button>
+                )}
+              </div>
+
+              <p className="text-[11px] text-[#8d7458]">
+                Воспроизводится в момент приземления шашки на пункт или сброса за доску. До 200 КБ при загрузке файла либо прямая HTTPS-ссылка.
+              </p>
+
+              {checkerSoundError && (
+                <div
+                  className="flex items-start gap-2 rounded-lg border border-[#7f1d1d] bg-[#2a1111] px-2.5 py-2 text-[11px] text-[#fca5a5]"
+                  data-testid="design-checker-sound-error"
+                >
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{checkerSoundError}</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -830,6 +1560,29 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
             </div>
           </div>
 
+          {/* Interactive Animation Test Controls for Live Preview */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={handleTestCheckerMove}
+              disabled={previewCheckerAnimating}
+              data-testid="preview-test-checker-btn"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[#5a3d24] bg-[#22160e] hover:bg-[#2f1e13] disabled:opacity-50 text-xs font-semibold text-[#f3e6cf] transition-colors cursor-pointer"
+            >
+              <MoveRight className="w-3.5 h-3.5 text-[#e5b869] shrink-0" />
+              <span>Тест хода фишки</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleTestDiceRoll}
+              data-testid="preview-test-dice-btn"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[#7a5429] bg-[#2d1e12] hover:bg-[#3c2818] text-xs font-semibold text-[#f5d58e] transition-colors cursor-pointer"
+            >
+              <Dices className="w-3.5 h-3.5 text-[#e5b869] shrink-0" />
+              <span>Тест броска заров</span>
+            </button>
+          </div>
+
           <div
             style={previewEnvCssVars as React.CSSProperties}
             className="w-full rounded-xl p-2.5 sm:p-3 wood-table-bg border border-[#3e2919]/80 flex flex-col gap-2"
@@ -844,14 +1597,19 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
               moveOptionsForSelected={EMPTY_OPTIONS}
               selectedSource={null}
               isHumanTurn={false}
-              diceRolling={false}
+              diceRolling={previewDiceRolling}
+              diceRollNonce={previewDiceNonce}
               canClickBoardToRoll={false}
               onSelectSource={NOOP}
               onExecuteOption={NOOP}
               onBoardRoll={NOOP}
+              onAnimatingChange={setPreviewCheckerAnimating}
+              onCheckerLanded={() =>
+                previewCheckerPlaceSound(draftTheme.checkerSoundUrl)
+              }
             />
 
-            {/* Mini preview of surrounding panels & accent button */}
+            {/* Mini preview of surrounding panels & interactive accent button */}
             <div
               className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-[11px]"
               style={{
@@ -859,23 +1617,29 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                 borderColor: previewEnvCssVars['--app-panel-border'],
               }}
             >
-              <span className="text-[#dfd1bc] truncate">{t('turnPickChecker')}</span>
-              <span
-                className="px-2.5 py-1 rounded-md font-bold shrink-0"
+              <span className="text-[#dfd1bc] truncate">
+                Фишки: {draftTheme.checkerAnimationDurationMs} мс · Зары:{' '}
+                {draftTheme.diceAnimationDurationMs} мс
+              </span>
+              <button
+                type="button"
+                onClick={handleTestDiceRoll}
+                className="px-2.5 py-1 rounded-md font-bold shrink-0 cursor-pointer hover:brightness-110 transition-all"
                 style={{
                   backgroundColor: draftTheme.accentColor,
                   color: previewEnvCssVars['--app-accent-text'],
                 }}
               >
                 {t('boardRollBtnNormal')}
-              </span>
+              </button>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#bfa98a] font-mono-tabular">
             <span>
               {draftTheme.checkerStepPercent}% · {draftTheme.maxStackHeightPercent}% ·{' '}
-              {draftTheme.checkerSizePercent}% · H {draftTheme.boardMaxHeightPercent}%
+              {draftTheme.checkerSizePercent}% · H {draftTheme.boardMaxHeightPercent}% ·{' '}
+              Зары {draftTheme.diceSizePercent}%
             </span>
             <span
               className={
