@@ -23,6 +23,9 @@ import {
   getActiveClockSide,
   getTurnDurationSecForStake,
   normalizeStake,
+  INITIAL_WALLET_BALANCE,
+  REAL_INITIAL_WALLET_BALANCE,
+  computeInitial1000Migration,
   validateTableStake,
 } from './walletLogic';
 import { quoteDepositConversion } from './cashierLogic';
@@ -401,3 +404,40 @@ test('validateTableStake enforces free (0) or minimum 50 coins, and COIN_PACKS q
   assert.equal(starsQuote.gatewayFeeUsd, 0);
 });
 
+test('initial balance is 1000 and one-time migration only tops up balances below 1000 once', () => {
+  assert.equal(INITIAL_WALLET_BALANCE, 1000);
+  assert.equal(REAL_INITIAL_WALLET_BALANCE, 1000);
+
+  const legacyLow = computeInitial1000Migration({
+    currentBalance: 350,
+    initial1000Granted: false,
+  });
+  assert.deepEqual(legacyLow, {
+    shouldMigrate: true,
+    previousBalance: 350,
+    nextBalance: 1000,
+    delta: 650,
+  });
+
+  const legacyHigh = computeInitial1000Migration({
+    currentBalance: 1450,
+    initial1000Granted: undefined,
+  });
+  assert.deepEqual(legacyHigh, {
+    shouldMigrate: true,
+    previousBalance: 1450,
+    nextBalance: 1450,
+    delta: 0,
+  });
+
+  const alreadyMigrated = computeInitial1000Migration({
+    currentBalance: 200,
+    initial1000Granted: true,
+  });
+  assert.deepEqual(alreadyMigrated, {
+    shouldMigrate: false,
+    previousBalance: 200,
+    nextBalance: 200,
+    delta: 0,
+  });
+});

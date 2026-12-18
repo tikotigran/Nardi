@@ -30,6 +30,7 @@ import {
   RESCUE_THRESHOLD,
   calculateMatchSettlement,
   computeDailyBonusStatus,
+  computeInitial1000Migration,
   computeRescueStatus,
   formatCoins,
   formatCountdownMs,
@@ -212,7 +213,7 @@ export function createInitialBonusTx(
     pot: 0,
     rakeAmount: 0,
     balanceAfter: initialBalance,
-    description: 'Стартовый баланс игрока',
+    description: `Стартовый баланс игрока (+${initialBalance} демо-очков)`,
     createdAtMs: nowMs,
   };
 }
@@ -239,7 +240,55 @@ export function ensureLocalWalletInStorage(
 ): WalletDoc {
   const wallets = readLocalWalletMap();
   if (wallets[uid]) {
-    return wallets[uid];
+    const existing = wallets[uid];
+    const profile = loadPlayerProfile();
+    if (profile.id === uid) {
+      const plan = computeInitial1000Migration({
+        currentBalance: existing.balance,
+        initial1000Granted: profile.initial1000Granted === true,
+      });
+      if (plan.shouldMigrate) {
+        const nextWallet: WalletDoc =
+          plan.delta > 0
+            ? {
+                ...existing,
+                balance: plan.nextBalance,
+                lastRoomCode: null,
+                lastTxId: `migrate_1000_${uid}`,
+                lastAction: 'initial_1000_migration',
+                updatedAtMs: nowMs,
+              }
+            : existing;
+        if (plan.delta > 0) {
+          writeLocalWalletMap({ ...wallets, [uid]: nextWallet });
+          const txs = readLocalTxMap();
+          writeLocalTxMap(
+            appendLocalTx(txs, uid, {
+              txId: `migrate_1000_${uid}`,
+              uid,
+              type: 'initial_1000_migration',
+              amount: plan.delta,
+              signedDelta: plan.delta,
+              roomCode: null,
+              stake: 0,
+              pot: 0,
+              rakeAmount: 0,
+              balanceAfter: plan.nextBalance,
+              description: `Разовое начисление до 1 000 демо-очков (+${plan.delta})`,
+              createdAtMs: nowMs,
+            })
+          );
+        }
+        savePlayerProfile({
+          ...profile,
+          coinsBalance: plan.nextBalance,
+          initial1000Granted: true,
+          initial1000GrantedAtMs: nowMs,
+        });
+        return nextWallet;
+      }
+    }
+    return existing;
   }
   const startBal = initialBalance ?? readLocalEconomyConfig().initialBalance;
   const initial = createInitialWalletDoc(uid, nowMs, startBal);
@@ -522,9 +571,69 @@ export async function ensureWalletInitialized(
 
       if (walletSnap.exists()) {
         const existingWallet = walletSnap.data() as WalletDoc;
+        const walletBalance = Math.max(0, Math.floor(existingWallet.balance));
+
+        if (userData && userData.initial1000Granted !== true) {
+          const plan = computeInitial1000Migration({
+            currentBalance: walletBalance,
+            initial1000Granted: false,
+          });
+          const userUpdatePayload: Record<string, unknown> = {
+            coinsBalance: plan.nextBalance,
+            initial1000Granted: true,
+            initial1000GrantedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (typeof userData.coinsBalance !== 'number') {
+            userUpdatePayload.dailyBonusStreak = 0;
+            userUpdatePayload.lastDailyBonusClaimAt = null;
+            userUpdatePayload.lastRescueClaimAt = null;
+          }
+
+          if (plan.delta > 0) {
+            const migrateTxId = `migrate_1000_${uid}`;
+            const migrateTxRef = doc(db, 'wallets', uid, 'transactions', migrateTxId);
+            tx.update(walletRef, {
+              balance: plan.nextBalance,
+              lastRoomCode: null,
+              lastTxId: migrateTxId,
+              lastAction: 'initial_1000_migration',
+              updatedAt: serverTimestamp(),
+            });
+            tx.set(
+              migrateTxRef,
+              buildFirebaseTxPayload({
+                txId: migrateTxId,
+                uid,
+                type: 'initial_1000_migration',
+                amount: plan.delta,
+                signedDelta: plan.delta,
+                roomCode: null,
+                stake: 0,
+                pot: 0,
+                rakeAmount: 0,
+                balanceAfter: plan.nextBalance,
+                description: `Разовое начисление до 1 000 демо-очков (+${plan.delta})`,
+              })
+            );
+            tx.update(userRef, userUpdatePayload);
+            return {
+              ...existingWallet,
+              balance: plan.nextBalance,
+              lastRoomCode: null,
+              lastTxId: migrateTxId,
+              lastAction: 'initial_1000_migration',
+              updatedAtMs: Date.now(),
+            };
+          }
+
+          tx.update(userRef, userUpdatePayload);
+          return existingWallet;
+        }
+
         if (userData && typeof userData.coinsBalance !== 'number') {
           tx.update(userRef, {
-            coinsBalance: Math.max(0, Math.floor(existingWallet.balance)),
+            coinsBalance: walletBalance,
             dailyBonusStreak: 0,
             lastDailyBonusClaimAt: null,
             lastRescueClaimAt: null,
@@ -533,10 +642,10 @@ export async function ensureWalletInitialized(
         } else if (
           userData &&
           typeof userData.coinsBalance === 'number' &&
-          Math.floor(userData.coinsBalance) !== Math.floor(existingWallet.balance)
+          Math.floor(userData.coinsBalance) !== walletBalance
         ) {
           tx.update(userRef, {
-            coinsBalance: Math.max(0, Math.floor(existingWallet.balance)),
+            coinsBalance: walletBalance,
             updatedAt: serverTimestamp(),
           });
         }
@@ -565,14 +674,27 @@ export async function ensureWalletInitialized(
         pot: 0,
         rakeAmount: 0,
         balanceAfter: startBalance,
-        description: 'Стартовый баланс игрока (+500 очков)',
+        description: 'Стартовый баланс игрока (+1 000 демо-очков)',
       });
 
       tx.set(walletRef, walletPayload);
       tx.set(txRef, txPayload);
 
       if (userData) {
-        if (typeof userData.coinsBalance !== 'number') {
+        if (userData.initial1000Granted !== true) {
+          const userUpdatePayload: Record<string, unknown> = {
+            coinsBalance: startBalance,
+            initial1000Granted: true,
+            initial1000GrantedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (typeof userData.coinsBalance !== 'number') {
+            userUpdatePayload.dailyBonusStreak = 0;
+            userUpdatePayload.lastDailyBonusClaimAt = null;
+            userUpdatePayload.lastRescueClaimAt = null;
+          }
+          tx.update(userRef, userUpdatePayload);
+        } else if (typeof userData.coinsBalance !== 'number') {
           tx.update(userRef, {
             coinsBalance: startBalance,
             dailyBonusStreak: 0,

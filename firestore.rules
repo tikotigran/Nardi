@@ -248,7 +248,7 @@ service cloud.firestore {
           'uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar', 'rating', 'stats',
           'gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak', 'modeStats',
           'lastRatedRoomCode', 'lastRatedMatchKey',
-          'coinsBalance', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt',
+          'coinsBalance', 'initial1000Granted', 'initial1000GrantedAt', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt',
           'isBanned', 'bannedReason', 'bannedAt', 'lastLoginAt', 'createdAt', 'updatedAt'
         ])
         && data.uid == userId
@@ -268,6 +268,8 @@ service cloud.firestore {
         && (!('lastRatedRoomCode' in data) || data.lastRatedRoomCode == null || isValidRoomCode(data.lastRatedRoomCode))
         && (!('lastRatedMatchKey' in data) || data.lastRatedMatchKey == null || isValidId(data.lastRatedMatchKey))
         && (!('coinsBalance' in data) || (data.coinsBalance is int && data.coinsBalance >= 0))
+        && (!('initial1000Granted' in data) || data.initial1000Granted is bool)
+        && (!('initial1000GrantedAt' in data) || data.initial1000GrantedAt == null || data.initial1000GrantedAt is timestamp)
         && (!('dailyBonusStreak' in data) || (data.dailyBonusStreak is int && data.dailyBonusStreak >= 0 && data.dailyBonusStreak <= 7))
         && (!('lastDailyBonusClaimAt' in data) || data.lastDailyBonusClaimAt == null || data.lastDailyBonusClaimAt is timestamp)
         && (!('lastRescueClaimAt' in data) || data.lastRescueClaimAt == null || data.lastRescueClaimAt is timestamp)
@@ -284,7 +286,7 @@ service cloud.firestore {
         && data.frozen is int
         && data.frozen >= 0
         && data.lastAction in [
-          'init', 'daily_bonus', 'rescue_refill', 'stake_lock_host', 'stake_lock_guest', 'stake_refund',
+          'init', 'initial_1000_migration', 'daily_bonus', 'rescue_refill', 'stake_lock_host', 'stake_lock_guest', 'stake_refund',
           'settle_win', 'settle_loss', 'admin_adjustment',
           'deposit_confirm', 'withdraw_hold', 'withdraw_paid', 'withdraw_refund'
         ]
@@ -299,7 +301,7 @@ service cloud.firestore {
         && data.txId == txId
         && data.uid == userId
         && data.type in [
-          'initial_bonus', 'daily_bonus', 'rescue_refill', 'stake_lock', 'stake_refund', 'win', 'loss', 'rake',
+          'initial_bonus', 'initial_1000_migration', 'daily_bonus', 'rescue_refill', 'stake_lock', 'stake_refund', 'win', 'loss', 'rake',
           'admin_adjustment', 'deposit_confirm', 'withdraw_hold', 'withdraw_paid', 'withdraw_refund'
         ]
         && data.amount is int
@@ -481,6 +483,69 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
     }
 
+    function isValidWalletInitial1000MigrationUpdate(userId) {
+      let userBefore = get(/databases/$(database)/documents/users/$(userId)).data;
+      let userAfter = getAfter(/databases/$(database)/documents/users/$(userId)).data;
+      return request.auth.uid == userId
+        && exists(/databases/$(database)/documents/users/$(userId))
+        && (!('initial1000Granted' in userBefore) || userBefore.initial1000Granted != true)
+        && incoming().lastAction == 'initial_1000_migration'
+        && incoming().lastRoomCode == null
+        && incoming().lastTxId == ('migrate_1000_' + userId)
+        && incoming().frozen == existing().frozen
+        && existing().balance < 1000
+        && incoming().balance == 1000
+        && userAfter.coinsBalance == 1000
+        && userAfter.initial1000Granted == true
+        && userAfter.initial1000GrantedAt == request.time
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidUserInitial1000Migration(userId) {
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      return request.auth.uid == userId
+        && (!('initial1000Granted' in existing()) || existing().initial1000Granted != true)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'coinsBalance', 'initial1000Granted', 'initial1000GrantedAt',
+          'dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt', 'updatedAt'
+        ])
+        && incoming().initial1000Granted == true
+        && incoming().initial1000GrantedAt == request.time
+        && (
+          !incoming().diff(existing()).affectedKeys().hasAny(['dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt'])
+          || (
+            !('coinsBalance' in existing())
+            && incoming().dailyBonusStreak == 0
+            && incoming().lastDailyBonusClaimAt == null
+            && incoming().lastRescueClaimAt == null
+          )
+        )
+        && (
+          (
+            !exists(/databases/$(database)/documents/wallets/$(userId))
+            && walletAfter.lastAction == 'init'
+            && walletAfter.updatedAt == request.time
+            && walletAfter.balance == 1000
+            && incoming().coinsBalance == 1000
+          )
+          || (
+            exists(/databases/$(database)/documents/wallets/$(userId))
+            && get(/databases/$(database)/documents/wallets/$(userId)).data.balance < 1000
+            && walletAfter.lastAction == 'initial_1000_migration'
+            && walletAfter.lastTxId == ('migrate_1000_' + userId)
+            && walletAfter.updatedAt == request.time
+            && walletAfter.balance == 1000
+            && incoming().coinsBalance == 1000
+            && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(walletAfter.lastTxId))
+          )
+          || (
+            exists(/databases/$(database)/documents/wallets/$(userId))
+            && get(/databases/$(database)/documents/wallets/$(userId)).data.balance >= 1000
+            && incoming().coinsBalance == get(/databases/$(database)/documents/wallets/$(userId)).data.balance
+          )
+        );
+    }
+
     function isValidUserLegacyEconomyInit(userId) {
       let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
       return request.auth.uid == userId
@@ -586,34 +651,56 @@ service cloud.firestore {
         && next.bestWinStreak == nextBest;
     }
 
+    function didUserWinOnlineMatch(room, userId) {
+      let userSide = userId == room.hostUid
+        ? room.hostSide
+        : (room.hostSide == 'white' ? 'black' : 'white');
+      return ('payoutWinnerUid' in room && room.payoutWinnerUid is string)
+        ? (room.payoutWinnerUid == userId)
+        : (userSide == 'white' ? (room.scores.white >= room.scores.black) : (room.scores.black > room.scores.white));
+    }
+
+    function expectedOnlineMatchRating(prevRating, won) {
+      let rawNext = prevRating + (won ? 20 : -15);
+      return rawNext < 0 ? 0 : (rawNext > 10000 ? 10000 : rawNext);
+    }
+
+    function isValidOnlineMatchStatsDelta(prev, next, room, won) {
+      let prevStreak = existingUserStat(prev, 'currentWinStreak', 'currentStreak');
+      let prevBest = existingUserStat(prev, 'bestWinStreak', 'bestStreak');
+      let expectedStreak = won ? (prevStreak + 1) : 0;
+      let expectedBest = expectedStreak > prevBest ? expectedStreak : prevBest;
+      let expectedMars = prev.stats.marsWins + ((won && 'lastRoundResult' in room && room.lastRoundResult is map && 'rank' in room.lastRoundResult && room.lastRoundResult.rank == 'mars') ? 1 : 0);
+      return next.gamesPlayed == existingUserStat(prev, 'gamesPlayed', 'matchesPlayed') + 1
+        && next.wins == existingUserStat(prev, 'wins', 'wins') + (won ? 1 : 0)
+        && next.losses == existingUserStat(prev, 'losses', 'losses') + (won ? 0 : 1)
+        && next.currentWinStreak == expectedStreak
+        && next.bestWinStreak == expectedBest
+        && next.stats.matchesPlayed == next.gamesPlayed
+        && next.stats.wins == next.wins
+        && next.stats.losses == next.losses
+        && next.stats.currentStreak == next.currentWinStreak
+        && next.stats.bestStreak == next.bestWinStreak
+        && next.stats.marsWins == expectedMars;
+    }
+
+    function isValidOnlineMatchModeStatsDelta(prev, nextModeStats, mode, won) {
+      let otherMode = mode == 'short' ? 'long' : 'short';
+      return isValidPlayerModeStats(nextModeStats)
+        && isModeEntryIncremented(existingModeEntry(prev, mode), nextModeStats[mode], won)
+        && nextModeStats[otherMode] == existingModeEntry(prev, otherMode);
+    }
+
     function isValidUserOnlineMatchResultUpdate(userId) {
       let roomCode = incoming().lastRatedRoomCode;
       let matchKey = incoming().lastRatedMatchKey;
       let room = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
-      let userSide = userId == room.hostUid
-        ? room.hostSide
-        : (room.hostSide == 'white' ? 'black' : 'white');
-      let won = ('payoutWinnerUid' in room && room.payoutWinnerUid is string)
-        ? (room.payoutWinnerUid == userId)
-        : (userSide == 'white' ? (room.scores.white >= room.scores.black) : (room.scores.black > room.scores.white));
-      let rawNextRating = existing().rating + (won ? 20 : -15);
-      let expectedRating = rawNextRating < 0 ? 0 : (rawNextRating > 10000 ? 10000 : rawNextRating);
-      let prevGames = existingUserStat(existing(), 'gamesPlayed', 'matchesPlayed');
-      let prevWins = existingUserStat(existing(), 'wins', 'wins');
-      let prevLosses = existingUserStat(existing(), 'losses', 'losses');
-      let prevStreak = existingUserStat(existing(), 'currentWinStreak', 'currentStreak');
-      let prevBest = existingUserStat(existing(), 'bestWinStreak', 'bestStreak');
-      let expectedStreak = won ? (prevStreak + 1) : 0;
-      let expectedBest = expectedStreak > prevBest ? expectedStreak : prevBest;
-      let expectedMars = existing().stats.marsWins + ((won && 'lastRoundResult' in room && room.lastRoundResult is map && 'rank' in room.lastRoundResult && room.lastRoundResult.rank == 'mars') ? 1 : 0);
-      let otherMode = room.mode == 'short' ? 'long' : 'short';
-      let prevActiveMode = existingModeEntry(existing(), room.mode);
-      let prevOtherMode = existingModeEntry(existing(), otherMode);
+      let won = didUserWinOnlineMatch(room, userId);
       return request.auth.uid == userId
         && isValidRoomCode(roomCode)
         && isValidId(matchKey)
-        && matchKey == (roomCode + '_' + string(room.roundNumber))
         && exists(/databases/$(database)/documents/rooms/$(roomCode))
+        && matchKey == (roomCode + '_' + string(room.roundNumber))
         && room.status == 'match_over'
         && room.guestUid != null
         && (userId == room.hostUid || userId == room.guestUid)
@@ -624,21 +711,9 @@ service cloud.firestore {
           'rating', 'gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak',
           'stats', 'modeStats', 'lastRatedRoomCode', 'lastRatedMatchKey', 'updatedAt'
         ])
-        && incoming().rating == expectedRating
-        && incoming().gamesPlayed == prevGames + 1
-        && incoming().wins == prevWins + (won ? 1 : 0)
-        && incoming().losses == prevLosses + (won ? 0 : 1)
-        && incoming().currentWinStreak == expectedStreak
-        && incoming().bestWinStreak == expectedBest
-        && incoming().stats.matchesPlayed == incoming().gamesPlayed
-        && incoming().stats.wins == incoming().wins
-        && incoming().stats.losses == incoming().losses
-        && incoming().stats.currentStreak == incoming().currentWinStreak
-        && incoming().stats.bestStreak == incoming().bestWinStreak
-        && incoming().stats.marsWins == expectedMars
-        && isValidPlayerModeStats(incoming().modeStats)
-        && isModeEntryIncremented(prevActiveMode, incoming().modeStats[room.mode], won)
-        && incoming().modeStats[otherMode] == prevOtherMode;
+        && incoming().rating == expectedOnlineMatchRating(existing().rating, won)
+        && isValidOnlineMatchStatsDelta(existing(), incoming(), room, won)
+        && isValidOnlineMatchModeStatsDelta(existing(), incoming().modeStats, room.mode, won);
     }
 
     function isValidWalletDepositConfirmUpdate(userId) {
@@ -988,9 +1063,28 @@ service cloud.firestore {
             && walletAfter.lastAction == 'init'
             && walletAfter.lastTxId == txId
             && incoming().roomCode == null
-            && incoming().amount == 500
-            && incoming().signedDelta == 500
-            && incoming().balanceAfter == 500
+            && incoming().amount == 1000
+            && incoming().signedDelta == 1000
+            && incoming().balanceAfter == 1000
+            && incoming().stake == 0
+            && incoming().pot == 0
+            && incoming().rakeAmount == 0
+          )
+          || (
+            request.auth.uid == userId
+            && incoming().type == 'initial_1000_migration'
+            && txId == ('migrate_1000_' + userId)
+            && exists(/databases/$(database)/documents/wallets/$(userId))
+            && get(/databases/$(database)/documents/wallets/$(userId)).data.balance < 1000
+            && walletAfter.lastAction == 'initial_1000_migration'
+            && walletAfter.lastTxId == txId
+            && walletAfter.balance == 1000
+            && getAfter(/databases/$(database)/documents/users/$(userId)).data.initial1000Granted == true
+            && getAfter(/databases/$(database)/documents/users/$(userId)).data.initial1000GrantedAt == request.time
+            && incoming().roomCode == null
+            && incoming().amount == (1000 - get(/databases/$(database)/documents/wallets/$(userId)).data.balance)
+            && incoming().signedDelta == incoming().amount
+            && incoming().balanceAfter == 1000
             && incoming().stake == 0
             && incoming().pot == 0
             && incoming().rakeAmount == 0
@@ -1160,7 +1254,9 @@ service cloud.firestore {
         && (!('modeStats' in incoming()) || isValidInitialModeStats(incoming().modeStats))
         && (!('lastRatedRoomCode' in incoming()) || incoming().lastRatedRoomCode == null)
         && (!('lastRatedMatchKey' in incoming()) || incoming().lastRatedMatchKey == null)
-        && (!('coinsBalance' in incoming()) || incoming().coinsBalance == 500)
+        && (!('coinsBalance' in incoming()) || incoming().coinsBalance == 1000)
+        && (!('initial1000Granted' in incoming()) || incoming().initial1000Granted == true)
+        && (!('initial1000GrantedAt' in incoming()) || incoming().initial1000GrantedAt == request.time)
         && (!('dailyBonusStreak' in incoming()) || incoming().dailyBonusStreak == 0)
         && (!('lastDailyBonusClaimAt' in incoming()) || incoming().lastDailyBonusClaimAt == null)
         && (!('lastRescueClaimAt' in incoming()) || incoming().lastRescueClaimAt == null)
@@ -1190,6 +1286,7 @@ service cloud.firestore {
             && !('id' in incoming())
           )
           || isValidUserLegacyEconomyInit(userId)
+          || isValidUserInitial1000Migration(userId)
           || isValidUserDailyBonusClaim(userId)
           || isValidUserRescueRefillClaim(userId)
           || isValidUserCoinsSyncFromWallet(userId)
@@ -1241,7 +1338,7 @@ service cloud.firestore {
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidWalletDoc(incoming(), userId)
-        && incoming().balance == 500
+        && incoming().balance == 1000
         && incoming().frozen == 0
         && incoming().lastAction == 'init'
         && incoming().lastRoomCode == null
@@ -1260,6 +1357,7 @@ service cloud.firestore {
         && (
           isValidWalletDailyBonusUpdate(userId)
           || isValidWalletRescueRefillUpdate(userId)
+          || isValidWalletInitial1000MigrationUpdate(userId)
           || isValidWalletHostLockUpdate(userId)
           || isValidWalletGuestLockUpdate(userId)
           || isValidWalletRefundUpdate(userId)

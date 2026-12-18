@@ -6,6 +6,10 @@ import {
   createEmptyPlayerModeStats,
   sanitizePlayerModeStats,
 } from './playerStatsLogic';
+import {
+  INITIAL_WALLET_BALANCE,
+  computeInitial1000Migration,
+} from './walletLogic';
 
 const PROFILE_STORAGE_KEY = 'narde_player_profile_v1';
 
@@ -43,7 +47,9 @@ export function createDefaultProfile(): PlayerProfile {
     modeStats: createEmptyPlayerModeStats(),
     lastRatedRoomCode: null,
     lastRatedMatchKey: null,
-    coinsBalance: 500,
+    coinsBalance: INITIAL_WALLET_BALANCE,
+    initial1000Granted: true,
+    initial1000GrantedAtMs: Date.now(),
     dailyBonusStreak: 0,
     lastDailyBonusClaimAtMs: null,
     lastRescueClaimAtMs: null,
@@ -115,10 +121,24 @@ export function loadPlayerProfile(): PlayerProfile {
         typeof parsed.lastRatedRoomCode === 'string' ? parsed.lastRatedRoomCode : null,
       lastRatedMatchKey:
         typeof parsed.lastRatedMatchKey === 'string' ? parsed.lastRatedMatchKey : null,
-      coinsBalance:
-        typeof parsed.coinsBalance === 'number' && Number.isFinite(parsed.coinsBalance)
-          ? Math.max(0, Math.floor(parsed.coinsBalance))
-          : 500,
+      coinsBalance: (() => {
+        const rawBal =
+          typeof parsed.coinsBalance === 'number' && Number.isFinite(parsed.coinsBalance)
+            ? Math.max(0, Math.floor(parsed.coinsBalance))
+            : INITIAL_WALLET_BALANCE;
+        const plan = computeInitial1000Migration({
+          currentBalance: rawBal,
+          initial1000Granted: parsed.initial1000Granted === true,
+        });
+        return plan.nextBalance;
+      })(),
+      initial1000Granted: true,
+      initial1000GrantedAtMs:
+        typeof parsed.initial1000GrantedAtMs === 'number' &&
+        Number.isFinite(parsed.initial1000GrantedAtMs) &&
+        parsed.initial1000GrantedAtMs > 0
+          ? parsed.initial1000GrantedAtMs
+          : Date.now(),
       dailyBonusStreak:
         typeof parsed.dailyBonusStreak === 'number' && Number.isFinite(parsed.dailyBonusStreak)
           ? Math.max(0, Math.min(7, Math.floor(parsed.dailyBonusStreak)))

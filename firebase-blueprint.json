@@ -86,6 +86,8 @@
         "lastRatedRoomCode": { "type": "string", "maxLength": 16 },
         "lastRatedMatchKey": { "type": "string", "maxLength": 128 },
         "coinsBalance": { "type": "integer" },
+        "initial1000Granted": { "type": "boolean" },
+        "initial1000GrantedAt": { "type": "string", "format": "date-time" },
         "dailyBonusStreak": { "type": "integer" },
         "lastDailyBonusClaimAt": { "type": "string", "format": "date-time" },
         "lastRescueClaimAt": { "type": "string", "format": "date-time" },
@@ -117,7 +119,7 @@
     },
     "Wallet": {
       "title": "Wallet",
-      "description": "Club coins wallet balance and escrowed stake state for a registered player (initialized at 500 coins for new accounts, kept synchronized with users/{uid}.coinsBalance).",
+      "description": "Club coins wallet balance and escrowed stake state for a registered player (initialized at 1000 demo coins for new accounts, kept synchronized with users/{uid}.coinsBalance).",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -130,6 +132,7 @@
           "type": "string",
           "enum": [
             "init",
+            "initial_1000_migration",
             "daily_bonus",
             "rescue_refill",
             "stake_lock_host",
@@ -160,6 +163,7 @@
           "type": "string",
           "enum": [
             "initial_bonus",
+            "initial_1000_migration",
             "daily_bonus",
             "rescue_refill",
             "stake_lock",

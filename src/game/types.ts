@@ -64,6 +64,8 @@ export interface PlayerProfile {
   lastRatedRoomCode?: string | null;
   lastRatedMatchKey?: string | null;
   coinsBalance?: number;
+  initial1000Granted?: boolean;
+  initial1000GrantedAtMs?: number | null;
   dailyBonusStreak?: number;
   lastDailyBonusClaimAtMs?: number | null;
   lastRescueClaimAtMs?: number | null;
@@ -196,6 +198,7 @@ export type MatchWinReason = 'board_win' | 'surrender' | 'timeout' | null;
 
 export type WalletTransactionType =
   | 'initial_bonus'
+  | 'initial_1000_migration'
   | 'daily_bonus'
   | 'rescue_refill'
   | 'faucet'
@@ -212,6 +215,7 @@ export type WalletTransactionType =
 
 export type WalletLastAction =
   | 'init'
+  | 'initial_1000_migration'
   | 'daily_bonus'
   | 'rescue_refill'
   | 'faucet'

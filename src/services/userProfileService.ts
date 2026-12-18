@@ -30,6 +30,7 @@ import {
   TelegramUserContext,
   buildTelegramProfileSeed,
 } from './telegramAuth';
+import { REAL_INITIAL_WALLET_BALANCE } from './walletLogic';
 
 interface FirestoreUserDoc {
   uid: string;
@@ -51,6 +52,8 @@ interface FirestoreUserDoc {
   isBanned?: boolean;
   bannedReason?: string | null;
   coinsBalance?: number;
+  initial1000Granted?: boolean;
+  initial1000GrantedAt?: { toMillis?: () => number } | null;
   dailyBonusStreak?: number;
   lastDailyBonusClaimAt?: { toMillis?: () => number } | null;
   lastRescueClaimAt?: { toMillis?: () => number } | null;
@@ -209,6 +212,10 @@ export async function fetchCloudUserProfile(
       typeof data.coinsBalance === 'number' && Number.isFinite(data.coinsBalance)
         ? Math.max(0, Math.floor(data.coinsBalance))
         : undefined,
+    initial1000Granted: data.initial1000Granted === true,
+    initial1000GrantedAtMs: data.initial1000GrantedAt?.toMillis
+      ? data.initial1000GrantedAt.toMillis()
+      : null,
     dailyBonusStreak:
       typeof data.dailyBonusStreak === 'number' && Number.isFinite(data.dailyBonusStreak)
         ? Math.max(0, Math.min(7, Math.floor(data.dailyBonusStreak)))
@@ -279,7 +286,9 @@ export async function saveCloudUserProfile(
         modeStats: createEmptyPlayerModeStats(),
         lastRatedRoomCode: null,
         lastRatedMatchKey: null,
-        coinsBalance: 500,
+        coinsBalance: REAL_INITIAL_WALLET_BALANCE,
+        initial1000Granted: true,
+        initial1000GrantedAt: serverTimestamp(),
         dailyBonusStreak: 0,
         lastDailyBonusClaimAt: null,
         lastRescueClaimAt: null,
@@ -382,7 +391,11 @@ export async function saveCloudUserProfile(
         ? Math.max(0, Math.floor(existingData.coinsBalance))
         : exists
         ? profile.coinsBalance
-        : 500,
+        : REAL_INITIAL_WALLET_BALANCE,
+    initial1000Granted: exists ? existingData?.initial1000Granted === true : true,
+    initial1000GrantedAtMs: existingData?.initial1000GrantedAt?.toMillis
+      ? existingData.initial1000GrantedAt.toMillis()
+      : null,
     dailyBonusStreak:
       exists && typeof existingData?.dailyBonusStreak === 'number'
         ? Math.max(0, Math.min(7, Math.floor(existingData.dailyBonusStreak)))

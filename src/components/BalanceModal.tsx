@@ -133,7 +133,7 @@ export const BalanceModal: React.FC<BalanceModalProps> = ({
           <div className="mt-3 flex items-start gap-2 rounded-lg border border-[#4a311e]/80 bg-[#21150e]/80 px-3 py-2 text-[11px] text-[#cbb697]">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d4a359]" />
             <span>
-              Очки предназначены только для игры и ставок внутри клуба. Вывод в реальные деньги отсутствует.
+              Очки — это условные единицы (демо-очки) только для игры и ставок внутри клуба. Вывод в реальные деньги отсутствует.
             </span>
           </div>
         </div>

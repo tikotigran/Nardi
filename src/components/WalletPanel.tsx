@@ -87,6 +87,12 @@ function getTxMeta(
         accentClass: 'text-[#e5b869] bg-[#2a1d11] border-[#5b3f25]',
         Icon: Gift,
       };
+    case 'initial_1000_migration':
+      return {
+        label: 'Дотягивание до 1 000 демо-очков',
+        accentClass: 'text-[#f3ce83] bg-[#2a1d11] border-[#6e4c26]',
+        Icon: Gift,
+      };
     case 'faucet':
       return {
         label: t('txFaucet'),

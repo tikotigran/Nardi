@@ -1,12 +1,49 @@
 import { GameState, Player } from '../game/types';
 
-export const INITIAL_WALLET_BALANCE = 500;
-export const REAL_INITIAL_WALLET_BALANCE = 500;
+export const INITIAL_WALLET_BALANCE = 1000;
+export const REAL_INITIAL_WALLET_BALANCE = 1000;
+export const INITIAL_1000_TARGET = 1000;
 export const MIN_TABLE_STAKE = 50;
 export const FAUCET_THRESHOLD = 50;
 export const FAUCET_AMOUNT = 100;
 export const RESCUE_THRESHOLD = 50;
 export const RESCUE_AMOUNT = 100;
+
+export interface Initial1000MigrationPlan {
+  shouldMigrate: boolean;
+  previousBalance: number;
+  nextBalance: number;
+  delta: number;
+}
+
+/**
+ * Computes the one-time balance top-up to 1 000 demo coins for existing players
+ * whose profile does not yet have initial1000Granted === true.
+ */
+export function computeInitial1000Migration(params: {
+  currentBalance: number;
+  initial1000Granted?: boolean | null;
+}): Initial1000MigrationPlan {
+  const safeBalance = Math.max(
+    0,
+    Math.floor(Number.isFinite(params.currentBalance) ? params.currentBalance : 0)
+  );
+  if (params.initial1000Granted === true) {
+    return {
+      shouldMigrate: false,
+      previousBalance: safeBalance,
+      nextBalance: safeBalance,
+      delta: 0,
+    };
+  }
+  const nextBalance = Math.max(safeBalance, INITIAL_1000_TARGET);
+  return {
+    shouldMigrate: true,
+    previousBalance: safeBalance,
+    nextBalance,
+    delta: nextBalance - safeBalance,
+  };
+}
 export const RESCUE_INTERVAL_MS = 4 * 60 * 60 * 1000;
 export const DAILY_BONUS_REWARDS = [100, 100, 100, 100, 100, 150, 200] as const;
 export const DAILY_BONUS_COOLDOWN_MS = 24 * 60 * 60 * 1000;
