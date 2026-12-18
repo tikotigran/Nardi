@@ -1,5 +1,11 @@
-import { PlayerAvatar, PlayerProfile, PresetAvatarId } from '../game/types';
+import { GameMode, PlayerAvatar, PlayerProfile, PresetAvatarId } from '../game/types';
 import { isSupportedLanguage } from '../i18n/i18nLogic';
+import {
+  DEFAULT_PLAYER_RATING,
+  computeNextOnlineMatchStats,
+  createEmptyPlayerModeStats,
+  sanitizePlayerModeStats,
+} from './playerStatsLogic';
 
 const PROFILE_STORAGE_KEY = 'narde_player_profile_v1';
 
@@ -20,7 +26,7 @@ export function createDefaultProfile(): PlayerProfile {
     name: 'Игрок',
     country: '',
     avatar: { type: 'preset', id: 'crown' },
-    rating: 1200,
+    rating: DEFAULT_PLAYER_RATING,
     stats: {
       matchesPlayed: 0,
       wins: 0,
@@ -29,6 +35,18 @@ export function createDefaultProfile(): PlayerProfile {
       currentStreak: 0,
       bestStreak: 0,
     },
+    gamesPlayed: 0,
+    wins: 0,
+    losses: 0,
+    currentWinStreak: 0,
+    bestWinStreak: 0,
+    modeStats: createEmptyPlayerModeStats(),
+    lastRatedRoomCode: null,
+    lastRatedMatchKey: null,
+    coinsBalance: 500,
+    dailyBonusStreak: 0,
+    lastDailyBonusClaimAtMs: null,
+    lastRescueClaimAtMs: null,
   };
 }
 
@@ -45,6 +63,14 @@ export function loadPlayerProfile(): PlayerProfile {
     }
     const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
     const defaults = createDefaultProfile();
+    const stats = {
+      matchesPlayed: parsed.stats?.matchesPlayed ?? 0,
+      wins: parsed.stats?.wins ?? 0,
+      losses: parsed.stats?.losses ?? 0,
+      marsWins: parsed.stats?.marsWins ?? 0,
+      currentStreak: parsed.stats?.currentStreak ?? 0,
+      bestStreak: parsed.stats?.bestStreak ?? 0,
+    };
     return {
       id: typeof parsed.id === 'string' && parsed.id ? parsed.id : defaults.id,
       name:
@@ -59,15 +85,56 @@ export function loadPlayerProfile(): PlayerProfile {
         ? parsed.preferredLanguage
         : undefined,
       avatar: isValidAvatar(parsed.avatar) ? parsed.avatar : defaults.avatar,
-      rating: typeof parsed.rating === 'number' ? parsed.rating : 1200,
-      stats: {
-        matchesPlayed: parsed.stats?.matchesPlayed ?? 0,
-        wins: parsed.stats?.wins ?? 0,
-        losses: parsed.stats?.losses ?? 0,
-        marsWins: parsed.stats?.marsWins ?? 0,
-        currentStreak: parsed.stats?.currentStreak ?? 0,
-        bestStreak: parsed.stats?.bestStreak ?? 0,
-      },
+      rating:
+        typeof parsed.rating === 'number' && Number.isFinite(parsed.rating)
+          ? Math.max(0, Math.min(10000, Math.round(parsed.rating)))
+          : DEFAULT_PLAYER_RATING,
+      stats,
+      gamesPlayed:
+        typeof parsed.gamesPlayed === 'number' && Number.isFinite(parsed.gamesPlayed)
+          ? Math.max(0, Math.floor(parsed.gamesPlayed))
+          : stats.matchesPlayed,
+      wins:
+        typeof parsed.wins === 'number' && Number.isFinite(parsed.wins)
+          ? Math.max(0, Math.floor(parsed.wins))
+          : stats.wins,
+      losses:
+        typeof parsed.losses === 'number' && Number.isFinite(parsed.losses)
+          ? Math.max(0, Math.floor(parsed.losses))
+          : stats.losses,
+      currentWinStreak:
+        typeof parsed.currentWinStreak === 'number' && Number.isFinite(parsed.currentWinStreak)
+          ? Math.max(0, Math.floor(parsed.currentWinStreak))
+          : stats.currentStreak,
+      bestWinStreak:
+        typeof parsed.bestWinStreak === 'number' && Number.isFinite(parsed.bestWinStreak)
+          ? Math.max(0, Math.floor(parsed.bestWinStreak))
+          : stats.bestStreak,
+      modeStats: sanitizePlayerModeStats(parsed.modeStats),
+      lastRatedRoomCode:
+        typeof parsed.lastRatedRoomCode === 'string' ? parsed.lastRatedRoomCode : null,
+      lastRatedMatchKey:
+        typeof parsed.lastRatedMatchKey === 'string' ? parsed.lastRatedMatchKey : null,
+      coinsBalance:
+        typeof parsed.coinsBalance === 'number' && Number.isFinite(parsed.coinsBalance)
+          ? Math.max(0, Math.floor(parsed.coinsBalance))
+          : 500,
+      dailyBonusStreak:
+        typeof parsed.dailyBonusStreak === 'number' && Number.isFinite(parsed.dailyBonusStreak)
+          ? Math.max(0, Math.min(7, Math.floor(parsed.dailyBonusStreak)))
+          : 0,
+      lastDailyBonusClaimAtMs:
+        typeof parsed.lastDailyBonusClaimAtMs === 'number' &&
+        Number.isFinite(parsed.lastDailyBonusClaimAtMs) &&
+        parsed.lastDailyBonusClaimAtMs > 0
+          ? parsed.lastDailyBonusClaimAtMs
+          : null,
+      lastRescueClaimAtMs:
+        typeof parsed.lastRescueClaimAtMs === 'number' &&
+        Number.isFinite(parsed.lastRescueClaimAtMs) &&
+        parsed.lastRescueClaimAtMs > 0
+          ? parsed.lastRescueClaimAtMs
+          : null,
     };
   } catch {
     return createDefaultProfile();
@@ -100,27 +167,45 @@ export function savePlayerProfile(profile: PlayerProfile): void {
 
 export function recordMatchOutcome(
   profile: PlayerProfile,
-  outcome: { won: boolean; wonByMars: boolean }
+  outcome: {
+    won: boolean;
+    wonByMars: boolean;
+    mode?: GameMode;
+    isOnline?: boolean;
+  }
 ): PlayerProfile {
-  const nextStreak = outcome.won ? profile.stats.currentStreak + 1 : 0;
-  const nextRating = Math.max(
-    800,
-    profile.rating + (outcome.won ? 18 : -14)
-  );
+  if (outcome.isOnline === false) {
+    return profile;
+  }
 
-  const updated: PlayerProfile = {
-    ...profile,
-    rating: nextRating,
+  const computed = computeNextOnlineMatchStats({
+    rating: profile.rating,
+    gamesPlayed: profile.gamesPlayed ?? profile.stats.matchesPlayed,
+    wins: profile.wins ?? profile.stats.wins,
+    losses: profile.losses ?? profile.stats.losses,
+    currentWinStreak: profile.currentWinStreak ?? profile.stats.currentStreak,
+    bestWinStreak: profile.bestWinStreak ?? profile.stats.bestStreak,
     stats: {
-      matchesPlayed: profile.stats.matchesPlayed + 1,
-      wins: profile.stats.wins + (outcome.won ? 1 : 0),
-      losses: profile.stats.losses + (outcome.won ? 0 : 1),
+      ...profile.stats,
       marsWins:
         profile.stats.marsWins +
         (outcome.won && outcome.wonByMars ? 1 : 0),
-      currentStreak: nextStreak,
-      bestStreak: Math.max(profile.stats.bestStreak, nextStreak),
     },
+    modeStats: sanitizePlayerModeStats(profile.modeStats),
+    mode: outcome.mode ?? 'short',
+    won: outcome.won,
+  });
+
+  const updated: PlayerProfile = {
+    ...profile,
+    rating: computed.rating,
+    gamesPlayed: computed.gamesPlayed,
+    wins: computed.wins,
+    losses: computed.losses,
+    currentWinStreak: computed.currentWinStreak,
+    bestWinStreak: computed.bestWinStreak,
+    stats: computed.stats,
+    modeStats: computed.modeStats,
   };
 
   savePlayerProfile(updated);

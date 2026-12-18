@@ -54,6 +54,7 @@ import {
   formatCoins,
   getTurnDurationSecForStake,
   normalizeStake,
+  validateTableStake,
 } from './walletLogic';
 import { ensureWalletInitialized } from './walletService';
 
@@ -534,6 +535,10 @@ export async function createOnlineRoom(params: {
   customCode?: string;
 }): Promise<FirestoreRoomDoc> {
   const requestedStake = normalizeStake(params.stake ?? 0);
+  const stakeError = validateTableStake(requestedStake);
+  if (stakeError) {
+    throw new Error(stakeError);
+  }
   let resolvedRakePercent = params.rakePercent;
   if (requestedStake > 0 && resolvedRakePercent === undefined) {
     try {
@@ -579,12 +584,16 @@ export async function createOnlineRoom(params: {
 
   await ensureWalletInitialized('firebase', params.hostUid);
   const walletRef = doc(db, 'wallets', params.hostUid);
+  const userRef = doc(db, 'users', params.hostUid);
   const lockTxId = `${docPayload.roomCode}_lock_host`;
   const lockTxRef = doc(db, 'wallets', params.hostUid, 'transactions', lockTxId);
 
   try {
     await runTransaction(db, async (tx) => {
-      const walletSnap = await tx.get(walletRef);
+      const [walletSnap, userSnap] = await Promise.all([
+        tx.get(walletRef),
+        tx.get(userRef),
+      ]);
       if (!walletSnap.exists()) {
         throw new Error('Кошелёк игрока ещё не создан.');
       }
@@ -607,6 +616,12 @@ export async function createOnlineRoom(params: {
         lastAction: 'stake_lock_host',
         updatedAt: serverTimestamp(),
       });
+      if (userSnap.exists()) {
+        tx.update(userRef, {
+          coinsBalance: nextBalance,
+          updatedAt: serverTimestamp(),
+        });
+      }
       tx.set(lockTxRef, {
         txId: lockTxId,
         uid: params.hostUid,
@@ -624,7 +639,7 @@ export async function createOnlineRoom(params: {
     });
     return docPayload;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('Недостаточно монет')) {
+    if (error instanceof Error && (error.message.includes('Недостаточно монет') || error.message.includes('Минимальная ставка'))) {
       throw error;
     }
     handleFirestoreError(error, OperationType.CREATE, roomPath, payload);
@@ -736,6 +751,7 @@ export async function joinOnlineRoomByCode(params: {
   }
 
   const walletRef = doc(db, 'wallets', params.guestUid);
+  const userRef = doc(db, 'users', params.guestUid);
   const lockTxId = `${code}_lock_guest`;
   const lockTxRef = doc(db, 'wallets', params.guestUid, 'transactions', lockTxId);
 
@@ -771,12 +787,17 @@ export async function joinOnlineRoomByCode(params: {
 
       const stake = normalizeStake(existing.stake ?? 0);
       let wallet: WalletDoc | null = null;
+      let userExists = false;
       if (stake > 0) {
-        const walletSnap = await tx.get(walletRef);
+        const [walletSnap, userSnap] = await Promise.all([
+          tx.get(walletRef),
+          tx.get(userRef),
+        ]);
         if (!walletSnap.exists()) {
           throw new Error('Кошелёк игрока ещё не создан.');
         }
         wallet = walletSnap.data() as WalletDoc;
+        userExists = userSnap.exists();
         if (wallet.balance < stake) {
           throw new Error(
             `Недостаточно монет на балансе. Нужно ${formatCoins(stake)}, доступно ${formatCoins(wallet.balance)}.`
@@ -836,6 +857,12 @@ export async function joinOnlineRoomByCode(params: {
           lastAction: 'stake_lock_guest',
           updatedAt: serverTimestamp(),
         });
+        if (userExists) {
+          tx.update(userRef, {
+            coinsBalance: nextBalance,
+            updatedAt: serverTimestamp(),
+          });
+        }
         tx.set(lockTxRef, {
           txId: lockTxId,
           uid: params.guestUid,
@@ -1480,10 +1507,11 @@ async function deleteWaitingRoomWithOptionalRefund(
       }
       const stake = normalizeStake(existing.stake ?? 0);
       const hostWalletRef = doc(db, 'wallets', existing.hostUid);
-      const hostWalletSnap =
+      const hostUserRef = doc(db, 'users', existing.hostUid);
+      const [hostWalletSnap, hostUserSnap] =
         stake > 0 && myUid === existing.hostUid
-          ? await tx.get(hostWalletRef)
-          : null;
+          ? await Promise.all([tx.get(hostWalletRef), tx.get(hostUserRef)])
+          : [null, null];
       const hostWallet = hostWalletSnap?.exists()
         ? (hostWalletSnap.data() as WalletDoc)
         : null;
@@ -1500,6 +1528,12 @@ async function deleteWaitingRoomWithOptionalRefund(
           lastAction: 'stake_refund',
           updatedAt: serverTimestamp(),
         });
+        if (hostUserSnap?.exists() && hostWallet) {
+          tx.update(hostUserRef, {
+            coinsBalance: hostWallet.balance + stake,
+            updatedAt: serverTimestamp(),
+          });
+        }
         tx.set(doc(db, 'wallets', existing.hostUid, 'transactions', refundTxId), {
           txId: refundTxId,
           uid: existing.hostUid,

@@ -66,7 +66,7 @@
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Registered player account profile, avatar, rating, match statistics, and admin-enforced ban metadata.",
+      "description": "Registered player account profile, avatar, rating, match statistics, club coins economy fields, and admin-enforced ban metadata.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -77,6 +77,18 @@
         "avatar": { "type": "object" },
         "rating": { "type": "integer" },
         "stats": { "type": "object" },
+        "gamesPlayed": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "losses": { "type": "integer" },
+        "currentWinStreak": { "type": "integer" },
+        "bestWinStreak": { "type": "integer" },
+        "modeStats": { "type": "object" },
+        "lastRatedRoomCode": { "type": "string", "maxLength": 16 },
+        "lastRatedMatchKey": { "type": "string", "maxLength": 128 },
+        "coinsBalance": { "type": "integer" },
+        "dailyBonusStreak": { "type": "integer" },
+        "lastDailyBonusClaimAt": { "type": "string", "format": "date-time" },
+        "lastRescueClaimAt": { "type": "string", "format": "date-time" },
         "isBanned": { "type": "boolean" },
         "bannedReason": { "type": "string", "maxLength": 200 },
         "bannedAt": { "type": "string", "format": "date-time" },
@@ -86,9 +98,26 @@
       },
       "required": ["uid", "name", "country", "avatar", "rating", "stats", "createdAt", "updatedAt"]
     },
+    "RatedMatchReceipt": {
+      "title": "RatedMatchReceipt",
+      "description": "Immutable idempotency receipt recording that a completed online match updated a player's ELO rating and statistics.",
+      "type": "object",
+      "properties": {
+        "matchKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9\\-]+$" },
+        "mode": { "type": "string", "enum": ["short", "long"] },
+        "roundNumber": { "type": "integer" },
+        "won": { "type": "boolean" },
+        "ratingBefore": { "type": "integer" },
+        "ratingAfter": { "type": "integer" },
+        "ratingDelta": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["matchKey", "roomCode", "mode", "roundNumber", "won", "ratingBefore", "ratingAfter", "ratingDelta", "createdAt"]
+    },
     "Wallet": {
       "title": "Wallet",
-      "description": "Coin wallet balance and escrowed stake state for a registered player (initialized at 0 for real accounts).",
+      "description": "Club coins wallet balance and escrowed stake state for a registered player (initialized at 500 coins for new accounts, kept synchronized with users/{uid}.coinsBalance).",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -101,6 +130,8 @@
           "type": "string",
           "enum": [
             "init",
+            "daily_bonus",
+            "rescue_refill",
             "stake_lock_host",
             "stake_lock_guest",
             "stake_refund",
@@ -129,6 +160,8 @@
           "type": "string",
           "enum": [
             "initial_bonus",
+            "daily_bonus",
+            "rescue_refill",
             "stake_lock",
             "stake_refund",
             "win",
@@ -334,14 +367,14 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "playerName": { "type": "string", "minLength": 1, "maxLength": 32 },
         "playerEmail": { "type": "string", "maxLength": 128 },
-        "method": { "type": "string", "enum": ["card", "apple_pay", "google_pay", "ton_direct"] },
-        "settlementRail": { "type": "string", "enum": ["ton", "usdt"] },
+        "method": { "type": "string", "enum": ["card", "apple_pay", "google_pay", "ton_direct", "telegram_stars"] },
+        "settlementRail": { "type": "string", "enum": ["ton", "usdt", "stars"] },
         "amountCoins": { "type": "integer" },
         "fiatCurrency": { "type": "string", "enum": ["USD"] },
         "fiatChargeUsd": { "type": "number" },
         "gatewayFeeUsd": { "type": "number" },
         "estimatedAssetAmount": { "type": "number" },
-        "estimatedAssetSymbol": { "type": "string", "enum": ["TON", "USDT"] },
+        "estimatedAssetSymbol": { "type": "string", "enum": ["TON", "USDT", "STARS"] },
         "tonAddress": { "type": "string", "maxLength": 128 },
         "memo": { "type": "string", "maxLength": 40 },
         "mode": { "type": "string", "enum": ["preparatory"] },
@@ -398,6 +431,10 @@
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Registered player profiles keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/ratedMatches/{matchKey}": {
+      "schema": { "$ref": "#/entities/RatedMatchReceipt" },
+      "description": "Immutable idempotency receipts for online matches applied to a player's ELO rating."
     },
     "/wallets/{userId}": {
       "schema": { "$ref": "#/entities/Wallet" },

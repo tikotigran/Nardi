@@ -18,14 +18,23 @@ import {
 } from '../game/types';
 import { OperationType, db, handleFirestoreError } from '../firebase';
 import {
+  DAILY_BONUS_COOLDOWN_MS,
+  DAILY_BONUS_RESET_MS,
   DEFAULT_RAKE_PERCENT,
   FAUCET_AMOUNT,
   FAUCET_THRESHOLD,
   INITIAL_WALLET_BALANCE,
   REAL_INITIAL_WALLET_BALANCE,
+  RESCUE_AMOUNT,
+  RESCUE_INTERVAL_MS,
+  RESCUE_THRESHOLD,
   calculateMatchSettlement,
+  computeDailyBonusStatus,
+  computeRescueStatus,
   formatCoins,
+  formatCountdownMs,
 } from './walletLogic';
+import { loadPlayerProfile, savePlayerProfile } from './profileService';
 
 const LOCAL_ECONOMY_KEY = 'narde_economy_config_v1';
 
@@ -493,18 +502,45 @@ export async function ensureWalletInitialized(
     return ensureLocalWalletInStorage(uid, Date.now(), resolvedConfig.initialBalance);
   }
 
-  // Real Firebase accounts always initialize with 0 coins (no auto-minted test bonus).
   const startBalance = REAL_INITIAL_WALLET_BALANCE;
   const walletPath = `wallets/${uid}`;
   const walletRef = doc(db, 'wallets', uid);
+  const userRef = doc(db, 'users', uid);
   const initTxId = `init_${uid}`;
   const txRef = doc(db, 'wallets', uid, 'transactions', initTxId);
 
   try {
     return await runTransaction(db, async (tx) => {
-      const snap = await tx.get(walletRef);
-      if (snap.exists()) {
-        return snap.data() as WalletDoc;
+      const [walletSnap, userSnap] = await Promise.all([
+        tx.get(walletRef),
+        tx.get(userRef),
+      ]);
+
+      const userData = userSnap.exists()
+        ? (userSnap.data() as Record<string, unknown>)
+        : null;
+
+      if (walletSnap.exists()) {
+        const existingWallet = walletSnap.data() as WalletDoc;
+        if (userData && typeof userData.coinsBalance !== 'number') {
+          tx.update(userRef, {
+            coinsBalance: Math.max(0, Math.floor(existingWallet.balance)),
+            dailyBonusStreak: 0,
+            lastDailyBonusClaimAt: null,
+            lastRescueClaimAt: null,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (
+          userData &&
+          typeof userData.coinsBalance === 'number' &&
+          Math.floor(userData.coinsBalance) !== Math.floor(existingWallet.balance)
+        ) {
+          tx.update(userRef, {
+            coinsBalance: Math.max(0, Math.floor(existingWallet.balance)),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        return existingWallet;
       }
 
       const walletPayload = {
@@ -529,11 +565,28 @@ export async function ensureWalletInitialized(
         pot: 0,
         rakeAmount: 0,
         balanceAfter: startBalance,
-        description: 'Кошелёк создан (реальный баланс)',
+        description: 'Стартовый баланс игрока (+500 очков)',
       });
 
       tx.set(walletRef, walletPayload);
       tx.set(txRef, txPayload);
+
+      if (userData) {
+        if (typeof userData.coinsBalance !== 'number') {
+          tx.update(userRef, {
+            coinsBalance: startBalance,
+            dailyBonusStreak: 0,
+            lastDailyBonusClaimAt: null,
+            lastRescueClaimAt: null,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (Math.floor(userData.coinsBalance) !== startBalance) {
+          tx.update(userRef, {
+            coinsBalance: startBalance,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
 
       return {
         uid,
@@ -547,6 +600,43 @@ export async function ensureWalletInitialized(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, walletPath);
+  }
+}
+
+export async function syncUserCoinsBalanceFromWallet(
+  uid: string,
+  expectedBalance: number
+): Promise<void> {
+  const safeBal = Math.max(0, Math.floor(expectedBalance));
+  const userRef = doc(db, 'users', uid);
+  try {
+    await runTransaction(db, async (tx) => {
+      const [userSnap, walletSnap] = await Promise.all([
+        tx.get(userRef),
+        tx.get(doc(db, 'wallets', uid)),
+      ]);
+      if (!userSnap.exists() || !walletSnap.exists()) return;
+      const walletBal = Math.max(0, Math.floor((walletSnap.data() as WalletDoc).balance));
+      const userData = userSnap.data() as Record<string, unknown>;
+      if (typeof userData.coinsBalance !== 'number') {
+        tx.update(userRef, {
+          coinsBalance: walletBal,
+          dailyBonusStreak: 0,
+          lastDailyBonusClaimAt: null,
+          lastRescueClaimAt: null,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
+      if (Math.floor(userData.coinsBalance) !== walletBal && walletBal === safeBal) {
+        tx.update(userRef, {
+          coinsBalance: walletBal,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch {
+    // Non-fatal background sync
   }
 }
 
@@ -703,15 +793,373 @@ export function subscribeToWalletTransactions(
   );
 }
 
+export interface DailyBonusClaimResult {
+  wallet: WalletDoc;
+  streak: number;
+  reward: number;
+  claimedAtMs: number;
+}
+
+export interface RescueRefillClaimResult {
+  wallet: WalletDoc;
+  amount: number;
+  claimedAtMs: number;
+}
+
+function extractTsMs(value: unknown): number | null {
+  if (value && typeof value === 'object' && 'toMillis' in value) {
+    const fn = (value as { toMillis?: () => number }).toMillis;
+    if (typeof fn === 'function') {
+      const ms = fn.call(value);
+      return Number.isFinite(ms) && ms > 0 ? ms : null;
+    }
+  }
+  return null;
+}
+
+export async function claimDailyBonus(
+  transport: LobbyTransportKind,
+  uid: string
+): Promise<DailyBonusClaimResult> {
+  const nowMs = Date.now();
+  const txId = `daily_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+
+  if (transport !== 'firebase') {
+    const wallet = ensureLocalWalletInStorage(uid, nowMs);
+    const localProfile = loadPlayerProfile();
+    const status = computeDailyBonusStatus({
+      dailyBonusStreak: localProfile.dailyBonusStreak ?? 0,
+      lastDailyBonusClaimAtMs: localProfile.lastDailyBonusClaimAtMs ?? null,
+      nowMs,
+    });
+    if (!status.canClaim) {
+      throw new Error(
+        `Ежедневный бонус уже получен. Следующий будет доступен через ${formatCountdownMs(status.remainingMs)}.`
+      );
+    }
+    const reward = status.nextReward;
+    const nextStreak = status.nextStreakDay;
+    const nextBalance = wallet.balance + reward;
+    const nextWallet: WalletDoc = {
+      ...wallet,
+      balance: nextBalance,
+      lastRoomCode: null,
+      lastTxId: txId,
+      lastAction: 'daily_bonus',
+      updatedAtMs: nowMs,
+    };
+    const wallets = readLocalWalletMap();
+    writeLocalWalletMap({ ...wallets, [uid]: nextWallet });
+    writeLocalTxMap(
+      appendLocalTx(readLocalTxMap(), uid, {
+        txId,
+        uid,
+        type: 'daily_bonus',
+        amount: reward,
+        signedDelta: reward,
+        roomCode: null,
+        stake: 0,
+        pot: 0,
+        rakeAmount: 0,
+        balanceAfter: nextBalance,
+        description: `Ежедневный бонус (День ${nextStreak}): +${reward}`,
+        createdAtMs: nowMs,
+      })
+    );
+    savePlayerProfile({
+      ...localProfile,
+      coinsBalance: nextBalance,
+      dailyBonusStreak: nextStreak,
+      lastDailyBonusClaimAtMs: nowMs,
+    });
+    return { wallet: nextWallet, streak: nextStreak, reward, claimedAtMs: nowMs };
+  }
+
+  const walletPath = `wallets/${uid}`;
+  const walletRef = doc(db, 'wallets', uid);
+  const userRef = doc(db, 'users', uid);
+  const txRef = doc(db, 'wallets', uid, 'transactions', txId);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const [userSnap, walletSnap] = await Promise.all([
+        tx.get(userRef),
+        tx.get(walletRef),
+      ]);
+      if (!userSnap.exists()) {
+        throw new Error('Профиль игрока не найден. Попробуйте перезайти в аккаунт.');
+      }
+      if (!walletSnap.exists()) {
+        throw new Error('Кошелёк игрока ещё не создан. Подождите пару секунд и повторите.');
+      }
+
+      const userData = userSnap.data() as Record<string, unknown>;
+      if (userData.isBanned === true) {
+        throw new Error('Аккаунт заблокирован — получение бонусов недоступно.');
+      }
+
+      const wallet = walletSnap.data() as WalletDoc;
+      const prevStreak =
+        typeof userData.dailyBonusStreak === 'number' && Number.isFinite(userData.dailyBonusStreak)
+          ? Math.max(0, Math.min(7, Math.floor(userData.dailyBonusStreak)))
+          : 0;
+      const lastClaimMs = extractTsMs(userData.lastDailyBonusClaimAt);
+
+      const status = computeDailyBonusStatus({
+        dailyBonusStreak: prevStreak,
+        lastDailyBonusClaimAtMs: lastClaimMs,
+        nowMs,
+      });
+
+      if (!status.canClaim) {
+        throw new Error(
+          `Ежедневный бонус уже получен. Следующий будет доступен через ${formatCountdownMs(
+            Math.max(1000, status.remainingMs || DAILY_BONUS_COOLDOWN_MS)
+          )}.`
+        );
+      }
+
+      // Guard against edge-case clock skew relative to 48h reset boundary
+      const nextStreak =
+        lastClaimMs !== null && nowMs - lastClaimMs > DAILY_BONUS_RESET_MS
+          ? 1
+          : status.nextStreakDay;
+      const reward = status.nextReward;
+      const nextBalance = wallet.balance + reward;
+
+      tx.update(userRef, {
+        coinsBalance: nextBalance,
+        dailyBonusStreak: nextStreak,
+        lastDailyBonusClaimAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(walletRef, {
+        balance: nextBalance,
+        lastRoomCode: null,
+        lastTxId: txId,
+        lastAction: 'daily_bonus',
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(
+        txRef,
+        buildFirebaseTxPayload({
+          txId,
+          uid,
+          type: 'daily_bonus',
+          amount: reward,
+          signedDelta: reward,
+          roomCode: null,
+          stake: 0,
+          pot: 0,
+          rakeAmount: 0,
+          balanceAfter: nextBalance,
+          description: `Ежедневный бонус (День ${nextStreak}): +${reward}`,
+        })
+      );
+
+      return {
+        wallet: {
+          ...wallet,
+          balance: nextBalance,
+          lastRoomCode: null,
+          lastTxId: txId,
+          lastAction: 'daily_bonus' as const,
+          updatedAtMs: nowMs,
+        },
+        streak: nextStreak,
+        reward,
+        claimedAtMs: nowMs,
+      };
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('уже получен') ||
+        error.message.includes('заблокирован') ||
+        error.message.includes('не найден') ||
+        error.message.includes('не создан'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, walletPath);
+  }
+}
+
+export async function claimRescueRefill(
+  transport: LobbyTransportKind,
+  uid: string
+): Promise<RescueRefillClaimResult> {
+  const nowMs = Date.now();
+  const txId = `rescue_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+
+  if (transport !== 'firebase') {
+    const wallet = ensureLocalWalletInStorage(uid, nowMs);
+    const localProfile = loadPlayerProfile();
+    const status = computeRescueStatus({
+      coinsBalance: wallet.balance,
+      lastRescueClaimAtMs: localProfile.lastRescueClaimAtMs ?? null,
+      nowMs,
+    });
+    if (!status.isBelowThreshold) {
+      throw new Error(
+        `Спасательный круг доступен только при балансе ниже ${RESCUE_THRESHOLD} очков.`
+      );
+    }
+    if (!status.canClaim) {
+      throw new Error(
+        `Следующее бесплатное пополнение будет доступно через ${formatCountdownMs(status.remainingMs)}.`
+      );
+    }
+    const nextBalance = wallet.balance + RESCUE_AMOUNT;
+    const nextWallet: WalletDoc = {
+      ...wallet,
+      balance: nextBalance,
+      lastRoomCode: null,
+      lastTxId: txId,
+      lastAction: 'rescue_refill',
+      updatedAtMs: nowMs,
+    };
+    const wallets = readLocalWalletMap();
+    writeLocalWalletMap({ ...wallets, [uid]: nextWallet });
+    writeLocalTxMap(
+      appendLocalTx(readLocalTxMap(), uid, {
+        txId,
+        uid,
+        type: 'rescue_refill',
+        amount: RESCUE_AMOUNT,
+        signedDelta: RESCUE_AMOUNT,
+        roomCode: null,
+        stake: 0,
+        pot: 0,
+        rakeAmount: 0,
+        balanceAfter: nextBalance,
+        description: `Спасательный круг: +${RESCUE_AMOUNT} очков`,
+        createdAtMs: nowMs,
+      })
+    );
+    savePlayerProfile({
+      ...localProfile,
+      coinsBalance: nextBalance,
+      lastRescueClaimAtMs: nowMs,
+    });
+    return { wallet: nextWallet, amount: RESCUE_AMOUNT, claimedAtMs: nowMs };
+  }
+
+  const walletPath = `wallets/${uid}`;
+  const walletRef = doc(db, 'wallets', uid);
+  const userRef = doc(db, 'users', uid);
+  const txRef = doc(db, 'wallets', uid, 'transactions', txId);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const [userSnap, walletSnap] = await Promise.all([
+        tx.get(userRef),
+        tx.get(walletRef),
+      ]);
+      if (!userSnap.exists()) {
+        throw new Error('Профиль игрока не найден. Попробуйте перезайти в аккаунт.');
+      }
+      if (!walletSnap.exists()) {
+        throw new Error('Кошелёк игрока ещё не создан. Подождите пару секунд и повторите.');
+      }
+
+      const userData = userSnap.data() as Record<string, unknown>;
+      if (userData.isBanned === true) {
+        throw new Error('Аккаунт заблокирован — пополнение недоступно.');
+      }
+
+      const wallet = walletSnap.data() as WalletDoc;
+      if (wallet.balance >= RESCUE_THRESHOLD) {
+        throw new Error(
+          `Спасательный круг доступен только при балансе ниже ${RESCUE_THRESHOLD} очков.`
+        );
+      }
+
+      const lastRescueMs = extractTsMs(userData.lastRescueClaimAt);
+      const status = computeRescueStatus({
+        coinsBalance: wallet.balance,
+        lastRescueClaimAtMs: lastRescueMs,
+        nowMs,
+      });
+      if (!status.canClaim) {
+        throw new Error(
+          `Следующее бесплатное пополнение будет доступно через ${formatCountdownMs(
+            Math.max(1000, status.remainingMs || RESCUE_INTERVAL_MS)
+          )}.`
+        );
+      }
+
+      const nextBalance = wallet.balance + RESCUE_AMOUNT;
+
+      tx.update(userRef, {
+        coinsBalance: nextBalance,
+        lastRescueClaimAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(walletRef, {
+        balance: nextBalance,
+        lastRoomCode: null,
+        lastTxId: txId,
+        lastAction: 'rescue_refill',
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(
+        txRef,
+        buildFirebaseTxPayload({
+          txId,
+          uid,
+          type: 'rescue_refill',
+          amount: RESCUE_AMOUNT,
+          signedDelta: RESCUE_AMOUNT,
+          roomCode: null,
+          stake: 0,
+          pot: 0,
+          rakeAmount: 0,
+          balanceAfter: nextBalance,
+          description: `Спасательный круг: +${RESCUE_AMOUNT} очков`,
+        })
+      );
+
+      return {
+        wallet: {
+          ...wallet,
+          balance: nextBalance,
+          lastRoomCode: null,
+          lastTxId: txId,
+          lastAction: 'rescue_refill' as const,
+          updatedAtMs: nowMs,
+        },
+        amount: RESCUE_AMOUNT,
+        claimedAtMs: nowMs,
+      };
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('доступен') ||
+        error.message.includes('доступно') ||
+        error.message.includes('заблокирован') ||
+        error.message.includes('не найден') ||
+        error.message.includes('не создан'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, walletPath);
+  }
+}
+
 export async function claimTestFaucet(
   transport: LobbyTransportKind,
   uid: string,
   economyConfig?: EconomyConfigDoc
 ): Promise<WalletDoc> {
   if (transport === 'firebase') {
-    throw new Error(
-      'Тестовый кран отключён для реальных счетов (Firebase). Пополнение возможно через администратора или в локальном демо-режиме.'
-    );
+    const res = await claimRescueRefill(transport, uid);
+    return res.wallet;
   }
 
   const cfg = await resolveEconomyConfigForWallet(transport, economyConfig);
@@ -722,7 +1170,7 @@ export async function claimTestFaucet(
   const current = ensureLocalWalletInStorage(uid, nowMs, cfg.initialBalance);
   if (current.balance >= threshold) {
     throw new Error(
-      `Тестовое пополнение доступно только при балансе ниже ${threshold} монет.`
+      `Бесплатное пополнение доступно только при балансе ниже ${threshold} очков.`
     );
   }
   const txId = `faucet_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
@@ -749,7 +1197,7 @@ export async function claimTestFaucet(
       pot: 0,
       rakeAmount: 0,
       balanceAfter: nextWallet.balance,
-      description: `Демо-пополнение баланса (+${amount})`,
+      description: `Спасательный круг (+${amount})`,
       createdAtMs: nowMs,
     })
   );

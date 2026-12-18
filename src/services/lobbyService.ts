@@ -46,6 +46,7 @@ import {
   DEFAULT_RAKE_PERCENT,
   calculateMatchSettlement,
   normalizeStake,
+  validateTableStake,
 } from './walletLogic';
 import {
   lockLocalWalletStake,
@@ -470,6 +471,10 @@ export async function createLobbyTable(params: {
   hostUid: string;
 }): Promise<OnlineTableDoc> {
   const stake = normalizeStake(params.stake ?? 0);
+  const stakeError = validateTableStake(stake);
+  if (stakeError) {
+    throw new Error(stakeError);
+  }
   if (params.transport === 'firebase') {
     return createOnlineRoom({
       mode: params.mode,

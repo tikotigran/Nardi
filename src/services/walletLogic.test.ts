@@ -1,18 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  COIN_PACKS,
+  quoteCoinPackDeposit,
+  DAILY_BONUS_COOLDOWN_MS,
+  DAILY_BONUS_REWARDS,
+  DAILY_BONUS_RESET_MS,
   DEFAULT_RAKE_PERCENT,
+  MIN_TABLE_STAKE,
   PAID_RESERVE_BANK_MS,
   PAID_TURN_DURATION_SEC,
+  RESCUE_AMOUNT,
+  RESCUE_INTERVAL_MS,
   calculateMatchSettlement,
+  computeDailyBonusStatus,
   computePaidTimerDisplay,
+  computeRescueStatus,
   consumeTurnTimeFromReserve,
   createInitialReserveBankMs,
   formatCoins,
+  formatCountdownMs,
   getActiveClockSide,
   getTurnDurationSecForStake,
   normalizeStake,
+  validateTableStake,
 } from './walletLogic';
+import { quoteDepositConversion } from './cashierLogic';
 import {
   createMatchRoom,
   forfeitMatchByLeave,
@@ -237,3 +250,154 @@ test('timeoutCurrentMatch and forfeitMatchByLeave settle paid match fields clean
   assert.equal(forfeited.winAmount, 190);
   assert.equal(forfeited.payoutWinnerUid, 'guest_uid');
 });
+
+test('computeDailyBonusStatus follows 7-day schedule, 24h cooldown, 48h reset, and cycle restart', () => {
+  const t0 = 1_700_000_000_000;
+  assert.deepEqual([...DAILY_BONUS_REWARDS], [100, 100, 100, 100, 100, 150, 200]);
+
+  // First ever claim -> Day 1 (+100)
+  const first = computeDailyBonusStatus({ dailyBonusStreak: 0, lastDailyBonusClaimAtMs: null, nowMs: t0 });
+  assert.equal(first.canClaim, true);
+  assert.equal(first.nextStreakDay, 1);
+  assert.equal(first.nextReward, 100);
+  assert.equal(first.streakResetDueToMissedDay, false);
+
+  // Within 24h -> blocked with remaining countdown
+  const cooldown = computeDailyBonusStatus({
+    dailyBonusStreak: 1,
+    lastDailyBonusClaimAtMs: t0,
+    nowMs: t0 + DAILY_BONUS_COOLDOWN_MS - 5000,
+  });
+  assert.equal(cooldown.canClaim, false);
+  assert.equal(cooldown.nextStreakDay, 2);
+  assert.equal(cooldown.remainingMs, 5000);
+
+  // Day 6 -> +150
+  const day6 = computeDailyBonusStatus({
+    dailyBonusStreak: 5,
+    lastDailyBonusClaimAtMs: t0,
+    nowMs: t0 + DAILY_BONUS_COOLDOWN_MS,
+  });
+  assert.equal(day6.canClaim, true);
+  assert.equal(day6.nextStreakDay, 6);
+  assert.equal(day6.nextReward, 150);
+
+  // Day 7 -> +200
+  const day7 = computeDailyBonusStatus({
+    dailyBonusStreak: 6,
+    lastDailyBonusClaimAtMs: t0,
+    nowMs: t0 + DAILY_BONUS_COOLDOWN_MS,
+  });
+  assert.equal(day7.canClaim, true);
+  assert.equal(day7.nextStreakDay, 7);
+  assert.equal(day7.nextReward, 200);
+
+  // After Day 7 -> cycles back to Day 1 (+100)
+  const cycled = computeDailyBonusStatus({
+    dailyBonusStreak: 7,
+    lastDailyBonusClaimAtMs: t0,
+    nowMs: t0 + DAILY_BONUS_COOLDOWN_MS,
+  });
+  assert.equal(cycled.canClaim, true);
+  assert.equal(cycled.nextStreakDay, 1);
+  assert.equal(cycled.nextReward, 100);
+  assert.equal(cycled.streakResetDueToMissedDay, false);
+
+  // Missed > 48h -> resets to Day 1 and flags reset notice
+  const missed = computeDailyBonusStatus({
+    dailyBonusStreak: 5,
+    lastDailyBonusClaimAtMs: t0,
+    nowMs: t0 + DAILY_BONUS_RESET_MS + 1000,
+  });
+  assert.equal(missed.canClaim, true);
+  assert.equal(missed.nextStreakDay, 1);
+  assert.equal(missed.nextReward, 100);
+  assert.equal(missed.streakResetDueToMissedDay, true);
+});
+
+test('computeRescueStatus activates only below 50 coins with 4-hour cooldown and +100 amount', () => {
+  const t0 = 1_700_000_000_000;
+  assert.equal(MIN_TABLE_STAKE, 50);
+  assert.equal(RESCUE_AMOUNT, 100);
+
+  // Balance >= 50 -> inactive
+  const enough = computeRescueStatus({ coinsBalance: 50, lastRescueClaimAtMs: null, nowMs: t0 });
+  assert.equal(enough.isBelowThreshold, false);
+  assert.equal(enough.canClaim, false);
+
+  // Balance < 50, never claimed -> ready
+  const ready = computeRescueStatus({ coinsBalance: 49, lastRescueClaimAtMs: null, nowMs: t0 });
+  assert.equal(ready.isBelowThreshold, true);
+  assert.equal(ready.canClaim, true);
+  assert.equal(ready.amount, 100);
+
+  // Balance < 50, claimed 1h ago -> cooldown 3h
+  const waiting = computeRescueStatus({
+    coinsBalance: 0,
+    lastRescueClaimAtMs: t0,
+    nowMs: t0 + 60 * 60 * 1000,
+  });
+  assert.equal(waiting.isBelowThreshold, true);
+  assert.equal(waiting.canClaim, false);
+  assert.equal(waiting.remainingMs, 3 * 60 * 60 * 1000);
+  assert.equal(formatCountdownMs(waiting.remainingMs), '03:00:00');
+
+  // After 4h -> ready again
+  const unlocked = computeRescueStatus({
+    coinsBalance: 10,
+    lastRescueClaimAtMs: t0,
+    nowMs: t0 + RESCUE_INTERVAL_MS,
+  });
+  assert.equal(unlocked.canClaim, true);
+  assert.equal(unlocked.remainingMs, 0);
+});
+
+test('validateTableStake enforces free (0) or minimum 50 coins, and COIN_PACKS quote Telegram Stars', () => {
+  assert.equal(validateTableStake(0), null);
+  assert.ok(validateTableStake(10));
+  assert.ok(validateTableStake(49));
+  assert.equal(validateTableStake(50), null);
+  assert.equal(validateTableStake(500), null);
+
+  assert.deepEqual(
+    COIN_PACKS.map((p) => ({
+      label: p.label,
+      coins: p.coins,
+      usdtPrice: p.usdtPrice,
+      starsPrice: p.starsPrice,
+      badge: p.badge ?? null,
+    })),
+    [
+      { label: 'Старт', coins: 2000, usdtPrice: 0.5, starsPrice: 25, badge: null },
+      { label: 'Популярный', coins: 5000, usdtPrice: 1.0, starsPrice: 50, badge: 'popular' },
+      { label: 'Выгодно', coins: 20000, usdtPrice: 3.0, starsPrice: 150, badge: 'best' },
+    ]
+  );
+
+  const startStars = quoteCoinPackDeposit(COIN_PACKS[0], 'telegram_stars');
+  assert.equal(startStars.amountCoins, 2000);
+  assert.equal(startStars.method, 'telegram_stars');
+  assert.equal(startStars.settlementRail, 'stars');
+  assert.equal(startStars.estimatedAssetAmount, 25);
+  assert.equal(startStars.estimatedAssetSymbol, 'STARS');
+  assert.equal(startStars.gatewayFeeUsd, 0);
+
+  const bestUsdt = quoteCoinPackDeposit(COIN_PACKS[2], 'usdt_ton');
+  assert.equal(bestUsdt.amountCoins, 20000);
+  assert.equal(bestUsdt.method, 'ton_direct');
+  assert.equal(bestUsdt.settlementRail, 'usdt');
+  assert.equal(bestUsdt.fiatChargeUsd, 3.0);
+  assert.equal(bestUsdt.estimatedAssetAmount, 3.0);
+  assert.equal(bestUsdt.estimatedAssetSymbol, 'USDT');
+  assert.equal(bestUsdt.gatewayFeeUsd, 0);
+
+  const starsQuote = quoteDepositConversion({
+    amountCoins: 500,
+    method: 'telegram_stars',
+    settlementRail: 'stars',
+  });
+  assert.equal(starsQuote.convertedAssetSymbol, 'STARS');
+  assert.ok(starsQuote.convertedAssetAmount > 0);
+  assert.equal(starsQuote.gatewayFeeUsd, 0);
+});
+

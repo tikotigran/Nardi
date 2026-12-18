@@ -3,14 +3,29 @@ import {
   deleteField,
   doc,
   getDoc,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
-import { AppLanguage, PlayerAvatar, PlayerProfile } from '../game/types';
+import {
+  AppLanguage,
+  GameMode,
+  PlayerAvatar,
+  PlayerModeStats,
+  PlayerProfile,
+  PlayerStats,
+} from '../game/types';
 import { isSupportedLanguage } from '../i18n/i18nLogic';
 import { PRESET_AVATARS, createDefaultProfile } from './profileService';
+import {
+  DEFAULT_PLAYER_RATING,
+  buildMatchRatingReceiptKey,
+  computeNextOnlineMatchStats,
+  createEmptyPlayerModeStats,
+  sanitizePlayerModeStats,
+} from './playerStatsLogic';
 import {
   TelegramUserContext,
   buildTelegramProfileSeed,
@@ -25,8 +40,20 @@ interface FirestoreUserDoc {
   avatar: PlayerAvatar;
   rating: number;
   stats: PlayerProfile['stats'];
+  gamesPlayed?: number;
+  wins?: number;
+  losses?: number;
+  currentWinStreak?: number;
+  bestWinStreak?: number;
+  modeStats?: PlayerModeStats;
+  lastRatedRoomCode?: string | null;
+  lastRatedMatchKey?: string | null;
   isBanned?: boolean;
   bannedReason?: string | null;
+  coinsBalance?: number;
+  dailyBonusStreak?: number;
+  lastDailyBonusClaimAt?: { toMillis?: () => number } | null;
+  lastRescueClaimAt?: { toMillis?: () => number } | null;
   createdAt?: { toMillis?: () => number } | null;
   lastLoginAt?: { toMillis?: () => number } | null;
 }
@@ -59,12 +86,20 @@ function sanitizeStats(stats: PlayerProfile['stats']): PlayerProfile['stats'] {
   };
 }
 
+function clampNonNegativeInt(val: unknown, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(0, Math.min(100000, Math.floor(val)));
+}
+
 function sanitizeUserPayload(uid: string, profile: PlayerProfile): FirestoreUserDoc {
   const cleanName = (profile.name || 'Игрок').trim().slice(0, 24) || 'Игрок';
   const cleanCountry = (profile.country || '').trim().slice(0, 24);
   const cleanRating = Math.max(
     0,
-    Math.min(10000, Math.round(Number.isFinite(profile.rating) ? profile.rating : 1200))
+    Math.min(
+      10000,
+      Math.round(Number.isFinite(profile.rating) ? profile.rating : DEFAULT_PLAYER_RATING)
+    )
   );
 
   return {
@@ -134,6 +169,16 @@ export async function fetchCloudUserProfile(
   }
 
   const data = snap.data() as FirestoreUserDoc;
+  const stats = sanitizeStats(
+    data.stats ?? {
+      matchesPlayed: 0,
+      wins: 0,
+      losses: 0,
+      marsWins: 0,
+      currentStreak: 0,
+      bestStreak: 0,
+    }
+  );
   return {
     id: uid,
     name: data.name || 'Игрок',
@@ -143,19 +188,37 @@ export async function fetchCloudUserProfile(
       ? data.preferredLanguage
       : undefined,
     avatar: sanitizeAvatar(data.avatar),
-    rating: typeof data.rating === 'number' ? data.rating : 1200,
-    stats: sanitizeStats(
-      data.stats ?? {
-        matchesPlayed: 0,
-        wins: 0,
-        losses: 0,
-        marsWins: 0,
-        currentStreak: 0,
-        bestStreak: 0,
-      }
-    ),
+    rating:
+      typeof data.rating === 'number' && Number.isFinite(data.rating)
+        ? Math.max(0, Math.min(10000, Math.round(data.rating)))
+        : DEFAULT_PLAYER_RATING,
+    stats,
+    gamesPlayed: clampNonNegativeInt(data.gamesPlayed, stats.matchesPlayed),
+    wins: clampNonNegativeInt(data.wins, stats.wins),
+    losses: clampNonNegativeInt(data.losses, stats.losses),
+    currentWinStreak: clampNonNegativeInt(data.currentWinStreak, stats.currentStreak),
+    bestWinStreak: clampNonNegativeInt(data.bestWinStreak, stats.bestStreak),
+    modeStats: sanitizePlayerModeStats(data.modeStats),
+    lastRatedRoomCode:
+      typeof data.lastRatedRoomCode === 'string' ? data.lastRatedRoomCode : null,
+    lastRatedMatchKey:
+      typeof data.lastRatedMatchKey === 'string' ? data.lastRatedMatchKey : null,
     isBanned: data.isBanned === true,
     bannedReason: typeof data.bannedReason === 'string' ? data.bannedReason : null,
+    coinsBalance:
+      typeof data.coinsBalance === 'number' && Number.isFinite(data.coinsBalance)
+        ? Math.max(0, Math.floor(data.coinsBalance))
+        : undefined,
+    dailyBonusStreak:
+      typeof data.dailyBonusStreak === 'number' && Number.isFinite(data.dailyBonusStreak)
+        ? Math.max(0, Math.min(7, Math.floor(data.dailyBonusStreak)))
+        : 0,
+    lastDailyBonusClaimAtMs: data.lastDailyBonusClaimAt?.toMillis
+      ? data.lastDailyBonusClaimAt.toMillis()
+      : null,
+    lastRescueClaimAtMs: data.lastRescueClaimAt?.toMillis
+      ? data.lastRescueClaimAt.toMillis()
+      : null,
     createdAtMs: data.createdAt?.toMillis ? data.createdAt.toMillis() : undefined,
     lastLoginAtMs: data.lastLoginAt?.toMillis ? data.lastLoginAt.toMillis() : undefined,
   };
@@ -206,8 +269,20 @@ export async function saveCloudUserProfile(
         country: payload.country,
         ...(resolvedLanguage ? { preferredLanguage: resolvedLanguage } : {}),
         avatar: payload.avatar,
-        rating: 1200,
+        rating: DEFAULT_PLAYER_RATING,
         stats: initialStats,
+        gamesPlayed: 0,
+        wins: 0,
+        losses: 0,
+        currentWinStreak: 0,
+        bestWinStreak: 0,
+        modeStats: createEmptyPlayerModeStats(),
+        lastRatedRoomCode: null,
+        lastRatedMatchKey: null,
+        coinsBalance: 500,
+        dailyBonusStreak: 0,
+        lastDailyBonusClaimAt: null,
+        lastRescueClaimAt: null,
         email: cleanEmail,
         isBanned: false,
         bannedReason: null,
@@ -255,7 +330,9 @@ export async function saveCloudUserProfile(
   }
 
   const resolvedRating =
-    exists && typeof existingData?.rating === 'number' ? existingData.rating : 1200;
+    exists && typeof existingData?.rating === 'number'
+      ? Math.max(0, Math.min(10000, Math.round(existingData.rating)))
+      : DEFAULT_PLAYER_RATING;
   const resolvedStats =
     exists && existingData?.stats
       ? sanitizeStats(existingData.stats)
@@ -271,10 +348,254 @@ export async function saveCloudUserProfile(
     avatar: payload.avatar,
     rating: resolvedRating,
     stats: resolvedStats,
+    gamesPlayed: exists
+      ? clampNonNegativeInt(existingData?.gamesPlayed, resolvedStats.matchesPlayed)
+      : 0,
+    wins: exists ? clampNonNegativeInt(existingData?.wins, resolvedStats.wins) : 0,
+    losses: exists
+      ? clampNonNegativeInt(existingData?.losses, resolvedStats.losses)
+      : 0,
+    currentWinStreak: exists
+      ? clampNonNegativeInt(existingData?.currentWinStreak, resolvedStats.currentStreak)
+      : 0,
+    bestWinStreak: exists
+      ? clampNonNegativeInt(existingData?.bestWinStreak, resolvedStats.bestStreak)
+      : 0,
+    modeStats: exists
+      ? sanitizePlayerModeStats(existingData?.modeStats)
+      : createEmptyPlayerModeStats(),
+    lastRatedRoomCode:
+      exists && typeof existingData?.lastRatedRoomCode === 'string'
+        ? existingData.lastRatedRoomCode
+        : null,
+    lastRatedMatchKey:
+      exists && typeof existingData?.lastRatedMatchKey === 'string'
+        ? existingData.lastRatedMatchKey
+        : null,
     isBanned: existingData?.isBanned === true,
     bannedReason:
       typeof existingData?.bannedReason === 'string'
         ? existingData.bannedReason
         : null,
+    coinsBalance:
+      exists && typeof existingData?.coinsBalance === 'number'
+        ? Math.max(0, Math.floor(existingData.coinsBalance))
+        : exists
+        ? profile.coinsBalance
+        : 500,
+    dailyBonusStreak:
+      exists && typeof existingData?.dailyBonusStreak === 'number'
+        ? Math.max(0, Math.min(7, Math.floor(existingData.dailyBonusStreak)))
+        : 0,
+    lastDailyBonusClaimAtMs: existingData?.lastDailyBonusClaimAt?.toMillis
+      ? existingData.lastDailyBonusClaimAt.toMillis()
+      : null,
+    lastRescueClaimAtMs: existingData?.lastRescueClaimAt?.toMillis
+      ? existingData.lastRescueClaimAt.toMillis()
+      : null,
   };
+}
+
+export interface OnlineMatchResultUpdate {
+  recorded: boolean;
+  won: boolean;
+  ratingDelta: number;
+  rating: number;
+  gamesPlayed: number;
+  wins: number;
+  losses: number;
+  currentWinStreak: number;
+  bestWinStreak: number;
+  stats: PlayerStats;
+  modeStats: PlayerModeStats;
+  matchKey: string;
+}
+
+interface RoomRatingSnapshot {
+  status?: string;
+  hostUid?: string;
+  guestUid?: string | null;
+  hostSide?: 'white' | 'black';
+  mode?: GameMode;
+  roundNumber?: number;
+  scores?: { white?: number; black?: number };
+  payoutWinnerUid?: string | null;
+  lastRoundResult?: { rank?: string } | null;
+}
+
+/**
+ * Atomically updates the signed-in player's rating and match statistics after
+ * an online match reaches match_over, guarded by a per-match receipt document
+ * under users/{uid}/ratedMatches/{matchKey} to prevent double counting.
+ */
+export async function recordOnlineMatchOutcomeInFirestore(
+  uid: string,
+  roomCode: string
+): Promise<OnlineMatchResultUpdate | null> {
+  const cleanCode = roomCode.trim().toUpperCase();
+  if (!uid || !cleanCode) return null;
+
+  const userPath = `users/${uid}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+  const userRef = doc(db, 'users', uid);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const [roomSnap, userSnap] = await Promise.all([
+        tx.get(roomRef),
+        tx.get(userRef),
+      ]);
+      if (!roomSnap.exists() || !userSnap.exists()) {
+        return null;
+      }
+
+      const roomData = roomSnap.data() as RoomRatingSnapshot;
+      if (
+        roomData.status !== 'match_over' ||
+        !roomData.guestUid ||
+        (roomData.hostUid !== uid && roomData.guestUid !== uid)
+      ) {
+        return null;
+      }
+
+      const roundNumber =
+        typeof roomData.roundNumber === 'number' && Number.isFinite(roomData.roundNumber)
+          ? Math.max(1, Math.floor(roomData.roundNumber))
+          : 1;
+      const matchKey = buildMatchRatingReceiptKey(cleanCode, roundNumber);
+      const receiptRef = doc(db, 'users', uid, 'ratedMatches', matchKey);
+      const receiptSnap = await tx.get(receiptRef);
+
+      const userData = userSnap.data() as FirestoreUserDoc;
+      const existingStats = sanitizeStats(
+        userData.stats ?? {
+          matchesPlayed: 0,
+          wins: 0,
+          losses: 0,
+          marsWins: 0,
+          currentStreak: 0,
+          bestStreak: 0,
+        }
+      );
+      const existingRating =
+        typeof userData.rating === 'number' && Number.isFinite(userData.rating)
+          ? Math.max(0, Math.min(10000, Math.round(userData.rating)))
+          : DEFAULT_PLAYER_RATING;
+      const existingGames = clampNonNegativeInt(
+        userData.gamesPlayed,
+        existingStats.matchesPlayed
+      );
+      const existingWins = clampNonNegativeInt(userData.wins, existingStats.wins);
+      const existingLosses = clampNonNegativeInt(
+        userData.losses,
+        existingStats.losses
+      );
+      const existingStreak = clampNonNegativeInt(
+        userData.currentWinStreak,
+        existingStats.currentStreak
+      );
+      const existingBestStreak = clampNonNegativeInt(
+        userData.bestWinStreak,
+        existingStats.bestStreak
+      );
+      const existingModeStats = sanitizePlayerModeStats(userData.modeStats);
+
+      if (receiptSnap.exists()) {
+        return {
+          recorded: false,
+          won: false,
+          ratingDelta: 0,
+          rating: existingRating,
+          gamesPlayed: existingGames,
+          wins: existingWins,
+          losses: existingLosses,
+          currentWinStreak: existingStreak,
+          bestWinStreak: existingBestStreak,
+          stats: existingStats,
+          modeStats: existingModeStats,
+          matchKey,
+        };
+      }
+
+      const hostSide = roomData.hostSide === 'black' ? 'black' : 'white';
+      const userSide =
+        roomData.hostUid === uid
+          ? hostSide
+          : hostSide === 'white'
+          ? 'black'
+          : 'white';
+      const whiteScore =
+        typeof roomData.scores?.white === 'number' ? roomData.scores.white : 0;
+      const blackScore =
+        typeof roomData.scores?.black === 'number' ? roomData.scores.black : 0;
+      const won =
+        typeof roomData.payoutWinnerUid === 'string' && roomData.payoutWinnerUid
+          ? roomData.payoutWinnerUid === uid
+          : userSide === 'white'
+          ? whiteScore >= blackScore
+          : blackScore > whiteScore;
+
+      const mode: GameMode = roomData.mode === 'long' ? 'long' : 'short';
+      const wonByMars = won && roomData.lastRoundResult?.rank === 'mars';
+
+      const next = computeNextOnlineMatchStats({
+        rating: existingRating,
+        gamesPlayed: existingGames,
+        wins: existingWins,
+        losses: existingLosses,
+        currentWinStreak: existingStreak,
+        bestWinStreak: existingBestStreak,
+        stats: {
+          ...existingStats,
+          marsWins: existingStats.marsWins + (wonByMars ? 1 : 0),
+        },
+        modeStats: existingModeStats,
+        mode,
+        won,
+      });
+
+      tx.update(userRef, {
+        rating: next.rating,
+        gamesPlayed: next.gamesPlayed,
+        wins: next.wins,
+        losses: next.losses,
+        currentWinStreak: next.currentWinStreak,
+        bestWinStreak: next.bestWinStreak,
+        stats: next.stats,
+        modeStats: next.modeStats,
+        lastRatedRoomCode: cleanCode,
+        lastRatedMatchKey: matchKey,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(receiptRef, {
+        matchKey,
+        roomCode: cleanCode,
+        mode,
+        roundNumber,
+        won,
+        ratingBefore: existingRating,
+        ratingAfter: next.rating,
+        ratingDelta: next.ratingDelta,
+        createdAt: serverTimestamp(),
+      });
+
+      return {
+        recorded: true,
+        won,
+        ratingDelta: next.ratingDelta,
+        rating: next.rating,
+        gamesPlayed: next.gamesPlayed,
+        wins: next.wins,
+        losses: next.losses,
+        currentWinStreak: next.currentWinStreak,
+        bestWinStreak: next.bestWinStreak,
+        stats: next.stats,
+        modeStats: next.modeStats,
+        matchKey,
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
+  }
 }

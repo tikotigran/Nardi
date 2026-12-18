@@ -1,5 +1,5 @@
-export type CashierDepositMethod = 'card' | 'apple_pay' | 'google_pay' | 'ton_direct';
-export type CashierSettlementRail = 'ton' | 'usdt';
+export type CashierDepositMethod = 'card' | 'apple_pay' | 'google_pay' | 'ton_direct' | 'telegram_stars';
+export type CashierSettlementRail = 'ton' | 'usdt' | 'stars';
 export type PayoutDestinationType = 'card' | 'ton' | 'usdt';
 export type DepositRequestStatus = 'pending' | 'confirmed' | 'rejected';
 export type PayoutRequestStatus = 'pending' | 'approved' | 'paid' | 'rejected';
@@ -10,10 +10,11 @@ export const PLATFORM_TON_DEPOSIT_ADDRESS =
 export const COIN_USD_RATE = 1.0;
 export const TON_USD_RATE = 5.25;
 export const USDT_USD_RATE = 1.0;
+export const STARS_PER_PACK_UNIT = 0.1;
 
 export const MIN_DEPOSIT_COINS = 5;
 export const MAX_DEPOSIT_COINS = 100_000;
-export const DEPOSIT_PRESETS = [10, 25, 50, 100, 250, 500] as const;
+export const DEPOSIT_PRESETS = [500, 1500, 5000] as const;
 
 export const MIN_WITHDRAWAL_COINS = 10;
 export const MAX_WITHDRAWAL_COINS = 100_000;
@@ -25,6 +26,7 @@ export const DEPOSIT_GATEWAY_FEE_PERCENT: Record<CashierDepositMethod, number> =
   apple_pay: 2.5,
   google_pay: 2.5,
   ton_direct: 0,
+  telegram_stars: 0,
 };
 
 export interface DepositQuote {
@@ -38,7 +40,7 @@ export interface DepositQuote {
   estimatedTon: number;
   estimatedUsdt: number;
   convertedAssetAmount: number;
-  convertedAssetSymbol: 'TON' | 'USDT';
+  convertedAssetSymbol: 'TON' | 'USDT' | 'STARS';
 }
 
 export interface WithdrawalQuote {
@@ -68,7 +70,9 @@ export function quoteDepositConversion(params: {
 }): DepositQuote {
   const safeCoins = normalizeCashierCoins(params.amountCoins);
   const rail: CashierSettlementRail =
-    params.method === 'ton_direct'
+    params.method === 'telegram_stars'
+      ? 'stars'
+      : params.method === 'ton_direct'
       ? 'ton'
       : params.settlementRail ?? 'usdt';
   const feePercent = DEPOSIT_GATEWAY_FEE_PERCENT[params.method];
@@ -77,6 +81,7 @@ export function quoteDepositConversion(params: {
   const totalChargeUsd = roundTo(grossUsd + gatewayFeeUsd, 2);
   const estimatedTon = roundTo(grossUsd / TON_USD_RATE, 4);
   const estimatedUsdt = roundTo(grossUsd / USDT_USD_RATE, 2);
+  const estimatedStars = Math.max(1, Math.round(safeCoins * STARS_PER_PACK_UNIT));
 
   return {
     amountCoins: safeCoins,
@@ -88,8 +93,14 @@ export function quoteDepositConversion(params: {
     totalChargeUsd,
     estimatedTon,
     estimatedUsdt,
-    convertedAssetAmount: rail === 'ton' ? estimatedTon : estimatedUsdt,
-    convertedAssetSymbol: rail === 'ton' ? 'TON' : 'USDT',
+    convertedAssetAmount:
+      rail === 'stars'
+        ? estimatedStars
+        : rail === 'ton'
+        ? estimatedTon
+        : estimatedUsdt,
+    convertedAssetSymbol:
+      rail === 'stars' ? 'STARS' : rail === 'ton' ? 'TON' : 'USDT',
   };
 }
 

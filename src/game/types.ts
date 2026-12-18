@@ -32,6 +32,19 @@ export interface PlayerStats {
   bestStreak: number;
 }
 
+export interface ModeWinLossStats {
+  gamesPlayed: number;
+  wins: number;
+  losses: number;
+  currentWinStreak: number;
+  bestWinStreak: number;
+}
+
+export interface PlayerModeStats {
+  short: ModeWinLossStats;
+  long: ModeWinLossStats;
+}
+
 export interface PlayerProfile {
   id: string;
   name: string;
@@ -42,6 +55,18 @@ export interface PlayerProfile {
   avatar: PlayerAvatar;
   rating: number;
   stats: PlayerStats;
+  gamesPlayed?: number;
+  wins?: number;
+  losses?: number;
+  currentWinStreak?: number;
+  bestWinStreak?: number;
+  modeStats?: PlayerModeStats;
+  lastRatedRoomCode?: string | null;
+  lastRatedMatchKey?: string | null;
+  coinsBalance?: number;
+  dailyBonusStreak?: number;
+  lastDailyBonusClaimAtMs?: number | null;
+  lastRescueClaimAtMs?: number | null;
   isBanned?: boolean;
   bannedReason?: string | null;
   createdAtMs?: number;
@@ -171,6 +196,8 @@ export type MatchWinReason = 'board_win' | 'surrender' | 'timeout' | null;
 
 export type WalletTransactionType =
   | 'initial_bonus'
+  | 'daily_bonus'
+  | 'rescue_refill'
   | 'faucet'
   | 'stake_lock'
   | 'stake_refund'
@@ -185,6 +212,8 @@ export type WalletTransactionType =
 
 export type WalletLastAction =
   | 'init'
+  | 'daily_bonus'
+  | 'rescue_refill'
   | 'faucet'
   | 'stake_lock_host'
   | 'stake_lock_guest'
@@ -197,8 +226,8 @@ export type WalletLastAction =
   | 'withdraw_paid'
   | 'withdraw_refund';
 
-export type CashierDepositMethod = 'card' | 'apple_pay' | 'google_pay' | 'ton_direct';
-export type CashierSettlementRail = 'ton' | 'usdt';
+export type CashierDepositMethod = 'card' | 'apple_pay' | 'google_pay' | 'ton_direct' | 'telegram_stars';
+export type CashierSettlementRail = 'ton' | 'usdt' | 'stars';
 export type PayoutDestinationType = 'card' | 'ton' | 'usdt';
 export type DepositRequestStatus = 'pending' | 'confirmed' | 'rejected';
 export type PayoutRequestStatus = 'pending' | 'approved' | 'paid' | 'rejected';
@@ -215,7 +244,7 @@ export interface DepositRequestDoc {
   fiatChargeUsd: number;
   gatewayFeeUsd: number;
   estimatedAssetAmount: number;
-  estimatedAssetSymbol: 'TON' | 'USDT';
+  estimatedAssetSymbol: 'TON' | 'USDT' | 'STARS';
   tonAddress?: string | null;
   memo?: string | null;
   mode: 'preparatory' | 'demo';

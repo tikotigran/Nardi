@@ -384,12 +384,16 @@ export async function adminAdjustPlayerBalance(params: {
 
   const walletPath = `wallets/${params.targetUid}`;
   const walletRef = doc(db, 'wallets', params.targetUid);
+  const userRef = doc(db, 'users', params.targetUid);
   const adminUid = auth.currentUser?.uid || 'admin';
   const adminEmail = auth.currentUser?.email ?? null;
 
   try {
     return await runTransaction(db, async (tx) => {
-      const snap = await tx.get(walletRef);
+      const [snap, userSnap] = await Promise.all([
+        tx.get(walletRef),
+        tx.get(userRef),
+      ]);
       if (!snap.exists()) {
         throw new Error('Кошелёк игрока ещё не создан.');
       }
@@ -423,6 +427,13 @@ export async function adminAdjustPlayerBalance(params: {
         lastAction: 'admin_adjustment',
         updatedAt: serverTimestamp(),
       });
+
+      if (userSnap.exists()) {
+        tx.update(userRef, {
+          coinsBalance: nextBalance,
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       tx.set(txRef, {
         txId,

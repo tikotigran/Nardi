@@ -163,17 +163,35 @@ export async function submitDepositRequest(params: {
   amountCoins: number;
   method: CashierDepositMethod;
   settlementRail: CashierSettlementRail;
+  stubOnly?: boolean;
+  overrideQuote?: {
+    settlementRail: CashierSettlementRail;
+    fiatChargeUsd: number;
+    gatewayFeeUsd: number;
+    estimatedAssetAmount: number;
+    estimatedAssetSymbol: 'TON' | 'USDT' | 'STARS';
+  };
 }): Promise<DepositRequestDoc> {
   const errCode = validateDepositAmount(params.amountCoins);
   if (errCode) {
     throwDepositValidationMessage(errCode);
   }
 
-  const quote = quoteDepositConversion({
+  const baseQuote = quoteDepositConversion({
     amountCoins: params.amountCoins,
     method: params.method,
     settlementRail: params.settlementRail,
   });
+  const quote = params.overrideQuote
+    ? {
+        ...baseQuote,
+        settlementRail: params.overrideQuote.settlementRail,
+        totalChargeUsd: params.overrideQuote.fiatChargeUsd,
+        gatewayFeeUsd: params.overrideQuote.gatewayFeeUsd,
+        convertedAssetAmount: params.overrideQuote.estimatedAssetAmount,
+        convertedAssetSymbol: params.overrideQuote.estimatedAssetSymbol,
+      }
+    : baseQuote;
   const requestId = generateCashierRequestId('dep');
   const cleanName = (params.playerName || 'Игрок').trim().slice(0, 32) || 'Игрок';
   const cleanEmail = params.playerEmail?.trim().slice(0, 128) || null;
@@ -183,6 +201,33 @@ export async function submitDepositRequest(params: {
   const nowMs = Date.now();
 
   if (params.transport !== 'firebase') {
+    if (params.stubOnly) {
+      const stubDoc: DepositRequestDoc = {
+        requestId,
+        uid: params.uid,
+        playerName: cleanName,
+        playerEmail: cleanEmail,
+        method: quote.method,
+        settlementRail: quote.settlementRail,
+        amountCoins: quote.amountCoins,
+        fiatCurrency: 'USD',
+        fiatChargeUsd: quote.totalChargeUsd,
+        gatewayFeeUsd: quote.gatewayFeeUsd,
+        estimatedAssetAmount: quote.convertedAssetAmount,
+        estimatedAssetSymbol: quote.convertedAssetSymbol,
+        tonAddress,
+        memo,
+        mode: 'preparatory',
+        status: 'pending',
+        adminNote: null,
+        processedByUid: null,
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+      };
+      writeLocalDeposits([stubDoc, ...readLocalDeposits()]);
+      return stubDoc;
+    }
+
     const wallet = ensureLocalWalletInStorage(params.uid, nowMs);
     const nextBalance = wallet.balance + quote.amountCoins;
     const txId = `${requestId}_dep`;
@@ -383,13 +428,17 @@ export async function submitWithdrawalRequest(params: {
   }
 
   const walletRef = doc(db, 'wallets', params.uid);
+  const userRef = doc(db, 'users', params.uid);
   const payoutRef = doc(db, 'payoutRequests', requestId);
   const txRef = doc(db, 'wallets', params.uid, 'transactions', txId);
   const payoutPath = `payoutRequests/${requestId}`;
 
   try {
     return await runTransaction(db, async (tx) => {
-      const walletSnap = await tx.get(walletRef);
+      const [walletSnap, userSnap] = await Promise.all([
+        tx.get(walletRef),
+        tx.get(userRef),
+      ]);
       if (!walletSnap.exists()) {
         throwWithdrawValidationMessage('insufficient_available', 0);
       }
@@ -437,6 +486,13 @@ export async function submitWithdrawalRequest(params: {
         lastAction: 'withdraw_hold',
         updatedAt: serverTimestamp(),
       });
+
+      if (userSnap.exists()) {
+        tx.update(userRef, {
+          coinsBalance: nextBalance,
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       tx.set(txRef, {
         txId,
@@ -716,7 +772,11 @@ export async function adminProcessPayoutRequest(params: {
       }
 
       const walletRef = doc(db, 'wallets', existing.uid);
-      const walletSnap = await tx.get(walletRef);
+      const userRef = doc(db, 'users', existing.uid);
+      const [walletSnap, userSnap] = await Promise.all([
+        tx.get(walletRef),
+        tx.get(userRef),
+      ]);
       if (!walletSnap.exists()) {
         throw new Error('Кошелёк пользователя не найден.');
       }
@@ -799,6 +859,12 @@ export async function adminProcessPayoutRequest(params: {
         lastAction: 'withdraw_refund',
         updatedAt: serverTimestamp(),
       });
+      if (userSnap.exists()) {
+        tx.update(userRef, {
+          coinsBalance: nextBalance,
+          updatedAt: serverTimestamp(),
+        });
+      }
       tx.set(doc(db, 'wallets', existing.uid, 'transactions', txId), {
         txId,
         uid: existing.uid,
@@ -891,7 +957,11 @@ export async function adminProcessDepositRequest(params: {
       }
 
       const walletRef = doc(db, 'wallets', existing.uid);
-      const walletSnap = await tx.get(walletRef);
+      const userRef = doc(db, 'users', existing.uid);
+      const [walletSnap, userSnap] = await Promise.all([
+        tx.get(walletRef),
+        tx.get(userRef),
+      ]);
       if (!walletSnap.exists()) {
         throw new Error('Кошелёк пользователя ещё не инициализирован.');
       }
@@ -914,6 +984,12 @@ export async function adminProcessDepositRequest(params: {
         lastAction: 'deposit_confirm',
         updatedAt: serverTimestamp(),
       });
+      if (userSnap.exists()) {
+        tx.update(userRef, {
+          coinsBalance: nextBalance,
+          updatedAt: serverTimestamp(),
+        });
+      }
       tx.set(doc(db, 'wallets', existing.uid, 'transactions', txId), {
         txId,
         uid: existing.uid,

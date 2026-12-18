@@ -58,6 +58,44 @@ service cloud.firestore {
         || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBanned != true;
     }
 
+    function dailyBonusRewardForStreak(streak) {
+      return streak == 6 ? 150 : (streak == 7 ? 200 : 100);
+    }
+
+    function existingDailyStreak(data) {
+      return ('dailyBonusStreak' in data && data.dailyBonusStreak is int)
+        ? data.dailyBonusStreak
+        : 0;
+    }
+
+    function existingLastDailyClaim(data) {
+      return ('lastDailyBonusClaimAt' in data && data.lastDailyBonusClaimAt is timestamp)
+        ? data.lastDailyBonusClaimAt
+        : null;
+    }
+
+    function existingLastRescueClaim(data) {
+      return ('lastRescueClaimAt' in data && data.lastRescueClaimAt is timestamp)
+        ? data.lastRescueClaimAt
+        : null;
+    }
+
+    function expectedNextDailyStreak(prevStreak, lastClaim) {
+      return (lastClaim == null || request.time > lastClaim + duration.value(48, 'h'))
+        ? 1
+        : ((prevStreak >= 1 && prevStreak <= 6) ? (prevStreak + 1) : 1);
+    }
+
+    function isDailyBonusCooldownElapsed(lastClaim) {
+      return lastClaim == null
+        || request.time >= lastClaim + duration.value(24, 'h');
+    }
+
+    function isRescueCooldownElapsed(lastClaim) {
+      return lastClaim == null
+        || request.time >= lastClaim + duration.value(4, 'h');
+    }
+
     function expectedRakePercent() {
       return exists(/databases/$(database)/documents/config/economy)
         ? get(/databases/$(database)/documents/config/economy).data.rakePercent
@@ -171,9 +209,48 @@ service cloud.firestore {
         && stats.bestStreak == 0;
     }
 
+    function isValidModeStatsEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak'])
+        && entry.keys().hasOnly(['gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak'])
+        && entry.gamesPlayed is int && entry.gamesPlayed >= 0 && entry.gamesPlayed <= 100000
+        && entry.wins is int && entry.wins >= 0 && entry.wins <= 100000
+        && entry.losses is int && entry.losses >= 0 && entry.losses <= 100000
+        && entry.currentWinStreak is int && entry.currentWinStreak >= 0 && entry.currentWinStreak <= 100000
+        && entry.bestWinStreak is int && entry.bestWinStreak >= 0 && entry.bestWinStreak <= 100000;
+    }
+
+    function isValidPlayerModeStats(modeStats) {
+      return modeStats is map
+        && modeStats.keys().hasAll(['short', 'long'])
+        && modeStats.keys().hasOnly(['short', 'long'])
+        && isValidModeStatsEntry(modeStats.short)
+        && isValidModeStatsEntry(modeStats.long);
+    }
+
+    function isValidInitialModeStats(modeStats) {
+      return isValidPlayerModeStats(modeStats)
+        && modeStats.short.gamesPlayed == 0
+        && modeStats.short.wins == 0
+        && modeStats.short.losses == 0
+        && modeStats.short.currentWinStreak == 0
+        && modeStats.short.bestWinStreak == 0
+        && modeStats.long.gamesPlayed == 0
+        && modeStats.long.wins == 0
+        && modeStats.long.losses == 0
+        && modeStats.long.currentWinStreak == 0
+        && modeStats.long.bestWinStreak == 0;
+    }
+
     function isValidUserProfileDoc(data, userId) {
       return data.keys().hasAll(['uid', 'name', 'country', 'avatar', 'rating', 'stats', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar', 'rating', 'stats', 'isBanned', 'bannedReason', 'bannedAt', 'lastLoginAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar', 'rating', 'stats',
+          'gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak', 'modeStats',
+          'lastRatedRoomCode', 'lastRatedMatchKey',
+          'coinsBalance', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt',
+          'isBanned', 'bannedReason', 'bannedAt', 'lastLoginAt', 'createdAt', 'updatedAt'
+        ])
         && data.uid == userId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 24
         && data.country is string && data.country.size() <= 24
@@ -182,6 +259,18 @@ service cloud.firestore {
         && data.avatar is map
         && data.rating is int && data.rating >= 0 && data.rating <= 10000
         && data.stats is map
+        && (!('gamesPlayed' in data) || (data.gamesPlayed is int && data.gamesPlayed >= 0 && data.gamesPlayed <= 100000))
+        && (!('wins' in data) || (data.wins is int && data.wins >= 0 && data.wins <= 100000))
+        && (!('losses' in data) || (data.losses is int && data.losses >= 0 && data.losses <= 100000))
+        && (!('currentWinStreak' in data) || (data.currentWinStreak is int && data.currentWinStreak >= 0 && data.currentWinStreak <= 100000))
+        && (!('bestWinStreak' in data) || (data.bestWinStreak is int && data.bestWinStreak >= 0 && data.bestWinStreak <= 100000))
+        && (!('modeStats' in data) || isValidPlayerModeStats(data.modeStats))
+        && (!('lastRatedRoomCode' in data) || data.lastRatedRoomCode == null || isValidRoomCode(data.lastRatedRoomCode))
+        && (!('lastRatedMatchKey' in data) || data.lastRatedMatchKey == null || isValidId(data.lastRatedMatchKey))
+        && (!('coinsBalance' in data) || (data.coinsBalance is int && data.coinsBalance >= 0))
+        && (!('dailyBonusStreak' in data) || (data.dailyBonusStreak is int && data.dailyBonusStreak >= 0 && data.dailyBonusStreak <= 7))
+        && (!('lastDailyBonusClaimAt' in data) || data.lastDailyBonusClaimAt == null || data.lastDailyBonusClaimAt is timestamp)
+        && (!('lastRescueClaimAt' in data) || data.lastRescueClaimAt == null || data.lastRescueClaimAt is timestamp)
         && (!('isBanned' in data) || data.isBanned is bool)
         && (!('bannedReason' in data) || data.bannedReason == null || (data.bannedReason is string && data.bannedReason.size() <= 200));
     }
@@ -195,7 +284,7 @@ service cloud.firestore {
         && data.frozen is int
         && data.frozen >= 0
         && data.lastAction in [
-          'init', 'stake_lock_host', 'stake_lock_guest', 'stake_refund',
+          'init', 'daily_bonus', 'rescue_refill', 'stake_lock_host', 'stake_lock_guest', 'stake_refund',
           'settle_win', 'settle_loss', 'admin_adjustment',
           'deposit_confirm', 'withdraw_hold', 'withdraw_paid', 'withdraw_refund'
         ]
@@ -210,7 +299,7 @@ service cloud.firestore {
         && data.txId == txId
         && data.uid == userId
         && data.type in [
-          'initial_bonus', 'stake_lock', 'stake_refund', 'win', 'loss', 'rake',
+          'initial_bonus', 'daily_bonus', 'rescue_refill', 'stake_lock', 'stake_refund', 'win', 'loss', 'rake',
           'admin_adjustment', 'deposit_confirm', 'withdraw_hold', 'withdraw_paid', 'withdraw_refund'
         ]
         && data.amount is int
@@ -267,14 +356,14 @@ service cloud.firestore {
         && isValidId(data.uid)
         && data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 32
         && (!('playerEmail' in data) || data.playerEmail == null || (data.playerEmail is string && data.playerEmail.size() <= 128))
-        && data.method in ['card', 'apple_pay', 'google_pay', 'ton_direct']
-        && data.settlementRail in ['ton', 'usdt']
+        && data.method in ['card', 'apple_pay', 'google_pay', 'ton_direct', 'telegram_stars']
+        && data.settlementRail in ['ton', 'usdt', 'stars']
         && data.amountCoins is int && data.amountCoins >= 5 && data.amountCoins <= 100000
         && data.fiatCurrency == 'USD'
         && (data.fiatChargeUsd is int || data.fiatChargeUsd is float) && data.fiatChargeUsd >= 0
         && (data.gatewayFeeUsd is int || data.gatewayFeeUsd is float) && data.gatewayFeeUsd >= 0
         && (data.estimatedAssetAmount is int || data.estimatedAssetAmount is float) && data.estimatedAssetAmount > 0
-        && data.estimatedAssetSymbol in ['TON', 'USDT']
+        && data.estimatedAssetSymbol in ['TON', 'USDT', 'STARS']
         && (!('tonAddress' in data) || data.tonAddress == null || (data.tonAddress is string && data.tonAddress.size() <= 128))
         && (!('memo' in data) || data.memo == null || (data.memo is string && data.memo.size() <= 40))
         && data.mode == 'preparatory'
@@ -345,6 +434,211 @@ service cloud.firestore {
         && incoming().lastTxId is string
         && isValidId(incoming().lastTxId)
         && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletDailyBonusUpdate(userId) {
+      let userBefore = get(/databases/$(database)/documents/users/$(userId)).data;
+      let userAfter = getAfter(/databases/$(database)/documents/users/$(userId)).data;
+      let lastClaim = existingLastDailyClaim(userBefore);
+      let prevStreak = existingDailyStreak(userBefore);
+      let expectedStreak = expectedNextDailyStreak(prevStreak, lastClaim);
+      let reward = dailyBonusRewardForStreak(expectedStreak);
+      return request.auth.uid == userId
+        && exists(/databases/$(database)/documents/users/$(userId))
+        && (!('isBanned' in userBefore) || userBefore.isBanned != true)
+        && incoming().lastAction == 'daily_bonus'
+        && incoming().lastRoomCode == null
+        && incoming().lastTxId is string
+        && isValidId(incoming().lastTxId)
+        && incoming().lastTxId.matches('^daily_[a-zA-Z0-9_\\-]+$')
+        && incoming().frozen == existing().frozen
+        && isDailyBonusCooldownElapsed(lastClaim)
+        && incoming().balance == existing().balance + reward
+        && userAfter.coinsBalance == incoming().balance
+        && userAfter.dailyBonusStreak == expectedStreak
+        && userAfter.lastDailyBonusClaimAt == request.time
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletRescueRefillUpdate(userId) {
+      let userBefore = get(/databases/$(database)/documents/users/$(userId)).data;
+      let userAfter = getAfter(/databases/$(database)/documents/users/$(userId)).data;
+      let lastClaim = existingLastRescueClaim(userBefore);
+      return request.auth.uid == userId
+        && exists(/databases/$(database)/documents/users/$(userId))
+        && (!('isBanned' in userBefore) || userBefore.isBanned != true)
+        && incoming().lastAction == 'rescue_refill'
+        && incoming().lastRoomCode == null
+        && incoming().lastTxId is string
+        && isValidId(incoming().lastTxId)
+        && incoming().lastTxId.matches('^rescue_[a-zA-Z0-9_\\-]+$')
+        && incoming().frozen == existing().frozen
+        && existing().balance < 50
+        && isRescueCooldownElapsed(lastClaim)
+        && incoming().balance == existing().balance + 100
+        && userAfter.coinsBalance == incoming().balance
+        && userAfter.lastRescueClaimAt == request.time
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidUserLegacyEconomyInit(userId) {
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      return request.auth.uid == userId
+        && !('coinsBalance' in existing())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'coinsBalance', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt', 'updatedAt'
+        ])
+        && incoming().dailyBonusStreak == 0
+        && incoming().lastDailyBonusClaimAt == null
+        && incoming().lastRescueClaimAt == null
+        && incoming().coinsBalance is int
+        && incoming().coinsBalance == walletAfter.balance;
+    }
+
+    function isValidUserDailyBonusClaim(userId) {
+      let walletBefore = get(/databases/$(database)/documents/wallets/$(userId)).data;
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      let lastClaim = existingLastDailyClaim(existing());
+      let prevStreak = existingDailyStreak(existing());
+      let expectedStreak = expectedNextDailyStreak(prevStreak, lastClaim);
+      let reward = dailyBonusRewardForStreak(expectedStreak);
+      return request.auth.uid == userId
+        && (!('isBanned' in existing()) || existing().isBanned != true)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'coinsBalance', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'updatedAt'
+        ])
+        && isDailyBonusCooldownElapsed(lastClaim)
+        && incoming().dailyBonusStreak == expectedStreak
+        && incoming().lastDailyBonusClaimAt == request.time
+        && walletAfter.lastAction == 'daily_bonus'
+        && walletAfter.updatedAt == request.time
+        && walletAfter.balance == walletBefore.balance + reward
+        && incoming().coinsBalance == walletAfter.balance
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(walletAfter.lastTxId));
+    }
+
+    function isValidUserRescueRefillClaim(userId) {
+      let walletBefore = get(/databases/$(database)/documents/wallets/$(userId)).data;
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      let lastClaim = existingLastRescueClaim(existing());
+      return request.auth.uid == userId
+        && (!('isBanned' in existing()) || existing().isBanned != true)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'coinsBalance', 'lastRescueClaimAt', 'updatedAt'
+        ])
+        && walletBefore.balance < 50
+        && isRescueCooldownElapsed(lastClaim)
+        && incoming().lastRescueClaimAt == request.time
+        && walletAfter.lastAction == 'rescue_refill'
+        && walletAfter.updatedAt == request.time
+        && walletAfter.balance == walletBefore.balance + 100
+        && incoming().coinsBalance == walletAfter.balance
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(walletAfter.lastTxId));
+    }
+
+    function isValidUserCoinsSyncFromWallet(userId) {
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      return incoming().diff(existing()).affectedKeys().hasOnly(['coinsBalance', 'updatedAt'])
+        && incoming().coinsBalance is int
+        && incoming().coinsBalance >= 0
+        && (
+          (
+            walletAfter.updatedAt == request.time
+            && incoming().coinsBalance == walletAfter.balance
+            && (
+              (
+                request.auth.uid == userId
+                && walletAfter.lastAction in ['stake_lock_host', 'stake_lock_guest', 'stake_refund', 'withdraw_hold']
+              )
+              || (
+                isAdmin()
+                && walletAfter.lastAction in ['admin_adjustment', 'deposit_confirm', 'withdraw_paid', 'withdraw_refund']
+              )
+            )
+          )
+          || (
+            request.auth.uid == userId
+            && exists(/databases/$(database)/documents/wallets/$(userId))
+            && incoming().coinsBalance == get(/databases/$(database)/documents/wallets/$(userId)).data.balance
+          )
+        );
+    }
+
+    function existingUserStat(data, key, fallbackKey) {
+      return (key in data && data[key] is int)
+        ? data[key]
+        : ((fallbackKey in data.stats && data.stats[fallbackKey] is int) ? data.stats[fallbackKey] : 0);
+    }
+
+    function existingModeEntry(data, mode) {
+      return ('modeStats' in data && data.modeStats is map && mode in data.modeStats && data.modeStats[mode] is map)
+        ? data.modeStats[mode]
+        : {'gamesPlayed': 0, 'wins': 0, 'losses': 0, 'currentWinStreak': 0, 'bestWinStreak': 0};
+    }
+
+    function isModeEntryIncremented(prev, next, won) {
+      let nextStreak = won ? (prev.currentWinStreak + 1) : 0;
+      let nextBest = nextStreak > prev.bestWinStreak ? nextStreak : prev.bestWinStreak;
+      return next.gamesPlayed == prev.gamesPlayed + 1
+        && next.wins == prev.wins + (won ? 1 : 0)
+        && next.losses == prev.losses + (won ? 0 : 1)
+        && next.currentWinStreak == nextStreak
+        && next.bestWinStreak == nextBest;
+    }
+
+    function isValidUserOnlineMatchResultUpdate(userId) {
+      let roomCode = incoming().lastRatedRoomCode;
+      let matchKey = incoming().lastRatedMatchKey;
+      let room = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      let userSide = userId == room.hostUid
+        ? room.hostSide
+        : (room.hostSide == 'white' ? 'black' : 'white');
+      let won = ('payoutWinnerUid' in room && room.payoutWinnerUid is string)
+        ? (room.payoutWinnerUid == userId)
+        : (userSide == 'white' ? (room.scores.white >= room.scores.black) : (room.scores.black > room.scores.white));
+      let rawNextRating = existing().rating + (won ? 20 : -15);
+      let expectedRating = rawNextRating < 0 ? 0 : (rawNextRating > 10000 ? 10000 : rawNextRating);
+      let prevGames = existingUserStat(existing(), 'gamesPlayed', 'matchesPlayed');
+      let prevWins = existingUserStat(existing(), 'wins', 'wins');
+      let prevLosses = existingUserStat(existing(), 'losses', 'losses');
+      let prevStreak = existingUserStat(existing(), 'currentWinStreak', 'currentStreak');
+      let prevBest = existingUserStat(existing(), 'bestWinStreak', 'bestStreak');
+      let expectedStreak = won ? (prevStreak + 1) : 0;
+      let expectedBest = expectedStreak > prevBest ? expectedStreak : prevBest;
+      let expectedMars = existing().stats.marsWins + ((won && 'lastRoundResult' in room && room.lastRoundResult is map && 'rank' in room.lastRoundResult && room.lastRoundResult.rank == 'mars') ? 1 : 0);
+      let otherMode = room.mode == 'short' ? 'long' : 'short';
+      let prevActiveMode = existingModeEntry(existing(), room.mode);
+      let prevOtherMode = existingModeEntry(existing(), otherMode);
+      return request.auth.uid == userId
+        && isValidRoomCode(roomCode)
+        && isValidId(matchKey)
+        && matchKey == (roomCode + '_' + string(room.roundNumber))
+        && exists(/databases/$(database)/documents/rooms/$(roomCode))
+        && room.status == 'match_over'
+        && room.guestUid != null
+        && (userId == room.hostUid || userId == room.guestUid)
+        && room.mode in ['short', 'long']
+        && !exists(/databases/$(database)/documents/users/$(userId)/ratedMatches/$(matchKey))
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/ratedMatches/$(matchKey))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'rating', 'gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak',
+          'stats', 'modeStats', 'lastRatedRoomCode', 'lastRatedMatchKey', 'updatedAt'
+        ])
+        && incoming().rating == expectedRating
+        && incoming().gamesPlayed == prevGames + 1
+        && incoming().wins == prevWins + (won ? 1 : 0)
+        && incoming().losses == prevLosses + (won ? 0 : 1)
+        && incoming().currentWinStreak == expectedStreak
+        && incoming().bestWinStreak == expectedBest
+        && incoming().stats.matchesPlayed == incoming().gamesPlayed
+        && incoming().stats.wins == incoming().wins
+        && incoming().stats.losses == incoming().losses
+        && incoming().stats.currentStreak == incoming().currentWinStreak
+        && incoming().stats.bestStreak == incoming().bestWinStreak
+        && incoming().stats.marsWins == expectedMars
+        && isValidPlayerModeStats(incoming().modeStats)
+        && isModeEntryIncremented(prevActiveMode, incoming().modeStats[room.mode], won)
+        && incoming().modeStats[otherMode] == prevOtherMode;
     }
 
     function isValidWalletDepositConfirmUpdate(userId) {
@@ -694,9 +988,39 @@ service cloud.firestore {
             && walletAfter.lastAction == 'init'
             && walletAfter.lastTxId == txId
             && incoming().roomCode == null
-            && incoming().amount == 0
-            && incoming().signedDelta == 0
-            && incoming().balanceAfter == 0
+            && incoming().amount == 500
+            && incoming().signedDelta == 500
+            && incoming().balanceAfter == 500
+            && incoming().stake == 0
+            && incoming().pot == 0
+            && incoming().rakeAmount == 0
+          )
+          || (
+            request.auth.uid == userId
+            && incoming().type == 'daily_bonus'
+            && txId.matches('^daily_[a-zA-Z0-9_\\-]+$')
+            && walletAfter.lastAction == 'daily_bonus'
+            && walletAfter.lastTxId == txId
+            && getAfter(/databases/$(database)/documents/users/$(userId)).data.lastDailyBonusClaimAt == request.time
+            && incoming().roomCode == null
+            && incoming().amount == dailyBonusRewardForStreak(getAfter(/databases/$(database)/documents/users/$(userId)).data.dailyBonusStreak)
+            && incoming().signedDelta == incoming().amount
+            && incoming().balanceAfter == walletAfter.balance
+            && incoming().stake == 0
+            && incoming().pot == 0
+            && incoming().rakeAmount == 0
+          )
+          || (
+            request.auth.uid == userId
+            && incoming().type == 'rescue_refill'
+            && txId.matches('^rescue_[a-zA-Z0-9_\\-]+$')
+            && walletAfter.lastAction == 'rescue_refill'
+            && walletAfter.lastTxId == txId
+            && getAfter(/databases/$(database)/documents/users/$(userId)).data.lastRescueClaimAt == request.time
+            && incoming().roomCode == null
+            && incoming().amount == 100
+            && incoming().signedDelta == 100
+            && incoming().balanceAfter == walletAfter.balance
             && incoming().stake == 0
             && incoming().pot == 0
             && incoming().rakeAmount == 0
@@ -826,8 +1150,20 @@ service cloud.firestore {
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidUserProfileDoc(incoming(), userId)
-        && incoming().rating == 1200
+        && incoming().rating == 1000
         && isValidInitialStats(incoming().stats)
+        && (!('gamesPlayed' in incoming()) || incoming().gamesPlayed == 0)
+        && (!('wins' in incoming()) || incoming().wins == 0)
+        && (!('losses' in incoming()) || incoming().losses == 0)
+        && (!('currentWinStreak' in incoming()) || incoming().currentWinStreak == 0)
+        && (!('bestWinStreak' in incoming()) || incoming().bestWinStreak == 0)
+        && (!('modeStats' in incoming()) || isValidInitialModeStats(incoming().modeStats))
+        && (!('lastRatedRoomCode' in incoming()) || incoming().lastRatedRoomCode == null)
+        && (!('lastRatedMatchKey' in incoming()) || incoming().lastRatedMatchKey == null)
+        && (!('coinsBalance' in incoming()) || incoming().coinsBalance == 500)
+        && (!('dailyBonusStreak' in incoming()) || incoming().dailyBonusStreak == 0)
+        && (!('lastDailyBonusClaimAt' in incoming()) || incoming().lastDailyBonusClaimAt == null)
+        && (!('lastRescueClaimAt' in incoming()) || incoming().lastRescueClaimAt == null)
         && (!('isBanned' in incoming()) || incoming().isBanned == false)
         && (!('bannedReason' in incoming()) || incoming().bannedReason == null)
         && (!('bannedAt' in incoming()) || incoming().bannedAt == null)
@@ -853,6 +1189,11 @@ service cloud.firestore {
             && !('preferredMode' in incoming())
             && !('id' in incoming())
           )
+          || isValidUserLegacyEconomyInit(userId)
+          || isValidUserDailyBonusClaim(userId)
+          || isValidUserRescueRefillClaim(userId)
+          || isValidUserCoinsSyncFromWallet(userId)
+          || isValidUserOnlineMatchResultUpdate(userId)
           || (
             isAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly(['isBanned', 'bannedReason', 'bannedAt', 'updatedAt'])
@@ -860,6 +1201,33 @@ service cloud.firestore {
         );
 
       allow delete: if false;
+
+      match /ratedMatches/{matchKey} {
+        allow get, list: if isSignedIn()
+          && isValidId(userId)
+          && (request.auth.uid == userId || isAdmin());
+
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(matchKey)
+          && request.auth.uid == userId
+          && incoming().keys().hasAll(['matchKey', 'roomCode', 'mode', 'roundNumber', 'won', 'ratingBefore', 'ratingAfter', 'ratingDelta', 'createdAt'])
+          && incoming().keys().hasOnly(['matchKey', 'roomCode', 'mode', 'roundNumber', 'won', 'ratingBefore', 'ratingAfter', 'ratingDelta', 'createdAt'])
+          && incoming().matchKey == matchKey
+          && isValidRoomCode(incoming().roomCode)
+          && incoming().mode in ['short', 'long']
+          && incoming().roundNumber is int && incoming().roundNumber >= 1
+          && incoming().won is bool
+          && incoming().ratingBefore is int && incoming().ratingBefore >= 0 && incoming().ratingBefore <= 10000
+          && incoming().ratingAfter is int && incoming().ratingAfter >= 0 && incoming().ratingAfter <= 10000
+          && incoming().ratingDelta is int && incoming().ratingDelta >= -15 && incoming().ratingDelta <= 20
+          && incoming().createdAt == request.time
+          && getAfter(/databases/$(database)/documents/users/$(userId)).data.lastRatedMatchKey == matchKey
+          && getAfter(/databases/$(database)/documents/users/$(userId)).data.lastRatedRoomCode == incoming().roomCode
+          && getAfter(/databases/$(database)/documents/users/$(userId)).data.updatedAt == request.time;
+
+        allow update, delete: if false;
+      }
     }
 
     match /wallets/{userId} {
@@ -873,7 +1241,7 @@ service cloud.firestore {
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidWalletDoc(incoming(), userId)
-        && incoming().balance == 0
+        && incoming().balance == 500
         && incoming().frozen == 0
         && incoming().lastAction == 'init'
         && incoming().lastRoomCode == null
@@ -890,7 +1258,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
         && (
-          isValidWalletHostLockUpdate(userId)
+          isValidWalletDailyBonusUpdate(userId)
+          || isValidWalletRescueRefillUpdate(userId)
+          || isValidWalletHostLockUpdate(userId)
           || isValidWalletGuestLockUpdate(userId)
           || isValidWalletRefundUpdate(userId)
           || isValidWalletSettleWinUpdate(userId)
@@ -1079,7 +1449,7 @@ service cloud.firestore {
         && (
           (incoming().stake == 0 && incoming().rakePercent == 0)
           || (
-            incoming().stake > 0
+            incoming().stake >= 50
             && incoming().rakePercent == expectedRakePercent()
             && incoming().turnDurationSec == 45
             && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastAction == 'stake_lock_host'

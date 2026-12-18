@@ -17,9 +17,12 @@ import {
 import { AccountPage } from './components/AccountPage';
 import { AdminDashboard } from './components/AdminDashboard';
 import { BackgammonBoard } from './components/BackgammonBoard';
+import { BalanceModal, CoinPackPaymentMethod } from './components/BalanceModal';
+import { DailyBonusModal } from './components/DailyBonusModal';
 import { GameOverModal } from './components/GameOverModal';
 import { GameSidebar } from './components/GameSidebar';
 import { OnlineLobbyScreen } from './components/OnlineLobbyScreen';
+import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { ProfileModal } from './components/ProfileModal';
 import { RegistrationModal } from './components/RegistrationModal';
 import { RulesModal } from './components/RulesModal';
@@ -115,6 +118,7 @@ import {
   buildDefaultProfileFromGoogleUser,
   buildDefaultProfileFromTelegramUser,
   fetchCloudUserProfile,
+  recordOnlineMatchOutcomeInFirestore,
   saveCloudUserProfile,
 } from './services/userProfileService';
 import { DEFAULT_ECONOMY_CONFIG } from './services/adminLogic';
@@ -126,7 +130,14 @@ import {
   readLocalBoardTheme,
   subscribeToBoardTheme,
 } from './services/boardThemeService';
-import { computePaidTimerDisplay } from './services/walletLogic';
+import {
+  CoinPack,
+  computeDailyBonusStatus,
+  computePaidTimerDisplay,
+  computeRescueStatus,
+  formatCoins,
+  quoteCoinPackDeposit,
+} from './services/walletLogic';
 import { useI18n } from './i18n/I18nContext';
 import {
   submitDepositRequest,
@@ -135,11 +146,14 @@ import {
   subscribeToUserPayouts,
 } from './services/cashierService';
 import {
+  claimDailyBonus,
+  claimRescueRefill,
   claimTestFaucet,
   createInitialWalletDoc,
   ensureWalletInitialized,
   subscribeToWallet,
   subscribeToWalletTransactions,
+  syncUserCoinsBalanceFromWallet,
 } from './services/walletService';
 import {
   applyTelegramThemeColors,
@@ -273,6 +287,23 @@ export default function App() {
   const [walletTxs, setWalletTxs] = useState<WalletTransactionDoc[]>([]);
   const [depositRequests, setDepositRequests] = useState<DepositRequestDoc[]>([]);
   const [payoutRequests, setPayoutRequests] = useState<PayoutRequestDoc[]>([]);
+
+  const [dailyBonusOpen, setDailyBonusOpen] = useState(false);
+  const [dailyBonusBusy, setDailyBonusBusy] = useState(false);
+  const [dailyBonusError, setDailyBonusError] = useState<string | null>(null);
+  const [dailyBonusSuccess, setDailyBonusSuccess] = useState<string | null>(null);
+
+  const [balanceModalOpen, setBalanceModalOpen] = useState(false);
+  const [balanceShortageStake, setBalanceShortageStake] = useState<number | null>(null);
+  const [rescueBusy, setRescueBusy] = useState(false);
+  const [rescueError, setRescueError] = useState<string | null>(null);
+  const [rescueNotice, setRescueNotice] = useState<string | null>(null);
+  const [packBusyId, setPackBusyId] = useState<string | null>(null);
+  const [packError, setPackError] = useState<string | null>(null);
+  const [packNotice, setPackNotice] = useState<string | null>(null);
+  const [playerProfileModalOpen, setPlayerProfileModalOpen] = useState(false);
+  const [economyNowMs, setEconomyNowMs] = useState(() => Date.now());
+  const didPromptDailyBonusForRef = useRef<string | null>(null);
 
   const timersRef = useRef<number[]>([]);
   const aiRunningTurnRef = useRef<number | null>(null);
@@ -551,7 +582,20 @@ export default function App() {
       lobbyTransport,
       currentActorId,
       (nextWallet) => {
-        if (active) setWallet(nextWallet);
+        if (!active) return;
+        setWallet(nextWallet);
+        setProfile((prev) =>
+          prev.coinsBalance === nextWallet.balance
+            ? prev
+            : { ...prev, coinsBalance: nextWallet.balance }
+        );
+        if (
+          lobbyTransport === 'firebase' &&
+          typeof profileRef.current.coinsBalance === 'number' &&
+          Math.floor(profileRef.current.coinsBalance) !== Math.floor(nextWallet.balance)
+        ) {
+          void syncUserCoinsBalanceFromWallet(currentActorId, nextWallet.balance);
+        }
       },
       (err) => {
         console.error('Wallet subscription error:', err);
@@ -1014,12 +1058,14 @@ export default function App() {
     }
   }, [authLoading, authUser, cloudProfileLoaded, guestEntered, screen, room.status]);
 
-  // Record completed match stats once when match reaches match_over
+  // Record completed online match stats once when match reaches match_over.
+  // Bot (AI) and local matches must NOT affect the player's main rating.
   useEffect(() => {
     if (
       screen !== 'playing' ||
       room.status !== 'match_over' ||
-      !room.lastRoundResult
+      !room.lastRoundResult ||
+      room.opponent !== 'online'
     ) {
       return;
     }
@@ -1027,24 +1073,75 @@ export default function App() {
     if (recordedMatchIdRef.current === matchKey) return;
     recordedMatchIdRef.current = matchKey;
 
-    if (room.opponent !== 'local') {
-      const mySide = room.localSide ?? 'white';
-      const oppSide = mySide === 'white' ? 'black' : 'white';
-      const myWonMatch = room.scores[mySide] >= room.scores[oppSide];
-      const wonByMars =
-        myWonMatch && room.lastRoundResult.rank === 'mars';
-      setProfile((prev) =>
-        recordMatchOutcome(prev, {
-          won: myWonMatch,
-          wonByMars,
-        })
-      );
+    if (lobbyTransport === 'firebase' && authUser && room.roomCode) {
+      const code = room.roomCode;
+      let cancelled = false;
+      const attemptRecord = (attempt: number) => {
+        void recordOnlineMatchOutcomeInFirestore(authUser.uid, code)
+          .then((res) => {
+            if (cancelled) return;
+            if (!res) {
+              if (attempt < 5) {
+                window.setTimeout(() => attemptRecord(attempt + 1), 900);
+              } else if (recordedMatchIdRef.current === matchKey) {
+                recordedMatchIdRef.current = null;
+              }
+              return;
+            }
+            setProfile((prev) => {
+              const next: PlayerProfile = {
+                ...prev,
+                rating: res.rating,
+                gamesPlayed: res.gamesPlayed,
+                wins: res.wins,
+                losses: res.losses,
+                currentWinStreak: res.currentWinStreak,
+                bestWinStreak: res.bestWinStreak,
+                stats: res.stats,
+                modeStats: res.modeStats,
+                lastRatedRoomCode: code,
+                lastRatedMatchKey: res.matchKey,
+              };
+              savePlayerProfile(next);
+              return next;
+            });
+          })
+          .catch((err) => {
+            console.error('Failed to record online match rating:', err);
+            if (!cancelled && attempt < 3) {
+              window.setTimeout(() => attemptRecord(attempt + 1), 1200);
+            } else if (recordedMatchIdRef.current === matchKey) {
+              recordedMatchIdRef.current = null;
+            }
+          });
+      };
+      attemptRecord(0);
+      return () => {
+        cancelled = true;
+      };
     }
+
+    const mySide = room.localSide ?? 'white';
+    const oppSide = mySide === 'white' ? 'black' : 'white';
+    const myWonMatch = room.scores[mySide] >= room.scores[oppSide];
+    const wonByMars =
+      myWonMatch && room.lastRoundResult.rank === 'mars';
+    setProfile((prev) =>
+      recordMatchOutcome(prev, {
+        won: myWonMatch,
+        wonByMars,
+        mode: room.mode,
+        isOnline: true,
+      })
+    );
   }, [
     authUser,
+    lobbyTransport,
     room.lastRoundResult,
     room.localSide,
+    room.mode,
     room.opponent,
+    room.roomCode,
     room.roomId,
     room.roundNumber,
     room.scores,
@@ -1317,14 +1414,199 @@ export default function App() {
     }
   }, [lobbyTransport]);
 
+  const dailyBonusStatus = useMemo(
+    () =>
+      computeDailyBonusStatus({
+        dailyBonusStreak: profile.dailyBonusStreak ?? 0,
+        lastDailyBonusClaimAtMs: profile.lastDailyBonusClaimAtMs ?? null,
+        nowMs: economyNowMs,
+      }),
+    [economyNowMs, profile.dailyBonusStreak, profile.lastDailyBonusClaimAtMs]
+  );
+
+  const rescueStatus = useMemo(
+    () =>
+      computeRescueStatus({
+        coinsBalance: wallet.balance,
+        lastRescueClaimAtMs: profile.lastRescueClaimAtMs ?? null,
+        nowMs: economyNowMs,
+      }),
+    [economyNowMs, profile.lastRescueClaimAtMs, wallet.balance]
+  );
+
+  useEffect(() => {
+    if (!dailyBonusOpen && !balanceModalOpen) return;
+    setEconomyNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setEconomyNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [balanceModalOpen, dailyBonusOpen]);
+
+  useEffect(() => {
+    if (authLoading || screen !== 'lobby' || !authUser) return;
+    if (lobbyTransport === 'firebase' && !cloudProfileLoaded) return;
+    if (profile.isBanned === true) return;
+    if (didPromptDailyBonusForRef.current === currentActorId) return;
+    const statusNow = computeDailyBonusStatus({
+      dailyBonusStreak: profile.dailyBonusStreak ?? 0,
+      lastDailyBonusClaimAtMs: profile.lastDailyBonusClaimAtMs ?? null,
+      nowMs: Date.now(),
+    });
+    if (statusNow.canClaim) {
+      didPromptDailyBonusForRef.current = currentActorId;
+      setDailyBonusError(null);
+      setDailyBonusSuccess(null);
+      setEconomyNowMs(Date.now());
+      setDailyBonusOpen(true);
+    }
+  }, [
+    authLoading,
+    authUser,
+    cloudProfileLoaded,
+    currentActorId,
+    lobbyTransport,
+    profile.dailyBonusStreak,
+    profile.isBanned,
+    profile.lastDailyBonusClaimAtMs,
+    screen,
+  ]);
+
+  const handleOpenBalanceModal = useCallback((shortageStake?: number | null) => {
+    setRescueError(null);
+    setRescueNotice(null);
+    setPackError(null);
+    setPackNotice(null);
+    setBalanceShortageStake(
+      typeof shortageStake === 'number' && shortageStake > 0 ? shortageStake : null
+    );
+    setEconomyNowMs(Date.now());
+    setBalanceModalOpen(true);
+  }, []);
+
+  const handleOpenDailyBonus = useCallback(() => {
+    setDailyBonusError(null);
+    setDailyBonusSuccess(null);
+    setEconomyNowMs(Date.now());
+    setDailyBonusOpen(true);
+  }, []);
+
+  const handleClaimDailyBonus = useCallback(async () => {
+    setDailyBonusBusy(true);
+    setDailyBonusError(null);
+    setDailyBonusSuccess(null);
+    try {
+      const result = await claimDailyBonus(lobbyTransport, currentActorId);
+      setWallet(result.wallet);
+      setProfile((prev) => {
+        const next: PlayerProfile = {
+          ...prev,
+          coinsBalance: result.wallet.balance,
+          dailyBonusStreak: result.streak,
+          lastDailyBonusClaimAtMs: result.claimedAtMs,
+        };
+        if (lobbyTransport !== 'firebase') {
+          savePlayerProfile(next);
+        }
+        return next;
+      });
+      setEconomyNowMs(result.claimedAtMs);
+      setDailyBonusSuccess(
+        `Начислено +${formatCoins(result.reward)} за День ${result.streak}!`
+      );
+    } catch (err) {
+      setDailyBonusError(
+        err instanceof Error ? err.message : 'Не удалось получить ежедневный бонус.'
+      );
+    } finally {
+      setDailyBonusBusy(false);
+    }
+  }, [currentActorId, lobbyTransport]);
+
+  const handleClaimRescueRefill = useCallback(async () => {
+    setRescueBusy(true);
+    setRescueError(null);
+    setRescueNotice(null);
+    try {
+      const result = await claimRescueRefill(lobbyTransport, currentActorId);
+      setWallet(result.wallet);
+      setProfile((prev) => {
+        const next: PlayerProfile = {
+          ...prev,
+          coinsBalance: result.wallet.balance,
+          lastRescueClaimAtMs: result.claimedAtMs,
+        };
+        if (lobbyTransport !== 'firebase') {
+          savePlayerProfile(next);
+        }
+        return next;
+      });
+      setEconomyNowMs(result.claimedAtMs);
+      setRescueNotice(
+        `Спасательный круг активирован: +${formatCoins(result.amount)} на ваш баланс!`
+      );
+    } catch (err) {
+      setRescueError(
+        err instanceof Error ? err.message : 'Не удалось получить бесплатное пополнение.'
+      );
+    } finally {
+      setRescueBusy(false);
+    }
+  }, [currentActorId, lobbyTransport]);
+
+  const handleRequestCoinPack = useCallback(
+    async (pack: CoinPack, paymentMethod: CoinPackPaymentMethod) => {
+      setPackBusyId(pack.id);
+      setPackError(null);
+      setPackNotice(null);
+      try {
+        const isStars = paymentMethod === 'telegram_stars';
+        const packQuote = quoteCoinPackDeposit(pack, paymentMethod);
+        const req = await submitDepositRequest({
+          transport: lobbyTransport,
+          uid: currentActorId,
+          playerName: profileRef.current.name,
+          playerEmail: authUser?.email ?? profileRef.current.email ?? null,
+          amountCoins: packQuote.amountCoins,
+          method: packQuote.method,
+          settlementRail: packQuote.settlementRail,
+          stubOnly: true,
+          overrideQuote: {
+            settlementRail: packQuote.settlementRail,
+            fiatChargeUsd: packQuote.fiatChargeUsd,
+            gatewayFeeUsd: packQuote.gatewayFeeUsd,
+            estimatedAssetAmount: packQuote.estimatedAssetAmount,
+            estimatedAssetSymbol: packQuote.estimatedAssetSymbol,
+          },
+        });
+        setPackNotice(
+          `Тестовая заявка #${req.requestId.slice(-6)} на пакет «${pack.label}» (+${formatCoins(pack.coins)} — ${
+            isStars ? `${pack.starsPrice} ★` : `${pack.usdtPrice.toFixed(2)} USDT`
+          }) создана со статусом «ожидает оплаты».`
+        );
+      } catch (err) {
+        setPackError(
+          err instanceof Error ? err.message : 'Не удалось создать тестовую заявку.'
+        );
+      } finally {
+        setPackBusyId(null);
+      }
+    },
+    [authUser?.email, currentActorId, lobbyTransport]
+  );
+
   const handleClaimFaucet = useCallback(async () => {
+    if (lobbyTransport === 'firebase') {
+      await handleClaimRescueRefill();
+      return;
+    }
     const updated = await claimTestFaucet(
       lobbyTransport,
       currentActorId,
       economyConfig
     );
     setWallet(updated);
-  }, [currentActorId, economyConfig, lobbyTransport]);
+  }, [currentActorId, economyConfig, handleClaimRescueRefill, lobbyTransport]);
 
   const handleSubmitDeposit = useCallback(
     async (params: {
@@ -2220,10 +2502,14 @@ export default function App() {
             setAccountInitialTab('profile');
             setScreen('account');
           }}
+          onOpenProfileModal={() => setPlayerProfileModalOpen(true)}
           onOpenWallet={() => {
             setAccountInitialTab('wallet');
             setScreen('account');
           }}
+          onOpenBalanceModal={handleOpenBalanceModal}
+          onOpenDailyBonus={handleOpenDailyBonus}
+          dailyBonusClaimable={dailyBonusStatus.canClaim}
           onOpenAdmin={() => setScreen('admin')}
           onOpenAuth={() => {
             setAuthError(null);
@@ -2344,6 +2630,51 @@ export default function App() {
         onLanguageChange={handleLanguageChange}
         onSave={handleSaveProfile}
         onClose={() => setProfileOpen(false)}
+      />
+
+      <PlayerProfileModal
+        isOpen={playerProfileModalOpen}
+        profile={profile}
+        coinsBalance={wallet.balance}
+        actorId={currentActorId}
+        onOpenBalance={() => handleOpenBalanceModal(null)}
+        onEditProfile={() => {
+          setAccountInitialTab('profile');
+          setScreen('account');
+        }}
+        onClose={() => setPlayerProfileModalOpen(false)}
+      />
+
+      <DailyBonusModal
+        isOpen={dailyBonusOpen}
+        status={dailyBonusStatus}
+        busy={dailyBonusBusy}
+        error={dailyBonusError}
+        successMessage={dailyBonusSuccess}
+        onClaim={() => void handleClaimDailyBonus()}
+        onClose={() => setDailyBonusOpen(false)}
+      />
+
+      <BalanceModal
+        isOpen={balanceModalOpen}
+        coinsBalance={wallet.balance}
+        frozenCoins={wallet.frozen}
+        rescueStatus={rescueStatus}
+        shortageStake={balanceShortageStake}
+        rescueBusy={rescueBusy}
+        rescueError={rescueError}
+        rescueNotice={rescueNotice}
+        packBusyId={packBusyId}
+        packError={packError}
+        packNotice={packNotice}
+        onClaimRescue={() => void handleClaimRescueRefill()}
+        onRequestCoinPack={(pack, method) => void handleRequestCoinPack(pack, method)}
+        onOpenHistory={() => {
+          setBalanceModalOpen(false);
+          setAccountInitialTab('wallet');
+          setScreen('account');
+        }}
+        onClose={() => setBalanceModalOpen(false)}
       />
 
       {screen === 'playing' &&

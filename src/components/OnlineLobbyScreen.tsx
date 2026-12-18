@@ -5,8 +5,10 @@ import {
   ChevronDown,
   Coins,
   Cpu,
+  Gift,
   Globe,
   Layers,
+  LifeBuoy,
   LogIn,
   LogOut,
   Plus,
@@ -35,10 +37,12 @@ import { useI18n } from '../i18n/I18nContext';
 import { OnlineTableDoc, filterOpenTablesByMode } from '../services/lobbyService';
 import {
   DEFAULT_RAKE_PERCENT,
+  MIN_TABLE_STAKE,
   STAKE_PRESETS,
   calculateMatchSettlement,
   formatCoins,
   normalizeStake,
+  validateTableStake,
 } from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
 import { LanguageSwitcher } from './LanguageSwitcher';
@@ -60,7 +64,11 @@ interface OnlineLobbyScreenProps {
   defaultConfig: GameConfig;
   onLanguageChange?: (lang: AppLanguage) => void;
   onOpenAccount: () => void;
+  onOpenProfileModal?: () => void;
   onOpenWallet: () => void;
+  onOpenBalanceModal?: (shortageStake?: number | null) => void;
+  onOpenDailyBonus?: () => void;
+  dailyBonusClaimable?: boolean;
   onOpenAdmin?: () => void;
   onOpenAuth: () => void;
   onSignOutGoogle: () => Promise<void>;
@@ -100,7 +108,11 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   defaultConfig,
   onLanguageChange,
   onOpenAccount,
+  onOpenProfileModal,
   onOpenWallet,
+  onOpenBalanceModal,
+  onOpenDailyBonus,
+  dailyBonusClaimable = false,
   onOpenAdmin,
   onOpenAuth,
   onSignOutGoogle,
@@ -189,6 +201,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   const isBanned = profile.isBanned === true;
 
   const normalizedStake = normalizeStake(newStake);
+  const stakeValidationError =
+    setupTargetKind === 'online' ? validateTableStake(normalizedStake) : null;
   const insufficientCreateBalance =
     setupTargetKind === 'online' && normalizedStake > wallet.balance;
   const stakeSettlementPreview = useMemo(
@@ -201,7 +215,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     setNewTarget(defaultConfig.targetScore ?? 1);
     setNewScoring(defaultConfig.scoringMode ?? 'wins');
     setNewDifficulty(defaultConfig.aiDifficulty);
-    setNewStake(0);
+    setNewStake(wallet.balance >= MIN_TABLE_STAKE ? MIN_TABLE_STAKE : 0);
     setSetupTargetKind(kind);
   };
 
@@ -219,7 +233,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
       return;
     }
 
-    if (insufficientCreateBalance) {
+    if (insufficientCreateBalance || stakeValidationError) {
       return;
     }
 
@@ -282,12 +296,38 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
           </div>
 
           <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 shrink-0">
+            {onOpenDailyBonus && (
+              <button
+                type="button"
+                onClick={onOpenDailyBonus}
+                data-testid="lobby-daily-bonus-btn"
+                aria-label="Ежедневный бонус"
+                title="Ежедневный бонус"
+                className={`relative inline-flex items-center gap-1.5 h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl border text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  dailyBonusClaimable
+                    ? 'border-[#e5b869]/80 bg-gradient-to-b from-[#d4a359]/30 to-[#7d501f]/25 text-[#ffe3a3] hover:brightness-110'
+                    : 'border-[#4b3320] bg-[#22170f] text-[#ccb79a] hover:bg-[#2d1e13]'
+                }`}
+              >
+                <Gift className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="hidden md:inline">Ежедневный бонус</span>
+                {dailyBonusClaimable && (
+                  <span
+                    className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border border-[#1a110b] bg-emerald-400"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={onOpenWallet}
+              onClick={() =>
+                onOpenBalanceModal ? onOpenBalanceModal(null) : onOpenWallet()
+              }
               data-testid="lobby-wallet-btn"
-              aria-label={t('lobbyMenuCashier')}
-              title={t('lobbyMenuCashier')}
+              aria-label="Баланс и пополнение"
+              title="Баланс и пополнение"
               className="inline-flex items-center gap-1.5 sm:gap-2 h-9 sm:h-10 pl-2.5 pr-1.5 sm:pl-3 sm:pr-2 rounded-xl border border-[#5f4124] bg-[#261a10] hover:bg-[#332215] text-[11px] sm:text-sm font-bold text-[#f3d48c] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span className="font-mono-tabular" data-testid="lobby-wallet-balance">
@@ -298,35 +338,56 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               </span>
             </button>
 
-            <div className="relative" ref={profileMenuRef}>
-              <button
-                type="button"
-                onClick={() => setProfileMenuOpen((open) => !open)}
-                data-testid="lobby-profile-menu-btn"
-                aria-haspopup="menu"
-                aria-expanded={profileMenuOpen}
-                className={`inline-flex items-center gap-1.5 sm:gap-2 h-9 sm:h-10 pl-1 pr-2 sm:pl-1.5 sm:pr-3 rounded-xl border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            <div className="relative flex items-center" ref={profileMenuRef}>
+              <div
+                className={`inline-flex items-center h-9 sm:h-10 rounded-xl border transition-colors whitespace-nowrap shrink-0 ${
                   profileMenuOpen
                     ? 'border-[#d4a359] bg-[#2e1f14] text-[#faf2e4]'
-                    : 'border-[#4b3320] bg-[#22170f] hover:bg-[#2d1e13] text-[#ecdcc4]'
+                    : 'border-[#4b3320] bg-[#22170f] text-[#ecdcc4]'
                 }`}
               >
-                <AvatarDisplay
-                  avatar={profile.avatar}
-                  name={profile.name}
-                  size="sm"
-                  className="!w-7 !h-7 sm:!w-8 sm:!h-8"
-                />
-                <span className="max-w-[60px] sm:max-w-[140px] truncate text-xs sm:text-sm font-semibold">
-                  {profile.name}
-                </span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 text-[#bfa98a] shrink-0 transition-transform duration-150 ${
-                    profileMenuOpen ? 'rotate-180 text-[#e5b869]' : ''
-                  }`}
-                  aria-hidden="true"
-                />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    if (onOpenProfileModal) {
+                      onOpenProfileModal();
+                    } else {
+                      setProfileMenuOpen((open) => !open);
+                    }
+                  }}
+                  data-testid="lobby-player-profile-btn"
+                  aria-label="Открыть профиль игрока"
+                  title="Анкета и рейтинг игрока"
+                  className="inline-flex items-center gap-1.5 sm:gap-2 h-full pl-1 pr-2 sm:pl-1.5 sm:pr-2.5 rounded-l-xl hover:bg-[#2d1e13] transition-colors cursor-pointer"
+                >
+                  <AvatarDisplay
+                    avatar={profile.avatar}
+                    name={profile.name}
+                    size="sm"
+                    className="!w-7 !h-7 sm:!w-8 sm:!h-8"
+                  />
+                  <span className="max-w-[60px] sm:max-w-[140px] truncate text-xs sm:text-sm font-semibold">
+                    {profile.name}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProfileMenuOpen((open) => !open)}
+                  data-testid="lobby-profile-menu-btn"
+                  aria-haspopup="menu"
+                  aria-expanded={profileMenuOpen}
+                  aria-label="Открыть меню игрока"
+                  className="inline-flex items-center justify-center h-full px-1.5 sm:px-2 border-l border-[#3d291a] rounded-r-xl hover:bg-[#2d1e13] transition-colors cursor-pointer"
+                >
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-[#bfa98a] shrink-0 transition-transform duration-150 ${
+                      profileMenuOpen ? 'rotate-180 text-[#e5b869]' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+              </div>
 
               {profileMenuOpen && (
                 <div
@@ -722,18 +783,37 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       <button
                         type="button"
                         disabled={
-                          busy || isBanned || isOwnTable || insufficientJoinBalance
+                          busy ||
+                          isBanned ||
+                          isOwnTable ||
+                          (insufficientJoinBalance && !onOpenBalanceModal)
                         }
-                        onClick={() => void onJoinTable(table.roomCode)}
+                        onClick={() => {
+                          if (insufficientJoinBalance && onOpenBalanceModal) {
+                            onOpenBalanceModal(tableStake);
+                            return;
+                          }
+                          void onJoinTable(table.roomCode);
+                        }}
                         data-testid="join-table-btn"
-                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:bg-[var(--app-panel-surface,#332216)] disabled:text-[#9c8467] text-xs sm:text-sm font-bold text-[var(--app-accent-text,#1a1008)] transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                        className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed ${
+                          insufficientJoinBalance && onOpenBalanceModal
+                            ? 'border border-amber-500/60 bg-amber-950/60 text-amber-100 hover:bg-amber-900/60'
+                            : 'bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:bg-[var(--app-panel-surface,#332216)] disabled:text-[#9c8467] text-[var(--app-accent-text,#1a1008)]'
+                        }`}
                       >
-                        <Globe className="w-3.5 h-3.5" />
+                        {insufficientJoinBalance && onOpenBalanceModal ? (
+                          <LifeBuoy className="w-3.5 h-3.5 text-amber-300" />
+                        ) : (
+                          <Globe className="w-3.5 h-3.5" />
+                        )}
                         <span>
                           {isOwnTable
                             ? t('lobbyYourTable')
                             : insufficientJoinBalance
-                            ? t('lobbyNeedCoins', { stake: formatCoins(tableStake) })
+                            ? onOpenBalanceModal
+                              ? `Пополнить (нужно ${formatCoins(tableStake)})`
+                              : t('lobbyNeedCoins', { stake: formatCoins(tableStake) })
                             : tableStake > 0
                             ? t('lobbyJoinFor', { stake: formatCoins(tableStake) })
                             : t('lobbyJoinTable')}
@@ -998,18 +1078,43 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     />
                   </div>
 
-                  {insufficientCreateBalance && (
+                  {stakeValidationError && (
                     <p
-                      className="text-xs font-semibold text-[#f87171]"
-                      data-testid="stake-balance-error"
+                      className="text-xs font-semibold text-amber-300"
+                      data-testid="stake-min-error"
                     >
-                      {t('setupInsufficientCoins', {
-                        balance: formatCoins(wallet.balance),
-                      })}
+                      {stakeValidationError}
                     </p>
                   )}
 
-                  {normalizedStake > 0 && !insufficientCreateBalance && (
+                  {insufficientCreateBalance && (
+                    <div className="space-y-2 rounded-xl border border-rose-500/35 bg-rose-950/30 p-2.5">
+                      <p
+                        className="text-xs font-semibold text-[#fca5a5]"
+                        data-testid="stake-balance-error"
+                      >
+                        {t('setupInsufficientCoins', {
+                          balance: formatCoins(wallet.balance),
+                        })}
+                      </p>
+                      {onOpenBalanceModal && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const required = normalizedStake;
+                            setSetupTargetKind(null);
+                            onOpenBalanceModal(required);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/60 bg-amber-900/40 px-3 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-900/65 cursor-pointer"
+                        >
+                          <LifeBuoy className="h-3.5 w-3.5 text-amber-300" />
+                          <span>Пополнить / Спасательный круг</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {normalizedStake > 0 && !insufficientCreateBalance && !stakeValidationError && (
                     <div
                       className="rounded-xl border border-[#452e1d] bg-[#140d09] p-3 space-y-1 text-xs"
                       data-testid="stake-preview-box"
@@ -1076,7 +1181,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={busy || insufficientCreateBalance}
+                  disabled={busy || insufficientCreateBalance || Boolean(stakeValidationError)}
                   data-testid="confirm-create-table-btn"
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap cursor-pointer"
                 >

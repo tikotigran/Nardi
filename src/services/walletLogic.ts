@@ -1,14 +1,229 @@
 import { GameState, Player } from '../game/types';
 
-export const INITIAL_WALLET_BALANCE = 1000;
-export const REAL_INITIAL_WALLET_BALANCE = 0;
-export const FAUCET_THRESHOLD = 100;
-export const FAUCET_AMOUNT = 500;
+export const INITIAL_WALLET_BALANCE = 500;
+export const REAL_INITIAL_WALLET_BALANCE = 500;
+export const MIN_TABLE_STAKE = 50;
+export const FAUCET_THRESHOLD = 50;
+export const FAUCET_AMOUNT = 100;
+export const RESCUE_THRESHOLD = 50;
+export const RESCUE_AMOUNT = 100;
+export const RESCUE_INTERVAL_MS = 4 * 60 * 60 * 1000;
+export const DAILY_BONUS_REWARDS = [100, 100, 100, 100, 100, 150, 200] as const;
+export const DAILY_BONUS_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+export const DAILY_BONUS_RESET_MS = 48 * 60 * 60 * 1000;
 export const DEFAULT_RAKE_PERCENT = 5;
 export const PAID_TURN_DURATION_SEC = 45;
 export const PAID_RESERVE_BANK_MS = 90_000;
 export const MAX_STAKE_AMOUNT = 1_000_000;
-export const STAKE_PRESETS = [0, 10, 50, 100, 250, 500] as const;
+export const STAKE_PRESETS = [0, 50, 100, 250, 500, 1000] as const;
+
+export type CoinPackPaymentMethod = 'telegram_stars' | 'usdt_ton';
+
+export interface CoinPack {
+  id: 'pack_start' | 'pack_popular' | 'pack_best';
+  label: string;
+  coins: number;
+  starsPrice: number;
+  usdtPrice: number;
+  badge?: 'popular' | 'best';
+}
+
+export const COIN_PACKS: readonly CoinPack[] = [
+  { id: 'pack_start', label: 'Старт', coins: 2000, starsPrice: 25, usdtPrice: 0.5 },
+  {
+    id: 'pack_popular',
+    label: 'Популярный',
+    coins: 5000,
+    starsPrice: 50,
+    usdtPrice: 1.0,
+    badge: 'popular',
+  },
+  {
+    id: 'pack_best',
+    label: 'Выгодно',
+    coins: 20000,
+    starsPrice: 150,
+    usdtPrice: 3.0,
+    badge: 'best',
+  },
+] as const;
+
+export interface CoinPackDepositQuote {
+  amountCoins: number;
+  method: 'telegram_stars' | 'ton_direct';
+  settlementRail: 'stars' | 'usdt';
+  fiatChargeUsd: number;
+  gatewayFeeUsd: number;
+  estimatedAssetAmount: number;
+  estimatedAssetSymbol: 'STARS' | 'USDT';
+}
+
+export function quoteCoinPackDeposit(
+  pack: CoinPack,
+  paymentMethod: CoinPackPaymentMethod
+): CoinPackDepositQuote {
+  const isStars = paymentMethod === 'telegram_stars';
+  return {
+    amountCoins: pack.coins,
+    method: isStars ? 'telegram_stars' : 'ton_direct',
+    settlementRail: isStars ? 'stars' : 'usdt',
+    fiatChargeUsd: pack.usdtPrice,
+    gatewayFeeUsd: 0,
+    estimatedAssetAmount: isStars ? pack.starsPrice : pack.usdtPrice,
+    estimatedAssetSymbol: isStars ? 'STARS' : 'USDT',
+  };
+}
+
+export function getDailyBonusReward(streakDay: number): number {
+  const clamped = Math.max(1, Math.min(7, Math.floor(streakDay)));
+  return DAILY_BONUS_REWARDS[clamped - 1] ?? 100;
+}
+
+export interface DailyBonusStatus {
+  canClaim: boolean;
+  currentStreak: number;
+  nextStreakDay: number;
+  nextReward: number;
+  streakResetDueToMissedDay: boolean;
+  remainingMs: number;
+  nextClaimAtMs: number | null;
+}
+
+export function computeDailyBonusStatus(params: {
+  dailyBonusStreak?: number | null;
+  lastDailyBonusClaimAtMs?: number | null;
+  nowMs?: number;
+}): DailyBonusStatus {
+  const nowMs = params.nowMs ?? Date.now();
+  const prevStreak =
+    typeof params.dailyBonusStreak === 'number' &&
+    Number.isFinite(params.dailyBonusStreak)
+      ? Math.max(0, Math.min(7, Math.floor(params.dailyBonusStreak)))
+      : 0;
+  const lastClaimMs =
+    typeof params.lastDailyBonusClaimAtMs === 'number' &&
+    Number.isFinite(params.lastDailyBonusClaimAtMs) &&
+    params.lastDailyBonusClaimAtMs > 0
+      ? params.lastDailyBonusClaimAtMs
+      : null;
+
+  if (lastClaimMs === null) {
+    return {
+      canClaim: true,
+      currentStreak: 0,
+      nextStreakDay: 1,
+      nextReward: getDailyBonusReward(1),
+      streakResetDueToMissedDay: false,
+      remainingMs: 0,
+      nextClaimAtMs: null,
+    };
+  }
+
+  const elapsedMs = Math.max(0, nowMs - lastClaimMs);
+  if (elapsedMs > DAILY_BONUS_RESET_MS) {
+    return {
+      canClaim: true,
+      currentStreak: 0,
+      nextStreakDay: 1,
+      nextReward: getDailyBonusReward(1),
+      streakResetDueToMissedDay: prevStreak > 0,
+      remainingMs: 0,
+      nextClaimAtMs: null,
+    };
+  }
+
+  if (elapsedMs >= DAILY_BONUS_COOLDOWN_MS) {
+    const nextStreakDay = (prevStreak % 7) + 1;
+    return {
+      canClaim: true,
+      currentStreak: prevStreak,
+      nextStreakDay,
+      nextReward: getDailyBonusReward(nextStreakDay),
+      streakResetDueToMissedDay: false,
+      remainingMs: 0,
+      nextClaimAtMs: null,
+    };
+  }
+
+  const remainingMs = Math.max(0, DAILY_BONUS_COOLDOWN_MS - elapsedMs);
+  const nextStreakDay = (prevStreak % 7) + 1;
+  return {
+    canClaim: false,
+    currentStreak: prevStreak,
+    nextStreakDay,
+    nextReward: getDailyBonusReward(nextStreakDay),
+    streakResetDueToMissedDay: false,
+    remainingMs,
+    nextClaimAtMs: lastClaimMs + DAILY_BONUS_COOLDOWN_MS,
+  };
+}
+
+export interface RescueRefillStatus {
+  isBelowThreshold: boolean;
+  canClaim: boolean;
+  remainingMs: number;
+  nextClaimAtMs: number | null;
+  amount: number;
+  threshold: number;
+}
+
+export function computeRescueStatus(params: {
+  coinsBalance: number;
+  lastRescueClaimAtMs?: number | null;
+  nowMs?: number;
+}): RescueRefillStatus {
+  const nowMs = params.nowMs ?? Date.now();
+  const safeBalance = Math.max(0, Math.floor(Number.isFinite(params.coinsBalance) ? params.coinsBalance : 0));
+  const isBelowThreshold = safeBalance < RESCUE_THRESHOLD;
+  const lastClaimMs =
+    typeof params.lastRescueClaimAtMs === 'number' &&
+    Number.isFinite(params.lastRescueClaimAtMs) &&
+    params.lastRescueClaimAtMs > 0
+      ? params.lastRescueClaimAtMs
+      : null;
+
+  if (lastClaimMs === null) {
+    return {
+      isBelowThreshold,
+      canClaim: isBelowThreshold,
+      remainingMs: 0,
+      nextClaimAtMs: null,
+      amount: RESCUE_AMOUNT,
+      threshold: RESCUE_THRESHOLD,
+    };
+  }
+
+  const elapsedMs = Math.max(0, nowMs - lastClaimMs);
+  const remainingMs = Math.max(0, RESCUE_INTERVAL_MS - elapsedMs);
+  const cooldownDone = remainingMs === 0;
+
+  return {
+    isBelowThreshold,
+    canClaim: isBelowThreshold && cooldownDone,
+    remainingMs,
+    nextClaimAtMs: cooldownDone ? null : lastClaimMs + RESCUE_INTERVAL_MS,
+    amount: RESCUE_AMOUNT,
+    threshold: RESCUE_THRESHOLD,
+  };
+}
+
+export function formatCountdownMs(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+}
+
+export function validateTableStake(raw: number): string | null {
+  const stake = normalizeStake(raw);
+  if (stake === 0) return null;
+  if (stake < MIN_TABLE_STAKE) {
+    return `Минимальная ставка за столом: ${MIN_TABLE_STAKE} очков.`;
+  }
+  return null;
+}
 
 export function formatCoins(amount: number): string {
   const safe = Math.round(Number.isFinite(amount) ? amount : 0);

@@ -9,6 +9,7 @@ import {
   Gift,
   History,
   Info,
+  LifeBuoy,
   Loader2,
   Lock,
   Percent,
@@ -91,6 +92,18 @@ function getTxMeta(
         label: t('txFaucet'),
         accentClass: 'text-[#4ade80] bg-[#142318] border-[#2d4e34]',
         Icon: ArrowDownLeft,
+      };
+    case 'daily_bonus':
+      return {
+        label: 'Ежедневный бонус',
+        accentClass: 'text-[#f3ce83] bg-[#2a1d11] border-[#6e4c26]',
+        Icon: Gift,
+      };
+    case 'rescue_refill':
+      return {
+        label: 'Спасательный круг',
+        accentClass: 'text-[#4ade80] bg-[#142318] border-[#2d4e34]',
+        Icon: LifeBuoy,
       };
     case 'stake_lock':
       return {
@@ -370,6 +383,8 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
         return t('cashierMethodGooglePay');
       case 'ton_direct':
         return t('cashierMethodTonDirect');
+      case 'telegram_stars':
+        return 'Telegram Stars';
     }
   };
 
@@ -424,7 +439,7 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
         </section>
       </div>
 
-      {/* Preparatory Cashier Mode Notice */}
+      {/* Club Points Economy Notice */}
       <section
         className="rounded-2xl border border-[#6e4b2b] bg-[#21150c] p-4 flex items-start gap-3 shadow-md"
         data-testid="cashier-prep-banner"
@@ -432,12 +447,10 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
         <Info className="w-4 h-4 text-[#e5b869] shrink-0 mt-0.5" />
         <div className="space-y-1">
           <h3 className="text-xs sm:text-sm font-bold text-[#faf2e4]">
-            {t('walletPrepBannerTitle')}
+            Игровые очки клуба
           </h3>
           <p className="text-xs text-[#cbb699] leading-relaxed">
-            {isRealAccount
-              ? t('walletPrepBannerFirebase')
-              : t('walletPrepBannerLocal')}
+            Очки используются только для игры и ставок за столами (минимальная ставка — 50 🪙). Вывод в реальные деньги отсутствует.
           </p>
         </div>
       </section>
@@ -480,21 +493,6 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
           <span>{t('walletTabDeposit')}</span>
         </button>
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={cashierTab === 'withdraw'}
-          onClick={() => setCashierTab('withdraw')}
-          data-testid="wallet-tab-withdraw"
-          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            cashierTab === 'withdraw'
-              ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-              : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
-          }`}
-        >
-          <ArrowUpRight className="w-4 h-4 text-[#e5b869]" />
-          <span>{t('walletTabWithdraw')}</span>
-        </button>
       </div>
 
       {/* TAB: DEPOSIT */}
