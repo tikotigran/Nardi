@@ -46,7 +46,7 @@ export const TRANSLATIONS = {
     lobbyWalletSuffix: 'Кошелёк',
     lobbyCabinet: 'Кабинет',
     lobbyMenuProfile: 'Кабинет / Профиль',
-    lobbyMenuCashier: 'Касса (Пополнить / Вывести)',
+    lobbyMenuCashier: 'Баланс и история',
     lobbyMenuLanguage: 'Язык интерфейса',
     lobbyMenuRules: 'Правила игры',
     lobbyAdminPanel: 'Админ-панель',
@@ -120,7 +120,7 @@ export const TRANSLATIONS = {
     accountTitle: 'Страница пользователя',
     accountSignOutFull: 'Выйти из аккаунта',
     accountTabProfile: 'Профиль и статистика',
-    accountTabWallet: 'Кошелёк и касса',
+    accountTabWallet: 'Баланс и история',
     accountRatingBadge: 'Рейтинг: {{rating}}',
     accountBannedNotice: 'Аккаунт заблокирован для онлайн-игр.{{reason}}',
     accountGoogleConnected: 'Аккаунт Google подключён',
@@ -163,7 +163,7 @@ export const TRANSLATIONS = {
     // Wallet & Hybrid Cashier
     walletAvailable: 'Доступный баланс',
     walletAvailableDesc:
-      'Можно использовать для создания и входа за платные столы и вывода средств',
+      'Очки только для игры, минимальная ставка — 50, вывода нет',
     walletFrozen: 'Заморожено в столах и выводах',
     walletFrozenDesc:
       'Резерв текущих ставок и активных заявок на вывод до завершения обработки',
@@ -184,7 +184,7 @@ export const TRANSLATIONS = {
     walletHistoryTitle: 'История операций',
     walletHistoryCount: 'Операций: {{count}}',
     walletHistoryEmpty:
-      'Операций пока нет. Создайте стол, пополните счёт или оформите вывод.',
+      'Операций пока нет. Создайте стол или заберите ежедневный бонус.',
     walletBalanceAfter: 'Баланс: {{balance}}',
     walletRakeHeld: 'Удержано {{amount}}',
 
@@ -533,7 +533,7 @@ export const TRANSLATIONS = {
     lobbyWalletSuffix: 'Դրամապանակ',
     lobbyCabinet: 'Անձնական էջ',
     lobbyMenuProfile: 'Անձնական էջ / Պրոֆիլ',
-    lobbyMenuCashier: 'Դրամարկղ (Լիցքավորել / Ելք)',
+    lobbyMenuCashier: 'Մնացորդ և պատմություն',
     lobbyMenuLanguage: 'Միջերեսի լեզուն',
     lobbyMenuRules: 'Խաղի կանոնները',
     lobbyAdminPanel: 'Ադմին վահանակ',
@@ -606,7 +606,7 @@ export const TRANSLATIONS = {
     accountTitle: 'Օգտատիրոջ էջ',
     accountSignOutFull: 'Դուրս գալ հաշվից',
     accountTabProfile: 'Պրոֆիլ և վիճակագրություն',
-    accountTabWallet: 'Դրամապանակ և դրամարկղ',
+    accountTabWallet: 'Մնացորդ և պատմություն',
     accountRatingBadge: 'Վարկանիշ՝ {{rating}}',
     accountBannedNotice: 'Հաշիվը արգելափակված է առցանց խաղերի համար։{{reason}}',
     accountGoogleConnected: 'Google հաշիվը միացված է',
@@ -648,7 +648,7 @@ export const TRANSLATIONS = {
     // Wallet & Hybrid Cashier
     walletAvailable: 'Հասանելի մնացորդ',
     walletAvailableDesc:
-      'Կարելի է օգտագործել վճարովի սեղանների և միջոցների դուրսբերման համար',
+      'Միավորները միայն խաղի համար են, նվազագույն խաղադրույքը՝ 50, դուրսբերում չկա',
     walletFrozen: 'Սառեցված է սեղաններում և հայտերում',
     walletFrozenDesc:
       'Ընթացիկ խաղադրույքների և դուրսբերման հայտերի պահուստ',
@@ -1015,7 +1015,7 @@ export const TRANSLATIONS = {
     lobbyWalletSuffix: 'Portefeuille',
     lobbyCabinet: 'Compte',
     lobbyMenuProfile: 'Compte / Profil',
-    lobbyMenuCashier: 'Caisse (Dépôt / Retrait)',
+    lobbyMenuCashier: 'Solde et historique',
     lobbyMenuLanguage: "Langue de l'interface",
     lobbyMenuRules: 'Règles du jeu',
     lobbyAdminPanel: 'Administration',
@@ -1089,7 +1089,7 @@ export const TRANSLATIONS = {
     accountTitle: 'Espace joueur',
     accountSignOutFull: 'Se déconnecter',
     accountTabProfile: 'Profil & Statistiques',
-    accountTabWallet: 'Portefeuille & Caisse',
+    accountTabWallet: 'Solde et historique',
     accountRatingBadge: 'Classement : {{rating}}',
     accountBannedNotice: 'Compte suspendu pour le jeu en ligne.{{reason}}',
     accountGoogleConnected: 'Compte Google connecté',
@@ -1131,7 +1131,7 @@ export const TRANSLATIONS = {
     // Wallet & Hybrid Cashier
     walletAvailable: 'Solde disponible',
     walletAvailableDesc:
-      'Utilisable pour les tables payantes et les demandes de retrait',
+      'Points de jeu uniquement, mise minimale : 50, aucun retrait',
     walletFrozen: 'Fonds réservés (tables & retraits)',
     walletFrozenDesc:
       'Mises en cours et retraits en attente de traitement',
@@ -1498,7 +1498,7 @@ export const TRANSLATIONS = {
     lobbyWalletSuffix: 'Wallet',
     lobbyCabinet: 'Account',
     lobbyMenuProfile: 'Account / Profile',
-    lobbyMenuCashier: 'Cashier (Deposit / Withdraw)',
+    lobbyMenuCashier: 'Balance & History',
     lobbyMenuLanguage: 'Interface Language',
     lobbyMenuRules: 'Game Rules',
     lobbyAdminPanel: 'Admin Panel',
@@ -1572,7 +1572,7 @@ export const TRANSLATIONS = {
     accountTitle: 'Player Account',
     accountSignOutFull: 'Sign Out',
     accountTabProfile: 'Profile & Stats',
-    accountTabWallet: 'Wallet & Cashier',
+    accountTabWallet: 'Balance & History',
     accountRatingBadge: 'Rating: {{rating}}',
     accountBannedNotice: 'Account suspended from online play.{{reason}}',
     accountGoogleConnected: 'Google Account Connected',
@@ -1614,7 +1614,7 @@ export const TRANSLATIONS = {
     // Wallet & Hybrid Cashier
     walletAvailable: 'Available Balance',
     walletAvailableDesc:
-      'Available for paid tables and withdrawal requests',
+      'Points are for play only, minimum stake is 50, no withdrawals',
     walletFrozen: 'Locked in Tables & Withdrawals',
     walletFrozenDesc:
       'Escrowed stakes and active withdrawal requests awaiting settlement',

@@ -49,6 +49,7 @@ import {
 } from './matchService';
 import {
   DEFAULT_RAKE_PERCENT,
+  PLATFORM_FEE_ENABLED,
   calculateMatchSettlement,
   createInitialReserveBankMs,
   formatCoins,
@@ -429,8 +430,10 @@ export function firestoreDocToRoomState(
     reserveBankMs,
     stake,
     pot: docData.pot ?? stake,
-    rakePercent: docData.rakePercent ?? (stake > 0 ? DEFAULT_RAKE_PERCENT : 0),
-    rakeAmount: docData.rakeAmount ?? 0,
+    rakePercent: PLATFORM_FEE_ENABLED
+      ? docData.rakePercent ?? (stake > 0 ? DEFAULT_RAKE_PERCENT : 0)
+      : 0,
+    rakeAmount: PLATFORM_FEE_ENABLED ? docData.rakeAmount ?? 0 : 0,
     winAmount: docData.winAmount ?? 0,
     payoutSettled: Boolean(docData.payoutSettled),
     payoutWinnerUid: docData.payoutWinnerUid ?? null,
@@ -468,7 +471,7 @@ export function buildNewOnlineRoomPayload(params: {
     typeof params.rakePercent === 'number' && Number.isFinite(params.rakePercent)
       ? Math.max(0, Math.min(30, Math.round(params.rakePercent)))
       : DEFAULT_RAKE_PERCENT;
-  const rakePercent = stake > 0 ? configuredRake : 0;
+  const rakePercent = PLATFORM_FEE_ENABLED && stake > 0 ? configuredRake : 0;
 
   const gameConfig: GameConfig = {
     mode: params.mode,
@@ -539,8 +542,8 @@ export async function createOnlineRoom(params: {
   if (stakeError) {
     throw new Error(stakeError);
   }
-  let resolvedRakePercent = params.rakePercent;
-  if (requestedStake > 0 && resolvedRakePercent === undefined) {
+  let resolvedRakePercent = PLATFORM_FEE_ENABLED ? params.rakePercent : 0;
+  if (PLATFORM_FEE_ENABLED && requestedStake > 0 && resolvedRakePercent === undefined) {
     try {
       const econSnap = await getDoc(doc(db, 'config', 'economy'));
       if (econSnap.exists()) {
@@ -1116,7 +1119,8 @@ function applySettlementWritesInTx(params: {
     myWalletBalanceAfterLoss,
   } = params;
 
-  const { rake, winAmount } = calculateMatchSettlement(pot, rakePercent);
+  const effectiveRakePercent = PLATFORM_FEE_ENABLED ? rakePercent : 0;
+  const { rake, winAmount } = calculateMatchSettlement(pot, effectiveRakePercent);
 
   tx.update(roomRef, {
     ...roomPayload,
@@ -1157,11 +1161,14 @@ function applySettlementWritesInTx(params: {
       myUid === winnerUid && myWalletBalanceAfterWin !== null
         ? myWalletBalanceAfterWin
         : null,
-    description: `Выигрыш за столом ${cleanCode} (банк ${pot}, комиссия ${rake})`,
+    description:
+      rake > 0
+        ? `Выигрыш за столом ${cleanCode} (банк ${pot}, комиссия ${rake})`
+        : `Выигрыш за столом ${cleanCode} (банк ${pot})`,
     createdAt: serverTimestamp(),
   });
 
-  if (rake > 0) {
+  if (PLATFORM_FEE_ENABLED && rake > 0) {
     tx.set(doc(db, 'wallets', winnerUid, 'transactions', rakeTxId), {
       txId: rakeTxId,
       uid: winnerUid,
@@ -1176,7 +1183,7 @@ function applySettlementWritesInTx(params: {
         myUid === winnerUid && myWalletBalanceAfterWin !== null
           ? myWalletBalanceAfterWin
           : null,
-      description: `Комиссия платформы (${rakePercent}%) со стола ${cleanCode}`,
+      description: `Комиссия платформы (${effectiveRakePercent}%) со стола ${cleanCode}`,
       createdAt: serverTimestamp(),
     });
   }
@@ -1225,7 +1232,7 @@ function applySettlementWritesInTx(params: {
     mode: existingDoc.mode,
     stake,
     pot,
-    rakePercent,
+    rakePercent: effectiveRakePercent,
     rakeAmount: rake,
     winAmount,
     hostUid: existingDoc.hostUid,
@@ -1307,7 +1314,9 @@ export async function pushOnlineRoundResolution(
       const loserUid =
         winnerUid === existing.hostUid ? existing.guestUid : existing.hostUid;
       const pot = existing.pot ?? stake * 2;
-      const rakePercent = existing.rakePercent ?? DEFAULT_RAKE_PERCENT;
+      const rakePercent = PLATFORM_FEE_ENABLED
+        ? existing.rakePercent ?? DEFAULT_RAKE_PERCENT
+        : 0;
       const { winAmount } = calculateMatchSettlement(pot, rakePercent);
 
       applySettlementWritesInTx({
@@ -1400,7 +1409,9 @@ export async function claimOnlineTimeoutVictory(
       const loserUid =
         winnerUid === existing.hostUid ? existing.guestUid : existing.hostUid;
       const pot = existing.pot ?? stake * 2;
-      const rakePercent = existing.rakePercent ?? DEFAULT_RAKE_PERCENT;
+      const rakePercent = PLATFORM_FEE_ENABLED
+        ? existing.rakePercent ?? DEFAULT_RAKE_PERCENT
+        : 0;
       const { rake, winAmount } = calculateMatchSettlement(pot, rakePercent);
 
       applySettlementWritesInTx({

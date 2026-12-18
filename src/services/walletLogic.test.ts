@@ -10,8 +10,11 @@ import {
   MIN_TABLE_STAKE,
   PAID_RESERVE_BANK_MS,
   PAID_TURN_DURATION_SEC,
+  PLATFORM_FEE_ENABLED,
+  PLATFORM_FEE_RATE,
   RESCUE_AMOUNT,
   RESCUE_INTERVAL_MS,
+  STAKE_PRESETS,
   calculateMatchSettlement,
   computeDailyBonusStatus,
   computePaidTimerDisplay,
@@ -66,25 +69,22 @@ test('formatCoins and normalizeStake format and sanitize coin amounts cleanly', 
   assert.equal(normalizeStake(5_000_000), 1_000_000);
 });
 
-test('calculateMatchSettlement computes 5% floor rake and exact net winner payout', () => {
+test('calculateMatchSettlement disables platform fee and pays full pot (x2) to winner', () => {
+  assert.equal(PLATFORM_FEE_ENABLED, false);
+  assert.equal(PLATFORM_FEE_RATE, 0);
+  assert.equal(DEFAULT_RAKE_PERCENT, 0);
+
   assert.deepEqual(calculateMatchSettlement(200, DEFAULT_RAKE_PERCENT), {
     pot: 200,
-    rake: 10,
-    winAmount: 190,
+    rake: 0,
+    winAmount: 200,
   });
 
-  // Odd pot: 5% of 50 = 2.5 -> Math.floor(2.5) = 2; winAmount = 48
-  assert.deepEqual(calculateMatchSettlement(50, 5), {
-    pot: 50,
-    rake: 2,
-    winAmount: 48,
-  });
-
-  // Small pot: 5% of 20 = 1; winAmount = 19
-  assert.deepEqual(calculateMatchSettlement(20, 5), {
-    pot: 20,
-    rake: 1,
-    winAmount: 19,
+  // Stake 50 -> pot 100 -> winner gets full 100 even if legacy 5% is passed
+  assert.deepEqual(calculateMatchSettlement(100, 5), {
+    pot: 100,
+    rake: 0,
+    winAmount: 100,
   });
 
   // Zero pot
@@ -239,8 +239,8 @@ test('timeoutCurrentMatch and forfeitMatchByLeave settle paid match fields clean
   assert.equal(timedOut.lastRoundResult?.byTimeout, true);
   assert.equal(timedOut.lastRoundResult?.winner, 'white');
   assert.equal(timedOut.scores.white, 3);
-  assert.equal(timedOut.rakeAmount, 10);
-  assert.equal(timedOut.winAmount, 190);
+  assert.equal(timedOut.rakeAmount, 0);
+  assert.equal(timedOut.winAmount, 200);
   assert.equal(timedOut.payoutWinnerUid, 'host_uid');
 
   const forfeited = forfeitMatchByLeave(paidRoom, 'white');
@@ -249,8 +249,8 @@ test('timeoutCurrentMatch and forfeitMatchByLeave settle paid match fields clean
   assert.equal(forfeited.lastRoundResult?.bySurrender, true);
   assert.equal(forfeited.lastRoundResult?.winner, 'black');
   assert.equal(forfeited.scores.black, 3);
-  assert.equal(forfeited.rakeAmount, 10);
-  assert.equal(forfeited.winAmount, 190);
+  assert.equal(forfeited.rakeAmount, 0);
+  assert.equal(forfeited.winAmount, 200);
   assert.equal(forfeited.payoutWinnerUid, 'guest_uid');
 });
 
@@ -355,8 +355,10 @@ test('computeRescueStatus activates only below 50 coins with 4-hour cooldown and
   assert.equal(unlocked.remainingMs, 0);
 });
 
-test('validateTableStake enforces free (0) or minimum 50 coins, and COIN_PACKS quote Telegram Stars', () => {
-  assert.equal(validateTableStake(0), null);
+test('validateTableStake rejects 0 and values below 50, STAKE_PRESETS excludes 0, and COIN_PACKS quote Telegram Stars', () => {
+  assert.deepEqual([...STAKE_PRESETS], [50, 100, 250, 500, 1000]);
+  assert.ok(validateTableStake(0));
+  assert.ok(validateTableStake(-10));
   assert.ok(validateTableStake(10));
   assert.ok(validateTableStake(49));
   assert.equal(validateTableStake(50), null);

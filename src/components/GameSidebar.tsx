@@ -285,14 +285,6 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                       : t('lobbyScoringPoints')
                   })`}
             </div>
-            {isOnline && room.roomCode && (
-              <div
-                className="mt-0.5 font-mono-tabular text-[11px] font-semibold tracking-wider text-[var(--app-accent,#d4a359)]"
-                data-testid="sidebar-room-code"
-              >
-                {t('lobbyTableCode', { code: room.roomCode })}
-              </div>
-            )}
             {isPaidMatch && (
               <div
                 className="mt-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-md border border-[var(--app-panel-border,#5f4124)] bg-[var(--app-panel-bg,#241810)] font-mono-tabular text-[11px] font-bold text-[#f3d48c]"

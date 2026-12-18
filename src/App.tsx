@@ -1435,13 +1435,13 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!dailyBonusOpen && !balanceModalOpen) return;
+    if (!dailyBonusOpen && !balanceModalOpen && screen !== 'account') return;
     setEconomyNowMs(Date.now());
     const id = window.setInterval(() => {
       setEconomyNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(id);
-  }, [balanceModalOpen, dailyBonusOpen]);
+  }, [balanceModalOpen, dailyBonusOpen, screen]);
 
   useEffect(() => {
     if (authLoading || screen !== 'lobby' || !authUser) return;
@@ -2457,26 +2457,27 @@ export default function App() {
         />
       ) : screen === 'account' ? (
         <AccountPage
-          uid={currentActorId}
           profile={profile}
           wallet={wallet}
           transactions={walletTxs}
-          depositRequests={depositRequests}
-          payoutRequests={payoutRequests}
+          rescueStatus={rescueStatus}
+          rescueBusy={rescueBusy}
+          rescueError={rescueError}
+          rescueNotice={rescueNotice}
+          packBusyId={packBusyId}
+          packError={packError}
+          packNotice={packNotice}
           initialTab={accountInitialTab}
           authUser={authUser}
           authError={authError}
           isAdmin={isAdmin}
-          isRealAccount={lobbyTransport === 'firebase'}
-          economyConfig={economyConfig}
           busy={regBusy}
           onBack={() => setScreen('lobby')}
           onOpenAdmin={() => setScreen('admin')}
           onSaveProfile={handleSaveProfile}
           onLanguageChange={handleLanguageChange}
-          onClaimFaucet={handleClaimFaucet}
-          onSubmitDeposit={handleSubmitDeposit}
-          onSubmitWithdraw={handleSubmitWithdraw}
+          onClaimRescue={() => void handleClaimRescueRefill()}
+          onRequestCoinPack={(pack, method) => void handleRequestCoinPack(pack, method)}
           onRegisterGoogle={handleRegisterGoogle}
           onSignInGoogle={handleSignInGoogle}
           onSignOutGoogle={handleSignOutGoogle}

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -10,19 +10,12 @@ import {
   LogOut,
   ShieldCheck,
   Trophy,
-  Upload,
   UserCheck,
   UserPlus,
   Wallet,
 } from 'lucide-react';
 import {
   AppLanguage,
-  CashierDepositMethod,
-  CashierSettlementRail,
-  DepositRequestDoc,
-  EconomyConfigDoc,
-  PayoutDestinationType,
-  PayoutRequestDoc,
   PlayerAvatar,
   PlayerProfile,
   WalletDoc,
@@ -30,70 +23,107 @@ import {
 } from '../game/types';
 import { useI18n } from '../i18n/I18nContext';
 import {
-  PRESET_AVATARS,
-  compressAvatarImage,
-} from '../services/profileService';
-import { FAUCET_AMOUNT, formatCoins } from '../services/walletLogic';
+  CoinPack,
+  CoinPackPaymentMethod,
+  RescueRefillStatus,
+  formatCoins,
+} from '../services/walletLogic';
 import { getTelegramUserContext } from '../services/telegramAuth';
-import { AvatarDisplay } from './AvatarDisplay';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { WalletPanel } from './WalletPanel';
 
+interface CompactUserAvatarProps {
+  avatar: PlayerAvatar;
+  photoUrl?: string | null;
+  name?: string;
+  size?: 'md' | 'lg';
+}
+
+const CompactUserAvatar: React.FC<CompactUserAvatarProps> = ({
+  avatar,
+  photoUrl,
+  name = '',
+  size = 'lg',
+}) => {
+  const [imgFailedUrl, setImgFailedUrl] = useState<string | null>(null);
+  const candidateUrl =
+    avatar.type === 'custom' && avatar.dataUrl
+      ? avatar.dataUrl
+      : photoUrl || null;
+  const showImg = Boolean(candidateUrl) && imgFailedUrl !== candidateUrl;
+  const initial = (name.trim().charAt(0) || 'И').toUpperCase();
+  const sizeClass =
+    size === 'lg' ? 'w-12 h-12 rounded-xl text-lg' : 'w-10 h-10 rounded-lg text-base';
+
+  return (
+    <div
+      className={`relative shrink-0 overflow-hidden border border-[#e5b869]/80 ring-1 ring-[#e5b869]/35 bg-gradient-to-br from-[#3a2617] to-[#1d120a] flex items-center justify-center font-bold text-[#f3d48c] shadow-sm ${sizeClass}`}
+      data-testid="account-compact-avatar"
+    >
+      {showImg && candidateUrl ? (
+        <img
+          src={candidateUrl}
+          alt={name || 'Avatar'}
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailedUrl(candidateUrl)}
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <span aria-hidden="true">{initial}</span>
+      )}
+    </div>
+  );
+};
+
 interface AccountPageProps {
-  uid: string;
   profile: PlayerProfile;
   wallet: WalletDoc;
   transactions: WalletTransactionDoc[];
-  depositRequests?: DepositRequestDoc[];
-  payoutRequests?: PayoutRequestDoc[];
+  rescueStatus: RescueRefillStatus;
+  rescueBusy: boolean;
+  rescueError: string | null;
+  rescueNotice: string | null;
+  packBusyId: string | null;
+  packError: string | null;
+  packNotice: string | null;
   initialTab?: 'profile' | 'wallet';
   authUser: User | null;
   authError: string | null;
   isAdmin?: boolean;
-  isRealAccount?: boolean;
-  economyConfig?: EconomyConfigDoc;
   busy: boolean;
   onBack: () => void;
   onOpenAdmin?: () => void;
   onSaveProfile: (updated: PlayerProfile) => void;
   onLanguageChange?: (lang: AppLanguage) => void;
-  onClaimFaucet: () => Promise<void>;
-  onSubmitDeposit?: (params: {
-    amountCoins: number;
-    method: CashierDepositMethod;
-    settlementRail: CashierSettlementRail;
-  }) => Promise<DepositRequestDoc>;
-  onSubmitWithdraw?: (params: {
-    amountCoins: number;
-    destinationType: PayoutDestinationType;
-    destination: string;
-  }) => Promise<PayoutRequestDoc>;
+  onClaimRescue: () => void;
+  onRequestCoinPack: (pack: CoinPack, method: CoinPackPaymentMethod) => void;
   onRegisterGoogle: () => Promise<void>;
   onSignInGoogle: () => Promise<void>;
   onSignOutGoogle: () => Promise<void>;
 }
 
 export const AccountPage: React.FC<AccountPageProps> = ({
-  uid,
   profile,
   wallet,
   transactions,
-  depositRequests = [],
-  payoutRequests = [],
+  rescueStatus,
+  rescueBusy,
+  rescueError,
+  rescueNotice,
+  packBusyId,
+  packError,
+  packNotice,
   initialTab = 'profile',
   authUser,
   authError,
   isAdmin = false,
-  isRealAccount,
-  economyConfig,
   busy,
   onBack,
   onOpenAdmin,
   onSaveProfile,
   onLanguageChange,
-  onClaimFaucet,
-  onSubmitDeposit,
-  onSubmitWithdraw,
+  onClaimRescue,
+  onRequestCoinPack,
   onRegisterGoogle,
   onSignInGoogle,
   onSignOutGoogle,
@@ -102,15 +132,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   const [activeTab, setActiveTab] = useState<'profile' | 'wallet'>(initialTab);
   const [name, setName] = useState(profile.name);
   const [country, setCountry] = useState(profile.country);
-  const [avatar, setAvatar] = useState<PlayerAvatar>(profile.avatar);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
-  const [faucetBusy, setFaucetBusy] = useState(false);
-  const [faucetError, setFaucetError] = useState<string | null>(null);
-  const [faucetNotice, setFaucetNotice] = useState<string | null>(null);
-
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -119,46 +141,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   useEffect(() => {
     setName(profile.name);
     setCountry(profile.country);
-    setAvatar(profile.avatar);
   }, [profile]);
-
-  const faucetAmount = economyConfig?.faucetAmount ?? FAUCET_AMOUNT;
-
-  const handleClaimFaucet = async () => {
-    setFaucetBusy(true);
-    setFaucetError(null);
-    setFaucetNotice(null);
-    try {
-      await onClaimFaucet();
-      setFaucetNotice(t('cashierDepositDoneDemo', { coins: faucetAmount }));
-      window.setTimeout(() => setFaucetNotice(null), 2600);
-    } catch (err) {
-      setFaucetError(err instanceof Error ? err.message : t('cashierErrInvalidInt'));
-    } finally {
-      setFaucetBusy(false);
-    }
-  };
-
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setUploadError('PNG / JPG / WebP');
-      return;
-    }
-
-    setUploading(true);
-    setUploadError(null);
-    try {
-      const dataUrl = await compressAvatarImage(file);
-      setAvatar({ type: 'custom', dataUrl });
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Upload failed');
-    } finally {
-      setUploading(false);
-      e.target.value = '';
-    }
-  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -168,12 +151,20 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       ...profile,
       name: trimmedName,
       country: trimmedCountry,
-      avatar,
+      avatar: profile.avatar,
       preferredLanguage: language,
     });
     setSaveNotice(authUser ? t('accountSavedCloud') : t('accountSavedLocal'));
     window.setTimeout(() => setSaveNotice(null), 2600);
   };
+
+  const accountIdentifier = authUser
+    ? authUser.email ||
+      (() => {
+        const tgUser = getTelegramUserContext();
+        return tgUser ? `Telegram ID: ${tgUser.id}` : null;
+      })()
+    : null;
 
   const winRate =
     profile.stats.matchesPlayed > 0
@@ -182,30 +173,30 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
   return (
     <main
-      className="min-h-screen w-full wood-table-bg px-4 py-5 sm:px-8 sm:py-7"
+      className="min-h-screen w-full wood-table-bg px-2.5 py-2.5 sm:px-5 sm:py-4"
       data-testid="account-page"
     >
-      <div className="max-w-5xl mx-auto space-y-5">
+      <div className="max-w-4xl mx-auto space-y-2.5 sm:space-y-3">
         {/* Top Navigation Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 px-4 py-3 sm:px-5 shadow-lg">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 px-3 py-2 sm:px-4 sm:py-2.5 shadow-lg">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={onBack}
               data-testid="account-back-btn"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#4e3421] bg-[#241810] hover:bg-[#322116] text-xs sm:text-sm font-semibold text-[#f3ead8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#4e3421] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#f3ead8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <ArrowLeft className="w-4 h-4 text-[#d4a359]" />
+              <ArrowLeft className="w-3.5 h-3.5 text-[#d4a359]" />
               <span>{t('backToLobby')}</span>
             </button>
             <div className="min-w-0">
-              <h1 className="font-display text-xl sm:text-2xl font-bold text-[#faf2e4] truncate">
+              <h1 className="font-display text-base sm:text-lg font-bold text-[#faf2e4] truncate leading-tight">
                 {t('accountTitle')}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
             <LanguageSwitcher
               compact
               onLanguageChange={onLanguageChange}
@@ -217,18 +208,18 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 type="button"
                 onClick={onOpenAdmin}
                 data-testid="account-admin-panel-btn"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#72512f] bg-[#2c1d11] hover:bg-[#3a2617] text-xs font-bold text-[#e5b869] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#72512f] bg-[#2c1d11] hover:bg-[#3a2617] text-[11px] sm:text-xs font-bold text-[#e5b869] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <ShieldCheck className="w-4 h-4" />
+                <ShieldCheck className="w-3.5 h-3.5" />
                 <span>{t('lobbyAdminPanel')}</span>
               </button>
             )}
 
             <div
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#5b3f25] bg-[#241810] font-mono-tabular text-xs sm:text-sm font-bold text-[#e5b869] whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#5b3f25] bg-[#241810] font-mono-tabular text-xs font-bold text-[#e5b869] whitespace-nowrap shrink-0"
               data-testid="account-wallet-balance"
             >
-              <Coins className="w-4 h-4 text-[#e5b869]" />
+              <Coins className="w-3.5 h-3.5 text-[#e5b869]" />
               <span>{formatCoins(wallet.balance)}</span>
             </div>
 
@@ -238,9 +229,9 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 disabled={busy}
                 onClick={() => void onSignOutGoogle()}
                 data-testid="account-logout-btn"
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] disabled:opacity-50 text-xs sm:text-sm font-semibold text-[#fca5a5] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] disabled:opacity-50 text-xs font-semibold text-[#fca5a5] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <LogOut className="w-4 h-4" />
+                <LogOut className="w-3.5 h-3.5" />
                 <span>{t('accountSignOutFull')}</span>
               </button>
             ) : (
@@ -249,9 +240,9 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 disabled={busy}
                 onClick={() => void onSignInGoogle()}
                 data-testid="account-header-login-btn"
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--app-accent-text,#1a1008)] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:opacity-50 text-xs font-bold text-[var(--app-accent-text,#1a1008)] transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <LogIn className="w-4 h-4" />
+                <LogIn className="w-3.5 h-3.5" />
                 <span>{t('authSignInGoogle')}</span>
               </button>
             )}
@@ -260,7 +251,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
         {/* Sub-navigation Tabs */}
         <div
-          className="inline-flex items-center gap-1.5 p-1.5 rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 shadow-md"
+          className="inline-flex items-center gap-1 p-1 rounded-xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 shadow-md"
           role="tablist"
           aria-label={t('accountTitle')}
         >
@@ -270,13 +261,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             aria-selected={activeTab === 'profile'}
             onClick={() => setActiveTab('profile')}
             data-testid="account-tab-profile"
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'profile'
                 ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
                 : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
             }`}
           >
-            <UserCheck className="w-4 h-4 text-[#d4a359]" />
+            <UserCheck className="w-3.5 h-3.5 text-[#d4a359]" />
             <span>{t('accountTabProfile')}</span>
           </button>
           <button
@@ -285,57 +276,65 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             aria-selected={activeTab === 'wallet'}
             onClick={() => setActiveTab('wallet')}
             data-testid="account-tab-wallet"
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'wallet'
                 ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
                 : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
             }`}
           >
-            <Wallet className="w-4 h-4 text-[#d4a359]" />
+            <Wallet className="w-3.5 h-3.5 text-[#d4a359]" />
             <span>{t('accountTabWallet')}</span>
           </button>
         </div>
 
         {activeTab === 'wallet' ? (
           <WalletPanel
-            uid={uid}
             wallet={wallet}
             transactions={transactions}
-            depositRequests={depositRequests}
-            payoutRequests={payoutRequests}
-            isRealAccount={isRealAccount ?? Boolean(authUser)}
-            faucetThreshold={economyConfig?.faucetThreshold}
-            faucetAmount={economyConfig?.faucetAmount}
-            faucetBusy={faucetBusy}
-            faucetError={faucetError}
-            faucetNotice={faucetNotice}
-            onClaimFaucet={handleClaimFaucet}
-            onSubmitDeposit={onSubmitDeposit}
-            onSubmitWithdraw={onSubmitWithdraw}
+            rescueStatus={rescueStatus}
+            rescueBusy={rescueBusy}
+            rescueError={rescueError}
+            rescueNotice={rescueNotice}
+            packBusyId={packBusyId}
+            packError={packError}
+            packNotice={packNotice}
+            onClaimRescue={onClaimRescue}
+            onRequestCoinPack={onRequestCoinPack}
           />
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
             {/* Left Column: Account Status + Match Stats */}
-            <div className="lg:col-span-5 space-y-5">
-              <section className="rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 p-5 space-y-4 shadow-xl">
-                <div className="flex items-center gap-4">
-                  <AvatarDisplay
-                    avatar={avatar}
-                    name={name || t('playerDefaultName')}
-                    size="xl"
-                    activeRing
+            <div className="lg:col-span-5 space-y-3">
+              <section className="rounded-xl border border-[#4a311e] bg-[#1a110b]/95 p-3.5 space-y-2.5 shadow-xl">
+                <div className="flex items-center gap-3">
+                  <CompactUserAvatar
+                    avatar={profile.avatar}
+                    photoUrl={authUser?.photoURL}
+                    name={name || profile.name || t('playerDefaultName')}
+                    size="lg"
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="text-lg font-bold text-[#faf2e4] truncate">
-                      {profile.name}
+                    <div className="flex items-baseline gap-1.5 min-w-0">
+                      <span className="text-base font-bold text-[#faf2e4] truncate shrink-0 max-w-[55%] leading-tight">
+                        {profile.name}
+                      </span>
+                      {accountIdentifier && (
+                        <span
+                          className="text-[11px] text-[#9f8669] truncate min-w-0"
+                          title={accountIdentifier}
+                          data-testid="account-inline-email"
+                        >
+                          · {accountIdentifier}
+                        </span>
+                      )}
                     </div>
                     {profile.country && (
-                      <div className="text-xs text-[#bfa98a] truncate">
+                      <div className="text-[11px] text-[#bfa98a] truncate mt-0.5">
                         {profile.country}
                       </div>
                     )}
-                    <div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#261910] border border-[#4c3422] text-xs font-semibold text-[#e5b869] font-mono-tabular">
-                      <Trophy className="w-3.5 h-3.5" />
+                    <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#261910] border border-[#4c3422] text-[11px] font-semibold text-[#e5b869] font-mono-tabular">
+                      <Trophy className="w-3 h-3" />
                       <span>{t('accountRatingBadge', { rating: profile.rating })}</span>
                     </div>
                   </div>
@@ -343,7 +342,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
                 {profile.isBanned && (
                   <div
-                    className="rounded-xl border border-[#6b342e] bg-[#2a1513] p-3 text-xs text-[#fca5a5]"
+                    className="rounded-lg border border-[#6b342e] bg-[#2a1513] p-2.5 text-[11px] text-[#fca5a5]"
                     data-testid="account-banned-banner"
                   >
                     {t('accountBannedNotice', {
@@ -354,53 +353,22 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   </div>
                 )}
 
-                {authUser ? (
-                  <div className="rounded-xl border border-[#2d4932] bg-[#142017] p-3.5 space-y-2">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#86efac]">
-                      <ShieldCheck className="w-4 h-4 shrink-0" />
-                      <span>{t('accountGoogleConnected')}</span>
-                    </div>
-                    <div className="text-xs text-[#d6e5d9] truncate">
-                      {authUser.email ||
-                        (() => {
-                          const tgUser = getTelegramUserContext();
-                          return tgUser
-                            ? `Telegram ID: ${tgUser.id}`
-                            : profile.name;
-                        })()}
-                    </div>
-                    <p className="text-[11px] text-[#9ebaa2] leading-relaxed">
-                      {t('accountGoogleDesc')}
-                    </p>
-                    <div className="pt-1">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void onSignOutGoogle()}
-                        data-testid="account-card-logout-btn"
-                        className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg border border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] text-xs font-semibold text-[#fca5a5] transition-colors cursor-pointer"
-                      >
-                        <LogOut className="w-3.5 h-3.5" />
-                        <span>{t('accountSignOutFull')}</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-[#4c3422] bg-[#21160f] p-3.5 space-y-3">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#e5b869]">
-                      <UserCheck className="w-4 h-4 shrink-0" />
+                {!authUser && (
+                  <div className="rounded-lg border border-[#4c3422] bg-[#21160f] p-2.5 space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#e5b869]">
+                      <UserCheck className="w-3.5 h-3.5 shrink-0" />
                       <span>{t('accountGuestTitle')}</span>
                     </div>
-                    <p className="text-[11px] text-[#bfa98a] leading-relaxed">
+                    <p className="text-[10px] text-[#bfa98a] leading-snug">
                       {t('accountGuestDesc')}
                     </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void onRegisterGoogle()}
                         data-testid="account-register-google-btn"
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] text-xs font-bold text-[#1a1008] transition-colors cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] text-xs font-bold text-[#1a1008] transition-colors cursor-pointer"
                       >
                         <UserPlus className="w-3.5 h-3.5" />
                         <span>{t('accountRegisterBtn')}</span>
@@ -410,7 +378,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                         disabled={busy}
                         onClick={() => void onSignInGoogle()}
                         data-testid="account-login-google-btn"
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-[#5d4024] bg-[#2e1f14] hover:bg-[#3b281a] text-xs font-semibold text-[#faf2e4] transition-colors cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#5d4024] bg-[#2e1f14] hover:bg-[#3b281a] text-xs font-semibold text-[#faf2e4] transition-colors cursor-pointer"
                       >
                         <LogIn className="w-3.5 h-3.5 text-[#e5b869]" />
                         <span>{t('accountLoginGoogleShort')}</span>
@@ -420,71 +388,71 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 )}
 
                 {authError && (
-                  <p className="text-xs text-[#fca5a5] leading-relaxed">
+                  <p className="text-[11px] text-[#fca5a5] leading-snug">
                     {authError}
                   </p>
                 )}
               </section>
 
               {/* Full Statistics Card */}
-              <section className="rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 p-5 space-y-3.5 shadow-xl">
+              <section className="rounded-xl border border-[#4a311e] bg-[#1a110b]/95 p-3.5 space-y-2.5 shadow-xl">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-bold text-[#faf2e4] tracking-wide">
+                  <h2 className="text-xs sm:text-sm font-bold text-[#faf2e4] tracking-wide">
                     {t('accountStatsTitle')}
                   </h2>
-                  <span className="text-xs font-mono-tabular text-[#d4a359]">
+                  <span className="text-[11px] font-mono-tabular text-[#d4a359]">
                     {t('accountWinrate', { pct: winRate })}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="rounded-xl border border-[#382517] bg-[#140d09] p-3 text-center">
-                    <div className="font-mono-tabular text-xl font-bold text-[#faf2e4]">
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
+                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#faf2e4] leading-tight">
                       {profile.stats.matchesPlayed}
                     </div>
-                    <div className="text-[11px] text-[#9f8669] mt-0.5">
+                    <div className="text-[10px] text-[#9f8669] mt-0.5 truncate">
                       {t('statMatches')}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-[#382517] bg-[#140d09] p-3 text-center">
-                    <div className="font-mono-tabular text-xl font-bold text-[#4ade80]">
+                  <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
+                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#4ade80] leading-tight">
                       {profile.stats.wins}
                     </div>
-                    <div className="text-[11px] text-[#9f8669] mt-0.5">
+                    <div className="text-[10px] text-[#9f8669] mt-0.5 truncate">
                       {t('statWins')}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-[#382517] bg-[#140d09] p-3 text-center">
-                    <div className="font-mono-tabular text-xl font-bold text-[#f87171]">
+                  <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
+                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#f87171] leading-tight">
                       {profile.stats.losses}
                     </div>
-                    <div className="text-[11px] text-[#9f8669] mt-0.5">
+                    <div className="text-[10px] text-[#9f8669] mt-0.5 truncate">
                       {t('statLosses')}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-[#382517] bg-[#140d09] p-3 text-center">
-                    <div className="font-mono-tabular text-xl font-bold text-[#e5b869]">
+                  <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
+                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#e5b869] leading-tight">
                       {profile.stats.marsWins}
                     </div>
-                    <div className="text-[11px] text-[#9f8669] mt-0.5 flex items-center justify-center gap-1">
-                      <Award className="w-3 h-3" />
+                    <div className="text-[10px] text-[#9f8669] mt-0.5 flex items-center justify-center gap-0.5 truncate">
+                      <Award className="w-2.5 h-2.5 shrink-0" />
                       <span>{t('statMars')}</span>
                     </div>
                   </div>
-                  <div className="rounded-xl border border-[#382517] bg-[#140d09] p-3 text-center">
-                    <div className="font-mono-tabular text-xl font-bold text-[#faf2e4]">
+                  <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
+                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#faf2e4] leading-tight">
                       {profile.stats.currentStreak}
                     </div>
-                    <div className="text-[11px] text-[#9f8669] mt-0.5">
+                    <div className="text-[10px] text-[#9f8669] mt-0.5 truncate">
                       {t('statStreak')}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-[#382517] bg-[#140d09] p-3 text-center">
-                    <div className="font-mono-tabular text-xl font-bold text-[#e5b869]">
+                  <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
+                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#e5b869] leading-tight">
                       {profile.stats.bestStreak}
                     </div>
-                    <div className="text-[11px] text-[#9f8669] mt-0.5 flex items-center justify-center gap-1">
-                      <Flame className="w-3 h-3" />
+                    <div className="text-[10px] text-[#9f8669] mt-0.5 flex items-center justify-center gap-0.5 truncate">
+                      <Flame className="w-2.5 h-2.5 shrink-0" />
                       <span>{t('statRecord')}</span>
                     </div>
                   </div>
@@ -492,108 +460,19 @@ export const AccountPage: React.FC<AccountPageProps> = ({
               </section>
             </div>
 
-            {/* Right Column: Full Profile Customization Form */}
-            <section className="lg:col-span-7 rounded-2xl border border-[#4a311e] bg-[#1a110b]/95 p-5 sm:p-6 shadow-xl">
-              <h2 className="font-display text-2xl font-bold text-[#faf2e4] mb-4">
+            {/* Right Column: Compact Profile Settings Form */}
+            <section className="lg:col-span-7 rounded-xl border border-[#4a311e] bg-[#1a110b]/95 p-3.5 sm:p-4 shadow-xl">
+              <h2 className="font-display text-base sm:text-lg font-bold text-[#faf2e4] mb-2.5">
                 {t('accountFormTitle')}
               </h2>
 
-              <form onSubmit={handleSave} className="space-y-5">
-                {/* Avatar Upload & Preview */}
-                <div className="flex flex-wrap items-center gap-4 p-3.5 rounded-xl bg-[#241810] border border-[#3d291a]">
-                  <AvatarDisplay
-                    avatar={avatar}
-                    name={name || t('playerDefaultName')}
-                    size="xl"
-                    activeRing
-                  />
-                  <div className="flex-1 min-w-[180px]">
-                    <div className="text-sm font-semibold text-[#faf2e4]">
-                      {t('accountAvatarTitle')}
-                    </div>
-                    <p className="text-xs text-[#bfa98a] mt-0.5">
-                      {t('accountAvatarDesc')}
-                    </p>
-                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/*"
-                        onChange={handleFileChange}
-                        className="hidden"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        disabled={uploading}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#593c26] bg-[#302015] hover:bg-[#3c281b] text-xs font-semibold text-[#f3ead8] transition-colors cursor-pointer"
-                      >
-                        <Upload className="w-3.5 h-3.5 text-[#e5b869]" />
-                        <span>
-                          {uploading ? t('accountUploading') : t('accountUploadPhoto')}
-                        </span>
-                      </button>
-                      {avatar.type === 'custom' && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setAvatar({ type: 'preset', id: 'crown' })
-                          }
-                          className="px-2.5 py-1.5 rounded-lg text-xs text-[#cbb699] hover:text-[#faf2e4] hover:bg-[#2d1e13] transition-colors cursor-pointer"
-                        >
-                          {t('accountResetAvatar')}
-                        </button>
-                      )}
-                    </div>
-                    {uploadError && (
-                      <p className="text-xs text-[#f87171] mt-1.5">
-                        {uploadError}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* Preset Avatars Grid */}
-                <div>
-                  <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-2">
-                    {t('accountAvatarCollection')}
-                  </div>
-                  <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
-                    {PRESET_AVATARS.map((item) => {
-                      const isSelected =
-                        avatar.type === 'preset' && avatar.id === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() =>
-                            setAvatar({ type: 'preset', id: item.id })
-                          }
-                          title={item.label}
-                          aria-label={item.label}
-                          className={`flex flex-col items-center p-1 rounded-xl border transition-all cursor-pointer ${
-                            isSelected
-                              ? 'border-[#e5b869] bg-[#362315] ring-1 ring-[#e5b869]'
-                              : 'border-[#3a2618] bg-[#21160f] hover:border-[#6a482d]'
-                          }`}
-                        >
-                          <AvatarDisplay
-                            avatar={{ type: 'preset', id: item.id }}
-                            name={item.label}
-                            size="md"
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
+              <form onSubmit={handleSave} className="space-y-3">
                 {/* Name & Country */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label
                       htmlFor="account-name-input"
-                      className="block text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5"
+                      className="block text-[11px] font-semibold tracking-wider text-[#b99f7d] mb-1"
                     >
                       {t('accountNameLabel')}
                     </label>
@@ -605,14 +484,14 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                       onChange={(e) => setName(e.target.value)}
                       placeholder={t('accountNamePlaceholder')}
                       data-testid="account-name-input"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] text-sm text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                      className="w-full px-3 py-1.5 rounded-lg border border-[#4a311f] bg-[#140d09] text-xs sm:text-sm text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
                     />
                   </div>
 
                   <div>
                     <label
                       htmlFor="account-country-input"
-                      className="block text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5"
+                      className="block text-[11px] font-semibold tracking-wider text-[#b99f7d] mb-1"
                     >
                       {t('accountCountryLabel')}
                     </label>
@@ -624,20 +503,9 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                       onChange={(e) => setCountry(e.target.value)}
                       placeholder={t('accountCountryPlaceholder')}
                       data-testid="account-country-input"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] text-sm text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                      className="w-full px-3 py-1.5 rounded-lg border border-[#4a311f] bg-[#140d09] text-xs sm:text-sm text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
                     />
                   </div>
-                </div>
-
-                {/* Interface Language Selector inside Profile Settings */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#3d291a] bg-[#241810] px-3.5 py-2.5">
-                  <span className="text-xs font-semibold tracking-wider text-[#b99f7d]">
-                    {t('accountLanguageLabel')}
-                  </span>
-                  <LanguageSwitcher
-                    onLanguageChange={onLanguageChange}
-                    testId="account-profile-language-switcher"
-                  />
                 </div>
 
                 {saveNotice && (
@@ -649,20 +517,20 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#322115]">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#322115]">
                   <button
                     type="button"
                     onClick={onBack}
-                    className="px-4 py-2.5 rounded-xl border border-[#4a311f] bg-[#241810] hover:bg-[#312016] text-sm font-semibold text-[#dfcfae] transition-colors cursor-pointer"
+                    className="px-3.5 py-1.5 sm:py-2 rounded-lg border border-[#4a311f] bg-[#241810] hover:bg-[#312016] text-xs sm:text-sm font-semibold text-[#dfcfae] transition-colors cursor-pointer"
                   >
                     {t('accountBackToGame')}
                   </button>
                   <button
                     type="submit"
                     data-testid="account-save-btn"
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] text-sm font-bold text-[#1a1008] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 sm:py-2 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] text-xs sm:text-sm font-bold text-[#1a1008] transition-colors cursor-pointer"
                   >
-                    <Check className="w-4 h-4" />
+                    <Check className="w-3.5 h-3.5" />
                     <span>{t('accountSaveChanges')}</span>
                   </button>
                 </div>

@@ -4,6 +4,7 @@ import { RoomState } from '../game/types';
 import { useI18n } from '../i18n/I18nContext';
 import {
   DEFAULT_RAKE_PERCENT,
+  PLATFORM_FEE_ENABLED,
   calculateMatchSettlement,
   formatCoins,
 } from '../services/walletLogic';
@@ -38,12 +39,20 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   const stake = room.stake ?? 0;
   const isPaidMatch = room.opponent === 'online' && stake > 0;
   const pot = room.pot ?? stake * 2;
-  const rakePercent = room.rakePercent ?? DEFAULT_RAKE_PERCENT;
+  const rakePercent = PLATFORM_FEE_ENABLED
+    ? room.rakePercent ?? DEFAULT_RAKE_PERCENT
+    : 0;
   const settlement = calculateMatchSettlement(pot, rakePercent);
-  const rakeAmount =
-    (room.rakeAmount ?? 0) > 0 ? room.rakeAmount! : settlement.rake;
-  const winAmount =
-    (room.winAmount ?? 0) > 0 ? room.winAmount! : settlement.winAmount;
+  const rakeAmount = PLATFORM_FEE_ENABLED
+    ? (room.rakeAmount ?? 0) > 0
+      ? room.rakeAmount!
+      : settlement.rake
+    : 0;
+  const winAmount = PLATFORM_FEE_ENABLED
+    ? (room.winAmount ?? 0) > 0
+      ? room.winAmount!
+      : settlement.winAmount
+    : settlement.winAmount;
 
   const roundWinnerPlayer = lastRoundResult
     ? players[lastRoundResult.winner]
@@ -211,10 +220,12 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 {formatCoins(pot)}
               </span>
             </div>
-            <div className="flex items-center justify-between text-[#bfa98a]">
-              <span>{t('setupPlatformFee', { percent: rakePercent })}</span>
-              <span className="font-mono-tabular">{formatCoins(rakeAmount)}</span>
-            </div>
+            {PLATFORM_FEE_ENABLED && (
+              <div className="flex items-center justify-between text-[#bfa98a]">
+                <span>{t('setupPlatformFee', { percent: rakePercent })}</span>
+                <span className="font-mono-tabular">{formatCoins(rakeAmount)}</span>
+              </div>
+            )}
             <div
               className={`flex items-center justify-between pt-1.5 border-t border-[#2e1e13] font-bold text-sm ${
                 viewerWonMatch ? 'text-[#4ade80]' : 'text-[#f87171]'

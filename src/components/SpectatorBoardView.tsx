@@ -24,7 +24,7 @@ import {
   computeSpectatorMatchTelemetry,
   getSideLabelRu,
 } from '../services/spectatorLogic';
-import { formatCoins } from '../services/walletLogic';
+import { PLATFORM_FEE_ENABLED, formatCoins } from '../services/walletLogic';
 import { AdminDiceControlPanel } from './AdminDiceControlPanel';
 import { AvatarDisplay } from './AvatarDisplay';
 import { BackgammonBoard } from './BackgammonBoard';
@@ -583,16 +583,18 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                       {telemetry.stake > 0 ? formatCoins(telemetry.pot) : '0 🪙'}
                     </div>
                   </div>
-                  <div>
-                    <div className="text-[10px] uppercase tracking-wider text-[#9c8467]">
-                      Комиссия ({telemetry.rakePercent}%)
+                  {PLATFORM_FEE_ENABLED && (
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-[#9c8467]">
+                        Комиссия ({telemetry.rakePercent}%)
+                      </div>
+                      <div className="font-mono-tabular font-bold text-[#86efac]">
+                        {telemetry.stake > 0
+                          ? formatCoins(telemetry.rakeAmount)
+                          : '0 🪙'}
+                      </div>
                     </div>
-                    <div className="font-mono-tabular font-bold text-[#86efac]">
-                      {telemetry.stake > 0
-                        ? formatCoins(telemetry.rakeAmount)
-                        : '0 🪙'}
-                    </div>
-                  </div>
+                  )}
                   <div>
                     <div className="text-[10px] uppercase tracking-wider text-[#9c8467]">
                       Выплата победителю

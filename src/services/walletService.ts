@@ -24,6 +24,7 @@ import {
   FAUCET_AMOUNT,
   FAUCET_THRESHOLD,
   INITIAL_WALLET_BALANCE,
+  PLATFORM_FEE_ENABLED,
   REAL_INITIAL_WALLET_BALANCE,
   RESCUE_AMOUNT,
   RESCUE_INTERVAL_MS,
@@ -52,10 +53,11 @@ export function readLocalEconomyConfig(): EconomyConfigDoc {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<EconomyConfigDoc>;
     return {
-      rakePercent:
-        typeof parsed.rakePercent === 'number' && Number.isFinite(parsed.rakePercent)
+      rakePercent: PLATFORM_FEE_ENABLED
+        ? typeof parsed.rakePercent === 'number' && Number.isFinite(parsed.rakePercent)
           ? Math.max(0, Math.min(30, Math.round(parsed.rakePercent)))
-          : fallback.rakePercent,
+          : fallback.rakePercent
+        : 0,
       initialBalance:
         typeof parsed.initialBalance === 'number' && Number.isFinite(parsed.initialBalance)
           ? Math.max(0, Math.min(100_000, Math.round(parsed.initialBalance)))
@@ -87,8 +89,11 @@ async function resolveEconomyConfigForWallet(
     if (snap.exists()) {
       const data = snap.data() as Partial<EconomyConfigDoc>;
       return {
-        rakePercent:
-          typeof data.rakePercent === 'number' ? data.rakePercent : DEFAULT_RAKE_PERCENT,
+        rakePercent: PLATFORM_FEE_ENABLED
+          ? typeof data.rakePercent === 'number'
+            ? data.rakePercent
+            : DEFAULT_RAKE_PERCENT
+          : 0,
         initialBalance:
           typeof data.initialBalance === 'number'
             ? data.initialBalance
@@ -408,7 +413,9 @@ export function settleLocalMatchWallets(params: {
   const nowMs = params.nowMs ?? Date.now();
   const stake = Math.floor(params.stake);
   const pot = Math.floor(params.pot);
-  const rakePercent = params.rakePercent ?? DEFAULT_RAKE_PERCENT;
+  const rakePercent = PLATFORM_FEE_ENABLED
+    ? params.rakePercent ?? DEFAULT_RAKE_PERCENT
+    : 0;
   const { rake, winAmount } = calculateMatchSettlement(pot, rakePercent);
 
   if (stake <= 0 || pot <= 0) {
@@ -453,10 +460,13 @@ export function settleLocalMatchWallets(params: {
       pot,
       rakeAmount: rake,
       balanceAfter: nextWinnerWallet.balance,
-      description: `Выигрыш за столом ${params.roomCode} (банк ${pot}, комиссия ${rake})`,
+      description:
+        rake > 0
+          ? `Выигрыш за столом ${params.roomCode} (банк ${pot}, комиссия ${rake})`
+          : `Выигрыш за столом ${params.roomCode} (банк ${pot})`,
       createdAtMs: nowMs,
     });
-    if (rake > 0) {
+    if (PLATFORM_FEE_ENABLED && rake > 0) {
       nextTxs = appendLocalTx(nextTxs, params.winnerUid, {
         txId: rakeTxId,
         uid: params.winnerUid,

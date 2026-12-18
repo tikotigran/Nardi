@@ -38,6 +38,7 @@ import { OnlineTableDoc, filterOpenTablesByMode } from '../services/lobbyService
 import {
   DEFAULT_RAKE_PERCENT,
   MIN_TABLE_STAKE,
+  PLATFORM_FEE_ENABLED,
   STAKE_PRESETS,
   calculateMatchSettlement,
   formatCoins,
@@ -167,7 +168,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   const [newDifficulty, setNewDifficulty] = useState<AIDifficulty>(
     defaultConfig.aiDifficulty
   );
-  const [newStake, setNewStake] = useState<number>(0);
+  const [newStake, setNewStake] = useState<number>(MIN_TABLE_STAKE);
 
   const targetOptions: { value: TargetScore; label: string }[] = [
     { value: 1, label: t('lobbyFormat1Game') },
@@ -197,7 +198,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     [tables, filter, nowMs]
   );
 
-  const activeRakePercent = economyConfig?.rakePercent ?? DEFAULT_RAKE_PERCENT;
+  const activeRakePercent = PLATFORM_FEE_ENABLED
+    ? economyConfig?.rakePercent ?? DEFAULT_RAKE_PERCENT
+    : 0;
   const isBanned = profile.isBanned === true;
 
   const normalizedStake = normalizeStake(newStake);
@@ -215,7 +218,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     setNewTarget(defaultConfig.targetScore ?? 1);
     setNewScoring(defaultConfig.scoringMode ?? 'wins');
     setNewDifficulty(defaultConfig.aiDifficulty);
-    setNewStake(wallet.balance >= MIN_TABLE_STAKE ? MIN_TABLE_STAKE : 0);
+    setNewStake(MIN_TABLE_STAKE);
     setSetupTargetKind(kind);
   };
 
@@ -233,7 +236,11 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
       return;
     }
 
-    if (insufficientCreateBalance || stakeValidationError) {
+    if (
+      insufficientCreateBalance ||
+      stakeValidationError ||
+      normalizedStake < MIN_TABLE_STAKE
+    ) {
       return;
     }
 
@@ -296,6 +303,11 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
           </div>
 
           <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 shrink-0">
+            <LanguageSwitcher
+              onLanguageChange={onLanguageChange}
+              testId="lobby-language-switcher"
+            />
+
             {onOpenDailyBonus && (
               <button
                 type="button"
@@ -426,20 +438,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     <span className="truncate">{t('lobbyMenuCashier')}</span>
                   </button>
 
-                  {/* 3. Language Switcher */}
-                  <div className="my-1 px-3.5 py-2.5 border-y border-[#2d1e13] flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0 text-xs font-semibold text-[#cbb699]">
-                      <Globe className="w-3.5 h-3.5 text-[#d4a359] shrink-0" />
-                      <span className="truncate">{t('lobbyMenuLanguage')}</span>
-                    </div>
-                    <LanguageSwitcher
-                      compact
-                      onLanguageChange={onLanguageChange}
-                      testId="lobby-language-switcher"
-                    />
-                  </div>
-
-                  {/* 4. Game Rules */}
+                  {/* 3. Game Rules */}
                   <button
                     type="button"
                     role="menuitem"
@@ -709,12 +708,6 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                           {hostSide === 'white'
                             ? t('lobbyPlaysWhite')
                             : t('lobbyPlaysBlack')}
-                        </div>
-                        <div
-                          className="mt-1 font-mono-tabular text-[11px] font-semibold tracking-wider text-[#bfa98a]"
-                          data-testid="table-room-code"
-                        >
-                          {t('lobbyTableCode', { code: table.roomCode })}
                         </div>
                       </div>
                     </div>
@@ -1034,7 +1027,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                     {STAKE_PRESETS.map((preset) => (
                       <button
                         key={preset}
@@ -1047,7 +1040,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                             : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4]'
                         }`}
                       >
-                        {preset === 0 ? t('setupStakeFree') : formatCoins(preset)}
+                        {formatCoins(preset)}
                       </button>
                     ))}
                   </div>
@@ -1062,10 +1055,11 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     <input
                       id="stake-custom-input"
                       type="number"
-                      min={0}
+                      min={MIN_TABLE_STAKE}
                       max={1000000}
                       step={1}
-                      value={newStake}
+                      value={newStake === 0 ? '' : newStake}
+                      placeholder={String(MIN_TABLE_STAKE)}
                       onChange={(e) =>
                         setNewStake(
                           e.target.value === ''
@@ -1125,14 +1119,16 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                           {formatCoins(stakeSettlementPreview.pot)}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between text-[#bfa98a]">
-                        <span>
-                          {t('setupPlatformFee', { percent: activeRakePercent })}
-                        </span>
-                        <span className="font-mono-tabular">
-                          {formatCoins(stakeSettlementPreview.rake)}
-                        </span>
-                      </div>
+                      {PLATFORM_FEE_ENABLED && (
+                        <div className="flex items-center justify-between text-[#bfa98a]">
+                          <span>
+                            {t('setupPlatformFee', { percent: activeRakePercent })}
+                          </span>
+                          <span className="font-mono-tabular">
+                            {formatCoins(stakeSettlementPreview.rake)}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex items-center justify-between text-[#86efac] font-semibold">
                         <span>{t('setupWinnerPayout')}</span>
                         <span className="font-mono-tabular">

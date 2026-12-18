@@ -10,6 +10,7 @@ import { extractAnyTimestampMs } from './adminLogic';
 import type { FirestoreRoomDoc } from './onlineRoomService';
 import {
   DEFAULT_RAKE_PERCENT,
+  PLATFORM_FEE_ENABLED,
   PaidTimerDisplay,
   calculateMatchSettlement,
   computePaidTimerDisplay,
@@ -317,7 +318,7 @@ export function computeSpectatorMatchTelemetry(
     Math.floor(roomDoc.pot ?? (roomDoc.guestUid ? stake * 2 : stake))
   );
   const rakePercent =
-    stake > 0
+    PLATFORM_FEE_ENABLED && stake > 0
       ? typeof roomDoc.rakePercent === 'number' &&
         Number.isFinite(roomDoc.rakePercent)
         ? Math.max(0, Math.min(50, Math.round(roomDoc.rakePercent)))
@@ -391,11 +392,15 @@ export function computeSpectatorMatchTelemetry(
     pot,
     rakePercent,
     rakeAmount:
-      typeof roomDoc.rakeAmount === 'number' && roomDoc.payoutSettled
+      PLATFORM_FEE_ENABLED &&
+      typeof roomDoc.rakeAmount === 'number' &&
+      roomDoc.payoutSettled
         ? Math.max(0, Math.round(roomDoc.rakeAmount))
         : settlement.rake,
     winAmount:
-      typeof roomDoc.winAmount === 'number' && roomDoc.payoutSettled
+      PLATFORM_FEE_ENABLED &&
+      typeof roomDoc.winAmount === 'number' &&
+      roomDoc.payoutSettled
         ? Math.max(0, Math.round(roomDoc.winAmount))
         : settlement.winAmount,
     turnDurationSec,

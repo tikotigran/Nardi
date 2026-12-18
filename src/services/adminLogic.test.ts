@@ -38,7 +38,7 @@ test('sanitizeEconomyConfig clamps values to valid bounds and defaults', () => {
   assert.equal(sanitized.faucetAmount, 50000);
 
   const defaults = sanitizeEconomyConfig({});
-  assert.equal(defaults.rakePercent, 5);
+  assert.equal(defaults.rakePercent, 0);
   assert.equal(defaults.initialBalance, 1000);
   assert.equal(defaults.faucetThreshold, 100);
   assert.equal(defaults.faucetAmount, 500);

@@ -48,11 +48,16 @@ export const RESCUE_INTERVAL_MS = 4 * 60 * 60 * 1000;
 export const DAILY_BONUS_REWARDS = [100, 100, 100, 100, 100, 150, 200] as const;
 export const DAILY_BONUS_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const DAILY_BONUS_RESET_MS = 48 * 60 * 60 * 1000;
-export const DEFAULT_RAKE_PERCENT = 5;
+// Platform fee is currently disabled (stub kept for future re-activation).
+export const PLATFORM_FEE_ENABLED = false;
+export const PLATFORM_FEE_RATE = 0; // Previous rate stub: 0.05 (5%)
+export const DEFAULT_RAKE_PERCENT = PLATFORM_FEE_ENABLED
+  ? Math.round(PLATFORM_FEE_RATE * 100)
+  : 0;
 export const PAID_TURN_DURATION_SEC = 45;
 export const PAID_RESERVE_BANK_MS = 90_000;
 export const MAX_STAKE_AMOUNT = 1_000_000;
-export const STAKE_PRESETS = [0, 50, 100, 250, 500, 1000] as const;
+export const STAKE_PRESETS = [50, 100, 250, 500, 1000] as const;
 
 export type CoinPackPaymentMethod = 'telegram_stars' | 'usdt_ton';
 
@@ -255,7 +260,6 @@ export function formatCountdownMs(ms: number): string {
 
 export function validateTableStake(raw: number): string | null {
   const stake = normalizeStake(raw);
-  if (stake === 0) return null;
   if (stake < MIN_TABLE_STAKE) {
     return `Минимальная ставка за столом: ${MIN_TABLE_STAKE} очков.`;
   }
@@ -286,10 +290,13 @@ export function calculateMatchSettlement(
   rakePercent: number = DEFAULT_RAKE_PERCENT
 ): SettlementResult {
   const safePot = Math.max(0, Math.floor(Number.isFinite(pot) ? pot : 0));
-  const safePct = Math.max(0, Math.min(50, Math.floor(Number.isFinite(rakePercent) ? rakePercent : 0)));
   if (safePot <= 0) {
     return { pot: 0, rake: 0, winAmount: 0 };
   }
+  if (!PLATFORM_FEE_ENABLED || PLATFORM_FEE_RATE <= 0) {
+    return { pot: safePot, rake: 0, winAmount: safePot };
+  }
+  const safePct = Math.max(0, Math.min(50, Math.floor(Number.isFinite(rakePercent) ? rakePercent : 0)));
   const rake = Math.floor((safePot * safePct) / 100);
   const winAmount = Math.max(0, safePot - rake);
   return { pot: safePot, rake, winAmount };

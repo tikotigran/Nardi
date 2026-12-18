@@ -224,7 +224,7 @@ test('createLocalTableInMap and joinLocalTableInMap configure stake, pot, 45s ti
 
   assert.equal(table.stake, 250);
   assert.equal(table.pot, 250);
-  assert.equal(table.rakePercent, 5);
+  assert.equal(table.rakePercent, 0);
   assert.equal(table.turnDurationSec, 45);
   assert.deepEqual(table.reserveBankMs, { white: 90_000, black: 90_000 });
 

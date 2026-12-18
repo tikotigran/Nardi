@@ -156,9 +156,9 @@ test('computeSpectatorMatchTelemetry resolves balances, pot, rake, and live time
   assert.equal(telemetry.white.frozenBalance, 100);
   assert.equal(telemetry.black.availableBalance, 1450);
   assert.equal(telemetry.pot, 200);
-  assert.equal(telemetry.rakePercent, 5);
-  assert.equal(telemetry.rakeAmount, 10);
-  assert.equal(telemetry.winAmount, 190);
+  assert.equal(telemetry.rakePercent, 0);
+  assert.equal(telemetry.rakeAmount, 0);
+  assert.equal(telemetry.winAmount, 200);
   assert.equal(telemetry.timer.activeSide, 'white');
   assert.equal(telemetry.timer.turnSecondsLeft, 30);
   assert.equal(telemetry.timer.reserveSecondsLeft.white, 90);

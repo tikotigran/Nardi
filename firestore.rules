@@ -99,7 +99,7 @@ service cloud.firestore {
     function expectedRakePercent() {
       return exists(/databases/$(database)/documents/config/economy)
         ? get(/databases/$(database)/documents/config/economy).data.rakePercent
-        : 5;
+        : 0;
     }
 
     function isValidEconomyConfig(data) {
@@ -880,9 +880,14 @@ service cloud.firestore {
         && roomAfter.payoutWinnerUid == userId
         && roomAfter.rakeAmount is int
         && roomAfter.rakeAmount >= 0
-        && roomAfter.rakeAmount * 100 <= roomBefore.pot * roomBefore.rakePercent
-        && (roomAfter.rakeAmount + 1) * 100 > roomBefore.pot * roomBefore.rakePercent
-        && roomAfter.winAmount == roomBefore.pot - roomAfter.rakeAmount
+        && (
+          (roomAfter.rakeAmount == 0 && roomAfter.winAmount == roomBefore.pot)
+          || (
+            roomAfter.rakeAmount * 100 <= roomBefore.pot * roomBefore.rakePercent
+            && (roomAfter.rakeAmount + 1) * 100 > roomBefore.pot * roomBefore.rakePercent
+            && roomAfter.winAmount == roomBefore.pot - roomAfter.rakeAmount
+          )
+        )
         && incoming().balance == existing().balance + roomAfter.winAmount
         && incoming().frozen == existing().frozen - roomBefore.stake
         && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
@@ -1544,16 +1549,11 @@ service cloud.firestore {
         && incoming().pot == incoming().stake
         && (!('adminDiceRoll' in incoming()) || incoming().adminDiceRoll == null)
         && (!('closedByAdmin' in incoming()) || incoming().closedByAdmin == false)
-        && (
-          (incoming().stake == 0 && incoming().rakePercent == 0)
-          || (
-            incoming().stake >= 50
-            && incoming().rakePercent == expectedRakePercent()
-            && incoming().turnDurationSec == 45
-            && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastAction == 'stake_lock_host'
-            && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastRoomCode == roomCode
-          )
-        );
+        && incoming().stake >= 50
+        && (incoming().rakePercent == 0 || incoming().rakePercent == expectedRakePercent())
+        && incoming().turnDurationSec == 45
+        && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastAction == 'stake_lock_host'
+        && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastRoomCode == roomCode;
 
       allow update: if isSignedIn()
         && isValidRoomCode(roomCode)
