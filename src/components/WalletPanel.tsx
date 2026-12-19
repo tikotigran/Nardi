@@ -1,8 +1,11 @@
 import React from 'react';
 import {
   ArrowDownLeft,
+  ArrowRightLeft,
   ArrowUpRight,
+  Banknote,
   Check,
+  Clapperboard,
   Coins,
   Gift,
   History,
@@ -11,9 +14,11 @@ import {
   Lock,
   Percent,
   RotateCcw,
+  ShoppingBag,
   SlidersHorizontal,
   Trophy,
 } from 'lucide-react';
+import { AdRewardStatus } from '../game/economyPackages';
 import {
   WalletDoc,
   WalletTransactionDoc,
@@ -29,7 +34,16 @@ import {
   RescueRefillStatus,
   formatCoins,
 } from '../services/walletLogic';
-import { CoinPacksSection, RescueRefillCard } from './ClubEconomySections';
+import {
+  formatCredits,
+  formatShopCoins,
+  getShopCoinsBalance,
+} from '../game/skinShop';
+import {
+  AdRewardCard,
+  CoinPacksSection,
+  RescueRefillCard,
+} from './ClubEconomySections';
 
 interface WalletPanelProps {
   wallet: WalletDoc;
@@ -38,11 +52,17 @@ interface WalletPanelProps {
   rescueBusy: boolean;
   rescueError: string | null;
   rescueNotice: string | null;
+  adRewardStatus?: AdRewardStatus;
+  adRewardBusy?: boolean;
+  adRewardError?: string | null;
+  adRewardNotice?: string | null;
   packBusyId: string | null;
   packError: string | null;
   packNotice: string | null;
   onClaimRescue: () => void;
+  onClaimAdReward?: () => Promise<void> | void;
   onRequestCoinPack: (pack: CoinPack, method: CoinPackPaymentMethod) => void;
+  onOpenShop?: () => void;
 }
 
 function getTxMeta(
@@ -144,6 +164,36 @@ function getTxMeta(
         accentClass: 'text-[#4ade80] bg-[#142318] border-[#2d4e34]',
         Icon: RotateCcw,
       };
+    case 'skin_purchase':
+      return {
+        label: 'Покупка скина (coins)',
+        accentClass: 'text-amber-300 bg-amber-950/35 border-amber-500/45',
+        Icon: ShoppingBag,
+      };
+    case 'currency_exchange':
+      return {
+        label: 'Обмен купюр → монеты',
+        accentClass: 'text-sky-300 bg-sky-950/35 border-sky-500/45',
+        Icon: ArrowRightLeft,
+      };
+    case 'coins_to_credits_exchange':
+      return {
+        label: 'Обмен монеты → кредиты',
+        accentClass: 'text-emerald-300 bg-emerald-950/35 border-emerald-500/45',
+        Icon: ArrowRightLeft,
+      };
+    case 'ad_reward':
+      return {
+        label: 'Награда за рекламу',
+        accentClass: 'text-emerald-300 bg-emerald-950/35 border-emerald-500/45',
+        Icon: Clapperboard,
+      };
+    case 'coin_purchase':
+      return {
+        label: 'Покупка монет (coins)',
+        accentClass: 'text-amber-300 bg-amber-950/35 border-amber-500/45',
+        Icon: Coins,
+      };
   }
 }
 
@@ -171,38 +221,79 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
   rescueBusy,
   rescueError,
   rescueNotice,
+  adRewardStatus,
+  adRewardBusy = false,
+  adRewardError = null,
+  adRewardNotice = null,
   packBusyId,
   packError,
   packNotice,
   onClaimRescue,
+  onClaimAdReward,
   onRequestCoinPack,
+  onOpenShop,
 }) => {
   const { t, intlLocale } = useI18n();
+  const shopCoins = getShopCoinsBalance(wallet);
 
   return (
     <div className="space-y-4" data-testid="wallet-panel">
-      {/* Current Balance Summary */}
-      <section className="rounded-xl border border-[#5a3d24] bg-[#20150e] p-4 sm:p-5 shadow-lg">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
-              <Coins className="h-4 w-4 text-[#e5b869]" />
-              <span>{t('walletAvailable')}</span>
+      {/* Dual-Currency Balance Summary */}
+      <section className="rounded-xl border border-[#5a3d24] bg-[#20150e] p-4 sm:p-5 shadow-lg space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/20 p-3.5">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-200/90">
+              <Banknote className="h-4 w-4 text-emerald-300" />
+              <span>Купюры для комнат (credits)</span>
             </div>
             <div
-              className="mt-1.5 font-mono-tabular text-3xl font-bold text-[#faf2e4]"
+              className="mt-1.5 font-mono-tabular text-2xl font-bold text-emerald-100"
               data-testid="wallet-available-balance"
             >
-              {formatCoins(wallet.balance)}
+              {formatCredits(wallet.balance)}
+            </div>
+            <div className="mt-1 text-[11px] text-[#9ebea9]">
+              Используются только для ставок за столами (не списываются на скины).
             </div>
           </div>
 
-          <div className="flex items-start gap-2 rounded-lg border border-[#4a311e]/80 bg-[#160f0a] px-3 py-2 text-xs text-[#cbb699] max-w-md">
-            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d4a359]" />
-            <span>
-              Очки только для игры, минимальная ставка — {MIN_TABLE_STAKE}, вывода нет.
-            </span>
+          <div className="rounded-xl border border-amber-500/45 bg-amber-950/20 p-3.5 flex flex-col justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-200/90">
+                <Coins className="h-4 w-4 text-amber-300" />
+                <span>Монеты магазина (coins)</span>
+              </div>
+              <div
+                className="mt-1.5 font-mono-tabular text-2xl font-bold text-amber-100"
+                data-testid="wallet-shop-coins-balance"
+              >
+                {formatShopCoins(shopCoins)}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-[#cbb697]">
+                Только для скинов доски, шашек и заров.
+              </span>
+              {onOpenShop && (
+                <button
+                  type="button"
+                  onClick={onOpenShop}
+                  data-testid="wallet-open-shop-btn"
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-400/60 bg-amber-900/35 px-2.5 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-900/60 cursor-pointer"
+                >
+                  <ShoppingBag className="h-3.5 w-3.5" />
+                  <span>Магазин / Обмен</span>
+                </button>
+              )}
+            </div>
           </div>
+        </div>
+
+        <div className="flex items-start gap-2 rounded-lg border border-[#4a311e]/80 bg-[#160f0a] px-3 py-2 text-xs text-[#cbb699]">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d4a359]" />
+          <span>
+            Валюты разделены: минимальная ставка за столом — {MIN_TABLE_STAKE} 💵, скины покупаются только за 🪙, вывода нет.
+          </span>
         </div>
       </section>
 
@@ -214,6 +305,17 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
         rescueNotice={rescueNotice}
         onClaimRescue={onClaimRescue}
       />
+
+      {/* Rewarded Ad Credits Card */}
+      {adRewardStatus && onClaimAdReward && (
+        <AdRewardCard
+          status={adRewardStatus}
+          busy={adRewardBusy}
+          error={adRewardError}
+          notice={adRewardNotice}
+          onClaimAdReward={onClaimAdReward}
+        />
+      )}
 
       {/* Current Coin Packs (Telegram Stars / USDT TON) */}
       <section className="rounded-xl border border-[#4a311e] bg-[#1a110b]/95 p-4 sm:p-5 shadow-xl">
@@ -250,14 +352,21 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
               const Icon = meta.Icon;
               const isPositive = tx.signedDelta > 0;
               const isNegative = tx.signedDelta < 0;
+              const isCoinTx =
+                tx.currency === 'coins' ||
+                tx.type === 'skin_purchase' ||
+                tx.type === 'coins_to_credits_exchange' ||
+                tx.type === 'coin_purchase';
+              const fmtTxAmount = (val: number) =>
+                isCoinTx ? formatShopCoins(val) : formatCoins(val);
               const deltaText =
                 tx.type === 'rake'
-                  ? t('walletRakeHeld', { amount: formatCoins(tx.amount) })
+                  ? t('walletRakeHeld', { amount: fmtTxAmount(tx.amount) })
                   : isPositive
-                  ? `+${formatCoins(tx.signedDelta)}`
+                  ? `+${fmtTxAmount(tx.signedDelta)}`
                   : isNegative
-                  ? formatCoins(tx.signedDelta)
-                  : formatCoins(tx.amount);
+                  ? fmtTxAmount(tx.signedDelta)
+                  : fmtTxAmount(tx.amount);
 
               return (
                 <div

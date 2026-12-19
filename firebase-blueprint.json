@@ -86,11 +86,17 @@
         "lastRatedRoomCode": { "type": "string", "maxLength": 16 },
         "lastRatedMatchKey": { "type": "string", "maxLength": 128 },
         "coinsBalance": { "type": "integer" },
+        "equippedBoardSkinId": { "type": "string", "maxLength": 128 },
+        "equippedCheckerSkinId": { "type": "string", "maxLength": 128 },
+        "equippedDiceSkinId": { "type": "string", "maxLength": 128 },
         "initial1000Granted": { "type": "boolean" },
         "initial1000GrantedAt": { "type": "string", "format": "date-time" },
         "dailyBonusStreak": { "type": "integer" },
         "lastDailyBonusClaimAt": { "type": "string", "format": "date-time" },
         "lastRescueClaimAt": { "type": "string", "format": "date-time" },
+        "lastAdRewardClaimAt": { "type": "string", "format": "date-time" },
+        "adRewardDailyCount": { "type": "integer" },
+        "adRewardDailyKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "isBanned": { "type": "boolean" },
         "bannedReason": { "type": "string", "maxLength": 200 },
         "bannedAt": { "type": "string", "format": "date-time" },
@@ -125,6 +131,7 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "balance": { "type": "integer" },
         "frozen": { "type": "integer" },
+        "shopCoinsBalance": { "type": "integer" },
         "lastRoomCode": { "type": "string", "maxLength": 16 },
         "lastRequestId": { "type": "string", "maxLength": 128 },
         "lastTxId": { "type": "string", "maxLength": 128 },
@@ -144,7 +151,12 @@
             "deposit_confirm",
             "withdraw_hold",
             "withdraw_paid",
-            "withdraw_refund"
+            "withdraw_refund",
+            "skin_purchase",
+            "exchange_to_coins",
+            "exchange_to_credits",
+            "ad_reward",
+            "coin_purchase"
           ]
         },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -154,7 +166,7 @@
     },
     "WalletTransaction": {
       "title": "WalletTransaction",
-      "description": "Immutable ledger entry for coin wallet operations on real accounts.",
+      "description": "Immutable ledger entry for room credits and skin shop coin operations.",
       "type": "object",
       "properties": {
         "txId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -175,9 +187,15 @@
             "deposit_confirm",
             "withdraw_hold",
             "withdraw_paid",
-            "withdraw_refund"
+            "withdraw_refund",
+            "skin_purchase",
+            "currency_exchange",
+            "coins_to_credits_exchange",
+            "ad_reward",
+            "coin_purchase"
           ]
         },
+        "currency": { "type": "string", "enum": ["coins", "credits"] },
         "amount": { "type": "integer" },
         "signedDelta": { "type": "integer" },
         "roomCode": { "type": "string", "maxLength": 16 },
@@ -185,10 +203,27 @@
         "pot": { "type": "integer" },
         "rakeAmount": { "type": "integer" },
         "balanceAfter": { "type": "integer" },
+        "shopCoinsBalanceAfter": { "type": "integer" },
+        "itemId": { "type": "string", "maxLength": 128 },
         "description": { "type": "string", "maxLength": 140 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["txId", "uid", "type", "amount", "signedDelta", "stake", "pot", "rakeAmount", "description", "createdAt"]
+    },
+    "OwnedSkin": {
+      "title": "OwnedSkin",
+      "description": "Immutable receipt proving a player purchased a board, checker, or dice skin strictly with yellow coins.",
+      "type": "object",
+      "properties": {
+        "skinId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["board", "checkers", "dice"] },
+        "currency": { "type": "string", "enum": ["coins"] },
+        "priceCoins": { "type": "integer" },
+        "txId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^skin_[a-zA-Z0-9_\\-]+$" },
+        "purchasedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["skinId", "uid", "category", "currency", "priceCoins", "txId", "purchasedAt"]
     },
     "PlatformLedgerEntry": {
       "title": "PlatformLedgerEntry",
@@ -240,6 +275,13 @@
         "initialBalance": { "type": "integer" },
         "faucetThreshold": { "type": "integer" },
         "faucetAmount": { "type": "integer" },
+        "coinToCreditPackages": {
+          "type": "object",
+          "description": "Map of packageId -> { id, coinsCost, creditsReward, badge, order } for atomic coins->credits exchange."
+        },
+        "adRewardCredits": { "type": "integer" },
+        "adRewardCooldownSec": { "type": "integer" },
+        "adRewardDailyLimit": { "type": "integer" },
         "updatedByUid": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -439,6 +481,10 @@
     "/users/{userId}/ratedMatches/{matchKey}": {
       "schema": { "$ref": "#/entities/RatedMatchReceipt" },
       "description": "Immutable idempotency receipts for online matches applied to a player's ELO rating."
+    },
+    "/users/{userId}/ownedSkins/{skinId}": {
+      "schema": { "$ref": "#/entities/OwnedSkin" },
+      "description": "Immutable receipts for board, checker, and dice skins purchased strictly with yellow coins."
     },
     "/wallets/{userId}": {
       "schema": { "$ref": "#/entities/Wallet" },

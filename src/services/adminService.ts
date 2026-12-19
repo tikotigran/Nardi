@@ -32,6 +32,7 @@ import {
   buildAdminDiceRollMeta,
   validateDieValue,
 } from './adminDiceLogic';
+import { packagesArrayToMap, sanitizeCoinToCreditPackages } from '../game/economyPackages';
 import {
   DEFAULT_ECONOMY_CONFIG,
   createAdminAuditLogPayload,
@@ -139,21 +140,47 @@ export function subscribeToEconomyConfig(
 export async function saveEconomyConfig(params: {
   config: Partial<EconomyConfigDoc>;
   adminUid: string;
+  isFirebase?: boolean;
 }): Promise<EconomyConfigDoc> {
   const sanitized = sanitizeEconomyConfig(params.config);
+  const packagesList = sanitizeCoinToCreditPackages(sanitized.coinToCreditPackages);
+  const packagesMap = packagesArrayToMap(packagesList);
   const effectiveAdminUid = auth.currentUser?.uid || params.adminUid;
+  const shouldUseFirebase = params.isFirebase ?? Boolean(auth.currentUser);
+
+  if (!shouldUseFirebase) {
+    const localPayload: EconomyConfigDoc = {
+      ...sanitized,
+      coinToCreditPackages: packagesList,
+      updatedByUid: effectiveAdminUid,
+      updatedAtMs: Date.now(),
+    };
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(LOCAL_ECONOMY_KEY, JSON.stringify(localPayload));
+      } catch {
+        // Ignore storage quota issues
+      }
+    }
+    return localPayload;
+  }
+
   const ref = doc(db, 'config', 'economy');
   const path = 'config/economy';
   const audit = createAdminAuditLogPayload({
     action: 'economy_update',
     adminUid: effectiveAdminUid,
     adminEmail: auth.currentUser?.email ?? null,
-    details: `Обновлены настройки экономики: рейк ${sanitized.rakePercent}%, демо-старт ${sanitized.initialBalance}, демо-кран +${sanitized.faucetAmount} (<${sanitized.faucetThreshold})`,
+    details: `Обновлена экономика: рейк ${sanitized.rakePercent}%, пакетов обмена ${packagesList.length}, реклама +${sanitized.adRewardCredits} (кулдаун ${sanitized.adRewardCooldownSec}с, лимит ${sanitized.adRewardDailyLimit}/день)`,
     metadata: {
       rakePercent: sanitized.rakePercent,
       initialBalance: sanitized.initialBalance,
       faucetThreshold: sanitized.faucetThreshold,
       faucetAmount: sanitized.faucetAmount,
+      packagesCount: packagesList.length,
+      adRewardCredits: sanitized.adRewardCredits,
+      adRewardCooldownSec: sanitized.adRewardCooldownSec,
+      adRewardDailyLimit: sanitized.adRewardDailyLimit,
     },
   });
 
@@ -164,6 +191,10 @@ export async function saveEconomyConfig(params: {
       initialBalance: sanitized.initialBalance,
       faucetThreshold: sanitized.faucetThreshold,
       faucetAmount: sanitized.faucetAmount,
+      coinToCreditPackages: packagesMap,
+      adRewardCredits: sanitized.adRewardCredits,
+      adRewardCooldownSec: sanitized.adRewardCooldownSec,
+      adRewardDailyLimit: sanitized.adRewardDailyLimit,
       updatedByUid: effectiveAdminUid,
       updatedAt: serverTimestamp(),
     });
@@ -174,6 +205,7 @@ export async function saveEconomyConfig(params: {
     await batch.commit();
     return {
       ...sanitized,
+      coinToCreditPackages: packagesList,
       updatedByUid: effectiveAdminUid,
       updatedAtMs: Date.now(),
     };

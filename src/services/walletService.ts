@@ -97,6 +97,10 @@ export function readLocalEconomyConfig(): EconomyConfigDoc {
         typeof parsed.faucetAmount === 'number' && Number.isFinite(parsed.faucetAmount)
           ? Math.max(0, Math.min(50_000, Math.round(parsed.faucetAmount)))
           : fallback.faucetAmount,
+      coinToCreditPackages: parsed.coinToCreditPackages,
+      adRewardCredits: parsed.adRewardCredits,
+      adRewardCooldownSec: parsed.adRewardCooldownSec,
+      adRewardDailyLimit: parsed.adRewardDailyLimit,
     };
   } catch {
     return fallback;
@@ -1308,11 +1312,13 @@ export async function claimDailyBonus(
     'gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak', 'modeStats',
     'lastRatedRoomCode', 'lastRatedMatchKey',
     'coinsBalance', 'initial1000Granted', 'initial1000GrantedAt', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt',
+    'lastAdRewardClaimAt', 'adRewardDailyCount', 'adRewardDailyKey',
+    'equippedBoardSkinId', 'equippedCheckerSkinId', 'equippedDiceSkinId',
     'telegramId', 'authUid', 'username', 'firstName', 'lastName', 'languageCode', 'provider', 'lastSeenAt',
     'isBanned', 'bannedReason', 'bannedAt', 'lastLoginAt', 'createdAt', 'updatedAt',
   ]);
   const WALLET_ALLOWED_KEYS = new Set([
-    'uid', 'balance', 'frozen', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'createdAt', 'updatedAt',
+    'uid', 'balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'createdAt', 'updatedAt',
   ]);
 
   const formatClaimErrorWithDetails = (

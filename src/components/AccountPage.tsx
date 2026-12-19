@@ -3,17 +3,19 @@ import { User } from 'firebase/auth';
 import {
   ArrowLeft,
   Award,
+  Banknote,
   Check,
-  Coins,
   Flame,
   LogIn,
   LogOut,
   ShieldCheck,
+  ShoppingBag,
   Trophy,
   UserCheck,
   UserPlus,
   Wallet,
 } from 'lucide-react';
+import { AdRewardStatus } from '../game/economyPackages';
 import {
   AppLanguage,
   PlayerAvatar,
@@ -26,8 +28,12 @@ import {
   CoinPack,
   CoinPackPaymentMethod,
   RescueRefillStatus,
-  formatCoins,
 } from '../services/walletLogic';
+import {
+  formatCredits,
+  formatShopCoins,
+  getShopCoinsBalance,
+} from '../game/skinShop';
 import { getTelegramUserContext } from '../services/telegramAuth';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { WalletPanel } from './WalletPanel';
@@ -83,6 +89,10 @@ interface AccountPageProps {
   rescueBusy: boolean;
   rescueError: string | null;
   rescueNotice: string | null;
+  adRewardStatus?: AdRewardStatus;
+  adRewardBusy?: boolean;
+  adRewardError?: string | null;
+  adRewardNotice?: string | null;
   packBusyId: string | null;
   packError: string | null;
   packNotice: string | null;
@@ -95,9 +105,11 @@ interface AccountPageProps {
   busy: boolean;
   onBack: () => void;
   onOpenAdmin?: () => void;
+  onOpenShop?: () => void;
   onSaveProfile: (updated: PlayerProfile) => void;
   onLanguageChange?: (lang: AppLanguage) => void;
   onClaimRescue: () => void;
+  onClaimAdReward?: () => Promise<void> | void;
   onRequestCoinPack: (pack: CoinPack, method: CoinPackPaymentMethod) => void;
   onRegisterGoogle: () => Promise<void>;
   onSignInGoogle: () => Promise<void>;
@@ -112,6 +124,10 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   rescueBusy,
   rescueError,
   rescueNotice,
+  adRewardStatus,
+  adRewardBusy = false,
+  adRewardError = null,
+  adRewardNotice = null,
   packBusyId,
   packError,
   packNotice,
@@ -124,9 +140,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   busy,
   onBack,
   onOpenAdmin,
+  onOpenShop,
   onSaveProfile,
   onLanguageChange,
   onClaimRescue,
+  onClaimAdReward,
   onRequestCoinPack,
   onRegisterGoogle,
   onSignInGoogle,
@@ -228,12 +246,26 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             )}
 
             <div
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#5b3f25] bg-[#241810] font-mono-tabular text-xs font-bold text-[#e5b869] whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/35 font-mono-tabular text-xs font-bold text-emerald-200 whitespace-nowrap shrink-0"
               data-testid="account-wallet-balance"
+              title="Купюры для ставок в комнатах (credits)"
             >
-              <Coins className="w-3.5 h-3.5 text-[#e5b869]" />
-              <span>{formatCoins(wallet.balance)}</span>
+              <Banknote className="w-3.5 h-3.5 text-emerald-400" />
+              <span>{formatCredits(wallet.balance)}</span>
             </div>
+
+            {onOpenShop && (
+              <button
+                type="button"
+                onClick={onOpenShop}
+                data-testid="account-shop-btn"
+                title="Монеты магазина скинов (coins) — открыть магазин"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-500/45 bg-amber-950/35 hover:bg-amber-900/45 font-mono-tabular text-xs font-bold text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ShoppingBag className="w-3.5 h-3.5 text-amber-300" />
+                <span>{formatShopCoins(getShopCoinsBalance(wallet))}</span>
+              </button>
+            )}
 
             {authUser ? (
               <button
@@ -307,11 +339,17 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             rescueBusy={rescueBusy}
             rescueError={rescueError}
             rescueNotice={rescueNotice}
+            adRewardStatus={adRewardStatus}
+            adRewardBusy={adRewardBusy}
+            adRewardError={adRewardError}
+            adRewardNotice={adRewardNotice}
             packBusyId={packBusyId}
             packError={packError}
             packNotice={packNotice}
             onClaimRescue={onClaimRescue}
+            onClaimAdReward={onClaimAdReward}
             onRequestCoinPack={onRequestCoinPack}
+            onOpenShop={onOpenShop}
           />
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">

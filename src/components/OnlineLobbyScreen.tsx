@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
+  Banknote,
   BookOpen,
   ChevronDown,
-  Coins,
   Cpu,
   Gift,
   Globe,
@@ -14,6 +14,7 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  ShoppingBag,
   User as UserIcon,
   Users,
   Wallet,
@@ -34,6 +35,7 @@ import {
   WalletDoc,
 } from '../game/types';
 import { useI18n } from '../i18n/I18nContext';
+import { SUPPORTED_LANGUAGES } from '../i18n/i18nLogic';
 import { OnlineTableDoc, filterOpenTablesByMode } from '../services/lobbyService';
 import {
   DEFAULT_RAKE_PERCENT,
@@ -41,12 +43,14 @@ import {
   PLATFORM_FEE_ENABLED,
   STAKE_PRESETS,
   calculateMatchSettlement,
-  formatCoins,
   normalizeStake,
   validateTableStake,
 } from '../services/walletLogic';
+import {
+  formatCredits,
+  getShopCoinsBalance,
+} from '../game/skinShop';
 import { AvatarDisplay } from './AvatarDisplay';
-import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface OnlineLobbyScreenProps {
   profile: PlayerProfile;
@@ -68,6 +72,9 @@ interface OnlineLobbyScreenProps {
   onOpenProfileModal?: () => void;
   onOpenWallet: () => void;
   onOpenBalanceModal?: (shortageStake?: number | null) => void;
+  onOpenCoinsModal?: () => void;
+  onOpenCreditsModal?: (shortageStake?: number | null) => void;
+  onOpenShop?: () => void;
   onOpenDailyBonus?: () => void;
   dailyBonusClaimable?: boolean;
   onOpenAdmin?: () => void;
@@ -112,6 +119,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   onOpenProfileModal,
   onOpenWallet,
   onOpenBalanceModal,
+  onOpenCoinsModal,
+  onOpenCreditsModal,
+  onOpenShop,
   onOpenDailyBonus,
   dailyBonusClaimable = false,
   onOpenAdmin,
@@ -123,7 +133,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   onStartBotMatch,
   onJoinTable,
 }) => {
-  const { t } = useI18n();
+  const { t, language, setLanguage } = useI18n();
   const [filter, setFilter] = useState<LobbyModeFilter>('all');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -302,12 +312,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             </h1>
           </div>
 
-          <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 shrink-0">
-            <LanguageSwitcher
-              onLanguageChange={onLanguageChange}
-              testId="lobby-language-switcher"
-            />
-
+          <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
             {onOpenDailyBonus && (
               <button
                 type="button"
@@ -315,14 +320,13 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 data-testid="lobby-daily-bonus-btn"
                 aria-label="Ежедневный бонус"
                 title="Ежедневный бонус"
-                className={`relative inline-flex items-center gap-1.5 h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl border text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`relative inline-flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-xl border leading-none transition-colors shrink-0 cursor-pointer ${
                   dailyBonusClaimable
                     ? 'border-[#e5b869]/80 bg-gradient-to-b from-[#d4a359]/30 to-[#7d501f]/25 text-[#ffe3a3] hover:brightness-110'
                     : 'border-[#4b3320] bg-[#22170f] text-[#ccb79a] hover:bg-[#2d1e13]'
                 }`}
               >
                 <Gift className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="hidden md:inline">Ежедневный бонус</span>
                 {dailyBonusClaimable && (
                   <span
                     className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border border-[#1a110b] bg-emerald-400"
@@ -332,21 +336,43 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               </button>
             )}
 
+            {(onOpenCoinsModal || onOpenShop) && (
+              <button
+                type="button"
+                onClick={() => (onOpenCoinsModal ? onOpenCoinsModal() : onOpenShop?.())}
+                data-testid="lobby-coins-btn"
+                aria-label="Монеты — покупка пакетов монет"
+                title="Монеты (coins) — покупка монет"
+                className="inline-flex items-center justify-center gap-1 h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl border border-amber-500/45 bg-amber-950/35 hover:bg-amber-900/45 text-[11px] sm:text-sm font-bold text-amber-200 leading-none transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span className="font-mono-tabular leading-none" data-testid="lobby-shop-coins-balance">
+                  {getShopCoinsBalance(wallet).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')}
+                </span>
+                <span className="text-xs sm:text-sm leading-none shrink-0" aria-hidden="true">
+                  🪙
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() =>
-                onOpenBalanceModal ? onOpenBalanceModal(null) : onOpenWallet()
+                onOpenCreditsModal
+                  ? onOpenCreditsModal(null)
+                  : onOpenBalanceModal
+                  ? onOpenBalanceModal(null)
+                  : onOpenWallet()
               }
               data-testid="lobby-wallet-btn"
-              aria-label="Баланс и пополнение"
-              title="Баланс и пополнение"
-              className="inline-flex items-center gap-1.5 sm:gap-2 h-9 sm:h-10 pl-2.5 pr-1.5 sm:pl-3 sm:pr-2 rounded-xl border border-[#5f4124] bg-[#261a10] hover:bg-[#332215] text-[11px] sm:text-sm font-bold text-[#f3d48c] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="Кредиты для ставок — реклама и обмен монет"
+              title="Кредиты (credits) — бесплатная реклама и обмен"
+              className="inline-flex items-center justify-center gap-1 h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl border border-emerald-500/45 bg-emerald-950/35 hover:bg-emerald-900/45 text-[11px] sm:text-sm font-bold text-emerald-200 leading-none transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span className="font-mono-tabular" data-testid="lobby-wallet-balance">
-                {formatCoins(wallet.balance)}
+              <span className="text-xs sm:text-sm leading-none shrink-0" aria-hidden="true">
+                💵
               </span>
-              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-[#d4a359]/20 text-[#e5b869]">
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="font-mono-tabular leading-none" data-testid="lobby-wallet-balance">
+                {wallet.balance.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')}
               </span>
             </button>
 
@@ -438,6 +464,22 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     <span className="truncate">{t('lobbyMenuCashier')}</span>
                   </button>
 
+                  {onOpenShop && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        onOpenShop();
+                      }}
+                      data-testid="lobby-menu-shop-btn"
+                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-amber-200 hover:bg-[#2a1c12] transition-colors cursor-pointer"
+                    >
+                      <ShoppingBag className="w-4 h-4 text-amber-300 shrink-0" />
+                      <span className="truncate">Магазин</span>
+                    </button>
+                  )}
+
                   {/* 3. Game Rules */}
                   <button
                     type="button"
@@ -452,6 +494,46 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     <BookOpen className="w-4 h-4 text-[#d4a359] shrink-0" />
                     <span className="truncate">{t('lobbyMenuRules')}</span>
                   </button>
+
+                  {/* 4. Language selector inside profile dropdown */}
+                  <div
+                    className="mt-1 pt-1.5 pb-1.5 px-3.5 border-t border-[#342215] flex items-center justify-between gap-2"
+                    data-testid="lobby-language-switcher"
+                  >
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#ccb79a] shrink-0">
+                      <Globe className="w-4 h-4 text-[#d4a359] shrink-0" aria-hidden="true" />
+                      <span>Язык</span>
+                    </span>
+                    <div
+                      className="inline-flex items-center gap-0.5 rounded-lg border border-[#3d291a] bg-[#140d09] p-0.5"
+                      role="group"
+                      aria-label="Выбор языка"
+                    >
+                      {SUPPORTED_LANGUAGES.map((opt) => {
+                        const active = language === opt.code;
+                        return (
+                          <button
+                            key={opt.code}
+                            type="button"
+                            onClick={() => {
+                              setLanguage(opt.code);
+                              onLanguageChange?.(opt.code);
+                            }}
+                            aria-pressed={active}
+                            title={opt.nativeLabel}
+                            data-lang-option={opt.code}
+                            className={`px-2 py-1 rounded-md text-[11px] font-bold tracking-wide leading-none transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#d4a359] text-[#1a1008]'
+                                : 'text-[#bfa98a] hover:bg-[#2a1c12] hover:text-[#faf2e4]'
+                            }`}
+                          >
+                            {opt.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
                   {/* 5. Admin Panel (if isAdmin) */}
                   {isAdmin && onOpenAdmin && (
@@ -713,31 +795,32 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     </div>
 
                     {/* Stake & Pot Highlight Row */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#3a2618] bg-[#160f0a] px-3 py-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-900/50 bg-[#121611] px-3 py-2 text-xs">
                       <div
                         className="inline-flex items-center gap-1.5 font-semibold"
                         data-testid="table-stake-badge"
+                        title="Ставки в комнатах списываются только в зелёных купюрах (credits)"
                       >
-                        <Coins
+                        <Banknote
                           className={`w-3.5 h-3.5 ${
-                            tableStake > 0 ? 'text-[#e5b869]' : 'text-[#8e7456]'
+                            tableStake > 0 ? 'text-emerald-400' : 'text-[#8e7456]'
                           }`}
                         />
                         <span
                           className={
                             tableStake > 0
-                              ? 'text-[#f3d48c] font-mono-tabular'
+                              ? 'text-emerald-200 font-mono-tabular'
                               : 'text-[#bfa98a]'
                           }
                         >
                           {tableStake > 0
-                            ? t('lobbyStakeValue', { stake: formatCoins(tableStake) })
+                            ? t('lobbyStakeValue', { stake: formatCredits(tableStake) })
                             : t('lobbyFreeTable')}
                         </span>
                       </div>
                       {tableStake > 0 ? (
-                        <div className="text-[11px] text-[#bfa98a] font-mono-tabular">
-                          {t('lobbyPotTimer', { pot: formatCoins(tableStake * 2) })}
+                        <div className="text-[11px] text-emerald-300/80 font-mono-tabular">
+                          {t('lobbyPotTimer', { pot: formatCredits(tableStake * 2) })}
                         </div>
                       ) : (
                         <div className="text-[11px] text-[#8e7456]">
@@ -805,10 +888,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                             ? t('lobbyYourTable')
                             : insufficientJoinBalance
                             ? onOpenBalanceModal
-                              ? `Пополнить (нужно ${formatCoins(tableStake)})`
-                              : t('lobbyNeedCoins', { stake: formatCoins(tableStake) })
+                              ? `Пополнить (нужно ${formatCredits(tableStake)})`
+                              : t('lobbyNeedCoins', { stake: formatCredits(tableStake) })
                             : tableStake > 0
-                            ? t('lobbyJoinFor', { stake: formatCoins(tableStake) })
+                            ? t('lobbyJoinFor', { stake: formatCredits(tableStake) })
                             : t('lobbyJoinTable')}
                         </span>
                       </button>
@@ -1020,9 +1103,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     <span className="text-xs font-semibold tracking-wider text-[#b99f7d]">
                       {t('setupStakeTitle')}
                     </span>
-                    <span className="text-xs font-mono-tabular text-[#e5b869]">
+                    <span className="text-xs font-mono-tabular text-emerald-300">
                       {t('setupAvailableCoins', {
-                        balance: formatCoins(wallet.balance),
+                        balance: formatCredits(wallet.balance),
                       })}
                     </span>
                   </div>
@@ -1036,11 +1119,11 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         data-create-stake={preset}
                         className={`px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                           normalizedStake === preset
-                            ? 'bg-[#362215] border-[#d4a359] text-[#faf2e4]'
+                            ? 'bg-emerald-950/60 border-emerald-400/70 text-emerald-100'
                             : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4]'
                         }`}
                       >
-                        {formatCoins(preset)}
+                        {formatCredits(preset)}
                       </button>
                     ))}
                   </div>
@@ -1088,7 +1171,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         data-testid="stake-balance-error"
                       >
                         {t('setupInsufficientCoins', {
-                          balance: formatCoins(wallet.balance),
+                          balance: formatCredits(wallet.balance),
                         })}
                       </p>
                       {onOpenBalanceModal && (
@@ -1116,7 +1199,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       <div className="flex items-center justify-between text-[#dfd1bc]">
                         <span>{t('setupPotX2')}</span>
                         <span className="font-mono-tabular font-bold text-[#faf2e4]">
-                          {formatCoins(stakeSettlementPreview.pot)}
+                          {formatCredits(stakeSettlementPreview.pot)}
                         </span>
                       </div>
                       {PLATFORM_FEE_ENABLED && (
@@ -1125,14 +1208,14 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                             {t('setupPlatformFee', { percent: activeRakePercent })}
                           </span>
                           <span className="font-mono-tabular">
-                            {formatCoins(stakeSettlementPreview.rake)}
+                            {formatCredits(stakeSettlementPreview.rake)}
                           </span>
                         </div>
                       )}
                       <div className="flex items-center justify-between text-[#86efac] font-semibold">
                         <span>{t('setupWinnerPayout')}</span>
                         <span className="font-mono-tabular">
-                          {formatCoins(stakeSettlementPreview.winAmount)}
+                          {formatCredits(stakeSettlementPreview.winAmount)}
                         </span>
                       </div>
                       <div className="pt-1 border-t border-[#2d1e13] text-[11px] text-[#9c8467]">
@@ -1192,7 +1275,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       <span>
                         {normalizedStake > 0
                           ? t('setupCreateFor', {
-                              stake: formatCoins(normalizedStake),
+                              stake: formatCredits(normalizedStake),
                             })
                           : t('setupCreateEnter')}
                       </span>

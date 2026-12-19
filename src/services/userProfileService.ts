@@ -73,6 +73,9 @@ interface FirestoreUserDoc {
   dailyBonusStreak?: number;
   lastDailyBonusClaimAt?: { toMillis?: () => number } | null;
   lastRescueClaimAt?: { toMillis?: () => number } | null;
+  lastAdRewardClaimAt?: { toMillis?: () => number } | null;
+  adRewardDailyCount?: number;
+  adRewardDailyKey?: string | null;
   telegramId?: number | string | null;
   authUid?: string | null;
   username?: string | null;
@@ -281,6 +284,17 @@ function mapFirestoreUserDocToProfile(
     lastRescueClaimAtMs: data.lastRescueClaimAt?.toMillis
       ? data.lastRescueClaimAt.toMillis()
       : null,
+    lastAdRewardClaimAtMs: data.lastAdRewardClaimAt?.toMillis
+      ? data.lastAdRewardClaimAt.toMillis()
+      : null,
+    adRewardDailyCount:
+      typeof data.adRewardDailyCount === 'number' && Number.isFinite(data.adRewardDailyCount)
+        ? Math.max(0, Math.floor(data.adRewardDailyCount))
+        : 0,
+    adRewardDailyKey:
+      typeof data.adRewardDailyKey === 'string' && data.adRewardDailyKey.trim()
+        ? data.adRewardDailyKey.trim().slice(0, 16)
+        : null,
     telegramId:
       typeof data.telegramId === 'number' && Number.isFinite(data.telegramId)
         ? data.telegramId
@@ -849,6 +863,17 @@ export async function saveCloudUserProfile(
     lastRescueClaimAtMs: existingData?.lastRescueClaimAt?.toMillis
       ? existingData.lastRescueClaimAt.toMillis()
       : null,
+    lastAdRewardClaimAtMs: existingData?.lastAdRewardClaimAt?.toMillis
+      ? existingData.lastAdRewardClaimAt.toMillis()
+      : null,
+    adRewardDailyCount:
+      exists && typeof existingData?.adRewardDailyCount === 'number'
+        ? Math.max(0, Math.floor(existingData.adRewardDailyCount))
+        : 0,
+    adRewardDailyKey:
+      exists && typeof existingData?.adRewardDailyKey === 'string'
+        ? existingData.adRewardDailyKey
+        : null,
     telegramId: isTgProfile
       ? cleanTelegramId !== undefined
         ? cleanTelegramId

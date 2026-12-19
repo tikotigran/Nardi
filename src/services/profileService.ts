@@ -53,6 +53,9 @@ export function createDefaultProfile(): PlayerProfile {
     dailyBonusStreak: 0,
     lastDailyBonusClaimAtMs: null,
     lastRescueClaimAtMs: null,
+    lastAdRewardClaimAtMs: null,
+    adRewardDailyCount: 0,
+    adRewardDailyKey: null,
   };
 }
 
@@ -154,6 +157,21 @@ export function loadPlayerProfile(): PlayerProfile {
         Number.isFinite(parsed.lastRescueClaimAtMs) &&
         parsed.lastRescueClaimAtMs > 0
           ? parsed.lastRescueClaimAtMs
+          : null,
+      lastAdRewardClaimAtMs:
+        typeof parsed.lastAdRewardClaimAtMs === 'number' &&
+        Number.isFinite(parsed.lastAdRewardClaimAtMs) &&
+        parsed.lastAdRewardClaimAtMs > 0
+          ? parsed.lastAdRewardClaimAtMs
+          : null,
+      adRewardDailyCount:
+        typeof parsed.adRewardDailyCount === 'number' &&
+        Number.isFinite(parsed.adRewardDailyCount)
+          ? Math.max(0, Math.floor(parsed.adRewardDailyCount))
+          : 0,
+      adRewardDailyKey:
+        typeof parsed.adRewardDailyKey === 'string' && parsed.adRewardDailyKey.trim()
+          ? parsed.adRewardDailyKey.trim().slice(0, 16)
           : null,
     };
   } catch {

@@ -1,5 +1,7 @@
 import React from 'react';
-import { Coins, History, Info, X } from 'lucide-react';
+import { Banknote, Coins, History, Info, ShoppingBag, X } from 'lucide-react';
+import { AdRewardStatus } from '../game/economyPackages';
+import { formatCredits, formatShopCoins } from '../game/skinShop';
 import {
   CoinPack,
   CoinPackPaymentMethod,
@@ -7,13 +9,18 @@ import {
   RescueRefillStatus,
   formatCoins,
 } from '../services/walletLogic';
-import { CoinPacksSection, RescueRefillCard } from './ClubEconomySections';
+import {
+  AdRewardCard,
+  CoinPacksSection,
+  RescueRefillCard,
+} from './ClubEconomySections';
 
 export type { CoinPackPaymentMethod };
 
 interface BalanceModalProps {
   isOpen: boolean;
-  coinsBalance: number;
+  coinsBalance: number; // Room credits (balance)
+  shopCoinsBalance?: number; // Shop yellow coins
   frozenCoins: number;
   rescueStatus: RescueRefillStatus;
   shortageStake?: number | null;
@@ -23,8 +30,14 @@ interface BalanceModalProps {
   packBusyId: string | null;
   packError: string | null;
   packNotice: string | null;
+  adRewardStatus?: AdRewardStatus;
+  adRewardBusy?: boolean;
+  adRewardError?: string | null;
+  adRewardNotice?: string | null;
   onClaimRescue: () => void;
+  onClaimAdReward?: () => Promise<void> | void;
   onRequestCoinPack: (pack: CoinPack, method: CoinPackPaymentMethod) => void;
+  onOpenShop?: () => void;
   onOpenHistory: () => void;
   onClose: () => void;
 }
@@ -32,6 +45,7 @@ interface BalanceModalProps {
 export const BalanceModal: React.FC<BalanceModalProps> = ({
   isOpen,
   coinsBalance,
+  shopCoinsBalance = 0,
   frozenCoins,
   rescueStatus,
   shortageStake,
@@ -41,8 +55,14 @@ export const BalanceModal: React.FC<BalanceModalProps> = ({
   packBusyId,
   packError,
   packNotice,
+  adRewardStatus,
+  adRewardBusy = false,
+  adRewardError = null,
+  adRewardNotice = null,
   onClaimRescue,
+  onClaimAdReward,
   onRequestCoinPack,
+  onOpenShop,
   onOpenHistory,
   onClose,
 }) => {
@@ -93,32 +113,53 @@ export const BalanceModal: React.FC<BalanceModalProps> = ({
         </div>
 
         {/* Balance summary */}
-        <div className="mt-4 rounded-xl border border-[#6f4b27]/60 bg-[#140c07]/90 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-[11px] uppercase tracking-wider text-[#b39b78]">
-                Доступно для ставок
+        <div className="mt-4 rounded-xl border border-[#6f4b27]/60 bg-[#140c07]/90 p-4 space-y-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="rounded-lg border border-emerald-500/35 bg-emerald-950/20 px-3 py-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-emerald-200/90">
+                <Banknote className="h-3.5 w-3.5 text-emerald-300" />
+                <span>Для ставок (credits)</span>
               </div>
-              <div className="mt-0.5 font-mono text-2xl font-bold text-[#f5d080]">
-                {formatCoins(coinsBalance)}
+              <div className="mt-0.5 font-mono text-xl font-bold text-emerald-100">
+                {formatCredits(coinsBalance)}
               </div>
+              {frozenCoins > 0 && (
+                <div className="mt-0.5 text-[10px] text-[#9ebea9]">
+                  В столах: {formatCredits(frozenCoins)}
+                </div>
+              )}
             </div>
-            {frozenCoins > 0 && (
-              <div className="text-right">
-                <div className="text-[11px] uppercase tracking-wider text-[#9c8464]">
-                  В активных столах
+
+            <div className="flex flex-col justify-between rounded-lg border border-amber-500/35 bg-amber-950/20 px-3 py-2.5">
+              <div>
+                <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-amber-200/90">
+                  <Coins className="h-3.5 w-3.5 text-amber-300" />
+                  <span>Для скинов (coins)</span>
                 </div>
-                <div className="mt-0.5 font-mono text-sm font-semibold text-[#e6c993]">
-                  {formatCoins(frozenCoins)}
+                <div className="mt-0.5 font-mono text-xl font-bold text-amber-100">
+                  {formatShopCoins(shopCoinsBalance)}
                 </div>
               </div>
-            )}
+              {onOpenShop && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenShop();
+                  }}
+                  className="mt-1 inline-flex items-center gap-1 self-start text-[11px] font-semibold text-amber-300 hover:underline cursor-pointer"
+                >
+                  <ShoppingBag className="h-3 w-3" />
+                  <span>Магазин / Обмен →</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="mt-3 flex items-start gap-2 rounded-lg border border-[#4a311e]/80 bg-[#21150e]/80 px-3 py-2 text-[11px] text-[#cbb697]">
+          <div className="flex items-start gap-2 rounded-lg border border-[#4a311e]/80 bg-[#21150e]/80 px-3 py-2 text-[11px] text-[#cbb697]">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d4a359]" />
             <span>
-              Очки только для игры, минимальная ставка — {MIN_TABLE_STAKE}, вывода нет.
+              Купюры (💵) — только для ставок в комнатах (мин. {MIN_TABLE_STAKE}). Скины покупаются только за жёлтые монеты (🪙).
             </span>
           </div>
         </div>
@@ -140,6 +181,17 @@ export const BalanceModal: React.FC<BalanceModalProps> = ({
           onClaimRescue={onClaimRescue}
           className="mt-4"
         />
+
+        {adRewardStatus && onClaimAdReward && (
+          <AdRewardCard
+            status={adRewardStatus}
+            busy={adRewardBusy}
+            error={adRewardError}
+            notice={adRewardNotice}
+            onClaimAdReward={onClaimAdReward}
+            className="mt-4"
+          />
+        )}
 
         <CoinPacksSection
           packBusyId={packBusyId}

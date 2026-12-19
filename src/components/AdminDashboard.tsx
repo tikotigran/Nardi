@@ -12,6 +12,8 @@ import {
   Loader2,
   Palette,
   Percent,
+  Plus,
+  RotateCcw,
   Search,
   ScrollText,
   Settings,
@@ -24,6 +26,16 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import {
+  CoinToCreditPackage,
+  CoinToCreditPackageBadge,
+  DEFAULT_AD_REWARD_COOLDOWN_SEC,
+  DEFAULT_AD_REWARD_CREDITS,
+  DEFAULT_AD_REWARD_DAILY_LIMIT,
+  MAX_COIN_TO_CREDIT_PACKAGES,
+  cloneDefaultPackages,
+  sanitizeCoinToCreditPackages,
+} from '../game/economyPackages';
 import {
   AdminAuditAction,
   AdminAuditLogEntry,
@@ -80,6 +92,7 @@ interface AdminDashboardProps {
   boardTheme: BoardThemeConfig;
   isFirebase: boolean;
   onLanguageChange?: (lang: AppLanguage) => void;
+  onEconomyConfigUpdated?: (config: EconomyConfigDoc) => void;
   onBoardThemeUpdated?: (theme: BoardThemeConfig) => void;
   onBackToLobby: () => void;
 }
@@ -209,6 +222,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   boardTheme,
   isFirebase,
   onLanguageChange,
+  onEconomyConfigUpdated,
   onBoardThemeUpdated,
   onBackToLobby,
 }) => {
@@ -280,6 +294,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [econFaucetAmount, setEconFaucetAmount] = useState<string>(
     String(economyConfig.faucetAmount)
   );
+  const [econPackages, setEconPackages] = useState<CoinToCreditPackage[]>(() =>
+    sanitizeCoinToCreditPackages(economyConfig.coinToCreditPackages)
+  );
+  const [econAdReward, setEconAdReward] = useState<string>(
+    String(economyConfig.adRewardCredits ?? DEFAULT_AD_REWARD_CREDITS)
+  );
+  const [econAdCooldownSec, setEconAdCooldownSec] = useState<string>(
+    String(economyConfig.adRewardCooldownSec ?? DEFAULT_AD_REWARD_COOLDOWN_SEC)
+  );
+  const [econAdDailyLimit, setEconAdDailyLimit] = useState<string>(
+    String(economyConfig.adRewardDailyLimit ?? DEFAULT_AD_REWARD_DAILY_LIMIT)
+  );
   const [econBusy, setEconBusy] = useState(false);
   const [econError, setEconError] = useState<string | null>(null);
   const [econNotice, setEconNotice] = useState<string | null>(null);
@@ -289,6 +315,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setEconInitBal(String(economyConfig.initialBalance));
     setEconThreshold(String(economyConfig.faucetThreshold));
     setEconFaucetAmount(String(economyConfig.faucetAmount));
+    setEconPackages(sanitizeCoinToCreditPackages(economyConfig.coinToCreditPackages));
+    setEconAdReward(String(economyConfig.adRewardCredits ?? DEFAULT_AD_REWARD_CREDITS));
+    setEconAdCooldownSec(
+      String(economyConfig.adRewardCooldownSec ?? DEFAULT_AD_REWARD_COOLDOWN_SEC)
+    );
+    setEconAdDailyLimit(
+      String(economyConfig.adRewardDailyLimit ?? DEFAULT_AD_REWARD_DAILY_LIMIT)
+    );
   }, [economyConfig]);
 
   useEffect(() => {
@@ -601,12 +635,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         initialBalance: Number(econInitBal),
         faucetThreshold: Number(econThreshold),
         faucetAmount: Number(econFaucetAmount),
+        coinToCreditPackages: econPackages,
+        adRewardCredits: Number(econAdReward),
+        adRewardCooldownSec: Number(econAdCooldownSec),
+        adRewardDailyLimit: Number(econAdDailyLimit),
       });
-      await saveEconomyConfig({
+      const saved = await saveEconomyConfig({
         config: nextCfg,
         adminUid: currentUid,
+        isFirebase,
       });
-      setEconNotice('Настройки экономики сохранены и применены.');
+      onEconomyConfigUpdated?.(saved);
+      setEconNotice('Настройки экономики, пакеты обмена и реклама сохранены.');
       window.setTimeout(() => setEconNotice(null), 3500);
     } catch (err) {
       setEconError(
@@ -1787,6 +1827,200 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="text-[#bfa98a] font-mono-tabular">
                   Комиссия ({previewRakePct}%): {formatCoins(previewSample.rake)} · Выплата
                   победителю: {formatCoins(previewSample.winAmount)}
+                </div>
+              </div>
+
+              {/* Coins -> Credits Exchange Packages Grid Editor */}
+              <div className="rounded-xl border border-[#3a2618] bg-[#140d09] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#faf2e4]">
+                      Сетка обмена: монеты (🪙 coins) → кредиты (💵 credits)
+                    </h3>
+                    <p className="text-[11px] text-[#9c8467]">
+                      Хранится в config/economy и проверяется правилами Firestore в атомарной транзакции.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setEconPackages(cloneDefaultPackages())}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#4a311e] bg-[#21150e] px-2.5 py-1.5 text-[11px] font-semibold text-[#cbb697] hover:border-[#b98948] hover:text-white cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Сбросить</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={econPackages.length >= MAX_COIN_TO_CREDIT_PACKAGES}
+                      onClick={() => {
+                        const nextIdx = econPackages.length + 1;
+                        setEconPackages((prev) => [
+                          ...prev,
+                          {
+                            id: `pkg_custom_${Date.now().toString(36).slice(-4)}_${nextIdx}`,
+                            coinsCost: 50,
+                            creditsReward: 17000,
+                            badge: null,
+                            order: prev.length,
+                          },
+                        ]);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/45 bg-emerald-950/35 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/50 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>Добавить</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2" data-testid="admin-econ-packages-list">
+                  {econPackages.map((pkg, idx) => (
+                    <div
+                      key={pkg.id}
+                      className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[#322115] bg-[#1a110b] p-2"
+                    >
+                      <div className="col-span-4 sm:col-span-3">
+                        <label className="block text-[10px] text-[#9c8467]">Монеты (🪙)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={1000000}
+                          value={pkg.coinsCost}
+                          onChange={(e) => {
+                            const val = Math.max(1, Math.round(Number(e.target.value) || 0));
+                            setEconPackages((prev) =>
+                              prev.map((p, i) => (i === idx ? { ...p, coinsCost: val } : p))
+                            );
+                          }}
+                          className="w-full rounded border border-[#4a311f] bg-[#120b07] px-2 py-1 font-mono text-xs text-amber-200 focus:border-[#d4a359] focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="col-span-5 sm:col-span-4">
+                        <label className="block text-[10px] text-[#9c8467]">Кредиты (💵)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100000000}
+                          value={pkg.creditsReward}
+                          onChange={(e) => {
+                            const val = Math.max(1, Math.round(Number(e.target.value) || 0));
+                            setEconPackages((prev) =>
+                              prev.map((p, i) => (i === idx ? { ...p, creditsReward: val } : p))
+                            );
+                          }}
+                          className="w-full rounded border border-[#4a311f] bg-[#120b07] px-2 py-1 font-mono text-xs text-emerald-200 focus:border-[#d4a359] focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="col-span-9 sm:col-span-3">
+                        <label className="block text-[10px] text-[#9c8467]">Метка</label>
+                        <select
+                          value={pkg.badge ?? ''}
+                          onChange={(e) => {
+                            const badgeVal = (e.target.value || null) as CoinToCreditPackageBadge;
+                            setEconPackages((prev) =>
+                              prev.map((p, i) => (i === idx ? { ...p, badge: badgeVal } : p))
+                            );
+                          }}
+                          className="w-full rounded border border-[#4a311f] bg-[#120b07] px-2 py-1 text-xs text-[#faf2e4] focus:border-[#d4a359] focus:outline-none"
+                        >
+                          <option value="">Без метки</option>
+                          <option value="popular">Хит</option>
+                          <option value="best">Выгодно</option>
+                        </select>
+                      </div>
+
+                      <div className="col-span-3 sm:col-span-2 flex justify-end pt-3 sm:pt-3.5">
+                        <button
+                          type="button"
+                          disabled={econPackages.length <= 1}
+                          aria-label={`Удалить пакет ${pkg.id}`}
+                          onClick={() =>
+                            setEconPackages((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="rounded border border-rose-500/35 bg-rose-950/30 p-1.5 text-rose-300 hover:bg-rose-900/50 disabled:opacity-30 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Rewarded Ad Credits Settings */}
+              <div className="rounded-xl border border-[#3a2618] bg-[#140d09] p-4 space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-[#faf2e4]">
+                    Награда за просмотр рекламы (💵 credits)
+                  </h3>
+                  <p className="text-[11px] text-[#9c8467]">
+                    Кулдаун и дневной лимит синхронизируются с проверками Firestore Rules.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label
+                      htmlFor="econ-ad-reward-input"
+                      className="block text-[11px] font-semibold text-[#b99f7d] mb-1"
+                    >
+                      Награда (credits)
+                    </label>
+                    <input
+                      id="econ-ad-reward-input"
+                      type="number"
+                      min={100}
+                      max={50000}
+                      step={50}
+                      value={econAdReward}
+                      onChange={(e) => setEconAdReward(e.target.value)}
+                      data-testid="admin-econ-ad-reward"
+                      className="w-full px-3 py-2 rounded-lg border border-[#4a311f] bg-[#1a110b] font-mono-tabular text-xs text-emerald-200 focus:outline-none focus:border-[#d4a359]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="econ-ad-cooldown-input"
+                      className="block text-[11px] font-semibold text-[#b99f7d] mb-1"
+                    >
+                      Кулдаун (сек, 60–86400)
+                    </label>
+                    <input
+                      id="econ-ad-cooldown-input"
+                      type="number"
+                      min={60}
+                      max={86400}
+                      step={60}
+                      value={econAdCooldownSec}
+                      onChange={(e) => setEconAdCooldownSec(e.target.value)}
+                      data-testid="admin-econ-ad-cooldown"
+                      className="w-full px-3 py-2 rounded-lg border border-[#4a311f] bg-[#1a110b] font-mono-tabular text-xs text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="econ-ad-daily-limit-input"
+                      className="block text-[11px] font-semibold text-[#b99f7d] mb-1"
+                    >
+                      Лимит в день (1–50)
+                    </label>
+                    <input
+                      id="econ-ad-daily-limit-input"
+                      type="number"
+                      min={1}
+                      max={50}
+                      step={1}
+                      value={econAdDailyLimit}
+                      onChange={(e) => setEconAdDailyLimit(e.target.value)}
+                      data-testid="admin-econ-ad-daily-limit"
+                      className="w-full px-3 py-2 rounded-lg border border-[#4a311f] bg-[#1a110b] font-mono-tabular text-xs text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                    />
+                  </div>
                 </div>
               </div>
 

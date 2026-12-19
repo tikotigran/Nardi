@@ -8,6 +8,14 @@ import {
 } from '../game/types';
 import type { FirestoreRoomDoc } from './onlineRoomService';
 import {
+  DEFAULT_AD_REWARD_COOLDOWN_SEC,
+  DEFAULT_AD_REWARD_CREDITS,
+  DEFAULT_AD_REWARD_DAILY_LIMIT,
+  cloneDefaultPackages,
+  sanitizeAdRewardSettings,
+  sanitizeCoinToCreditPackages,
+} from '../game/economyPackages';
+import {
   DEFAULT_RAKE_PERCENT,
   FAUCET_AMOUNT,
   FAUCET_THRESHOLD,
@@ -22,6 +30,10 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfigDoc = {
   initialBalance: INITIAL_WALLET_BALANCE,
   faucetThreshold: FAUCET_THRESHOLD,
   faucetAmount: FAUCET_AMOUNT,
+  coinToCreditPackages: cloneDefaultPackages(),
+  adRewardCredits: DEFAULT_AD_REWARD_CREDITS,
+  adRewardCooldownSec: DEFAULT_AD_REWARD_COOLDOWN_SEC,
+  adRewardDailyLimit: DEFAULT_AD_REWARD_DAILY_LIMIT,
   updatedByUid: null,
 };
 
@@ -46,11 +58,18 @@ export function sanitizeEconomyConfig(
     return Math.max(min, Math.min(max, Math.round(val)));
   };
 
+  const adSettings = sanitizeAdRewardSettings(raw);
+  const coinToCreditPackages = sanitizeCoinToCreditPackages(raw?.coinToCreditPackages);
+
   return {
     rakePercent: clampInt(raw?.rakePercent, DEFAULT_RAKE_PERCENT, 0, 30),
     initialBalance: clampInt(raw?.initialBalance, INITIAL_WALLET_BALANCE, 0, 100_000),
     faucetThreshold: clampInt(raw?.faucetThreshold, FAUCET_THRESHOLD, 0, 10_000),
     faucetAmount: clampInt(raw?.faucetAmount, FAUCET_AMOUNT, 0, 50_000),
+    coinToCreditPackages,
+    adRewardCredits: adSettings.adRewardCredits,
+    adRewardCooldownSec: adSettings.adRewardCooldownSec,
+    adRewardDailyLimit: adSettings.adRewardDailyLimit,
     updatedAt: raw?.updatedAt,
     updatedAtMs: raw?.updatedAtMs,
     updatedByUid: raw?.updatedByUid ?? null,

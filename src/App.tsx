@@ -17,7 +17,9 @@ import {
 import { AccountPage } from './components/AccountPage';
 import { AdminDashboard } from './components/AdminDashboard';
 import { BackgammonBoard } from './components/BackgammonBoard';
-import { BalanceModal, CoinPackPaymentMethod } from './components/BalanceModal';
+import { CoinPackPaymentMethod } from './components/BalanceModal';
+import { CoinsModal } from './components/CoinsModal';
+import { CreditsModal } from './components/CreditsModal';
 import { SplashScreen } from './components/SplashScreen';
 import { DailyBonusModal } from './components/DailyBonusModal';
 import { GameOverModal } from './components/GameOverModal';
@@ -27,7 +29,18 @@ import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { ProfileModal } from './components/ProfileModal';
 import { RegistrationModal } from './components/RegistrationModal';
 import { RulesModal } from './components/RulesModal';
+import { SkinShopModal } from './components/SkinShopModal';
 import { WaitingOpponentOverlay } from './components/WaitingOpponentOverlay';
+import {
+  cancelCoinPurchaseOrder,
+  createCoinPurchaseOrder,
+  listCoinPurchaseOrders,
+  verifyAndCreditCoinOrder,
+} from './services/coinPayments/coinPurchaseService';
+import {
+  CoinPaymentMethodId,
+  CoinPurchaseOrder,
+} from './services/coinPayments/types';
 import {
   auth,
   signInWithGoogle,
@@ -38,6 +51,14 @@ import {
 } from './firebase';
 import { chooseAITurnMoves } from './game/ai';
 import { deriveAppThemeCssVars } from './game/boardTheme';
+import {
+  DEFAULT_EQUIPPED_SKINS,
+  applyEquippedSkinsToTheme,
+  formatCredits,
+  formatShopCoins,
+  getShopCoinsBalance,
+  getSkinCatalogItem,
+} from './game/skinShop';
 import {
   applyMoveSequence,
   applyMoveStep,
@@ -66,6 +87,7 @@ import {
   CashierSettlementRail,
   DepositRequestDoc,
   EconomyConfigDoc,
+  EquippedSkinsState,
   GameConfig,
   GameMode,
   GameState,
@@ -78,6 +100,8 @@ import {
   PlayerProfile,
   RoomState,
   ScoringMode,
+  ShopCurrency,
+  SkinCategory,
   TableColorChoice,
   TargetScore,
   WalletDoc,
@@ -170,6 +194,21 @@ import {
   syncUserCoinsBalanceFromWallet,
 } from './services/walletService';
 import {
+  computeAdRewardStatus,
+  sanitizeCoinToCreditPackages,
+} from './game/economyPackages';
+import {
+  claimAdRewardCredits,
+  exchangeCoinsToCreditsPackage,
+} from './services/economyExchangeService';
+import {
+  equipSkin,
+  fetchOwnedSkinIds,
+  loadLocalEquippedSkins,
+  loadLocalOwnedSkinIds,
+  purchaseSkin,
+} from './services/skinShopService';
+import {
   applyTelegramThemeColors,
   buildTelegramProfileSeed,
   getTelegramActorId,
@@ -240,10 +279,6 @@ export default function App() {
   );
   const [boardTheme, setBoardTheme] = useState<BoardThemeConfig>(() =>
     readLocalBoardTheme()
-  );
-  const appThemeVars = useMemo(
-    () => deriveAppThemeCssVars(boardTheme),
-    [boardTheme]
   );
 
   useEffect(() => {
@@ -322,11 +357,48 @@ export default function App() {
   const [dailyBonusError, setDailyBonusError] = useState<string | null>(null);
   const [dailyBonusSuccess, setDailyBonusSuccess] = useState<string | null>(null);
 
-  const [balanceModalOpen, setBalanceModalOpen] = useState(false);
+  const [coinsModalOpen, setCoinsModalOpen] = useState(false);
+  const [coinOrders, setCoinOrders] = useState<CoinPurchaseOrder[]>(() =>
+    listCoinPurchaseOrders(currentActorId)
+  );
+  const [activeCoinOrder, setActiveCoinOrder] =
+    useState<CoinPurchaseOrder | null>(null);
+  const [coinOrderBusy, setCoinOrderBusy] = useState(false);
+  const [coinOrderError, setCoinOrderError] = useState<string | null>(null);
+  const [coinOrderNotice, setCoinOrderNotice] = useState<string | null>(null);
+
+  const [creditsModalOpen, setCreditsModalOpen] = useState(false);
   const [balanceShortageStake, setBalanceShortageStake] = useState<number | null>(null);
+  const [exchangeBusy, setExchangeBusy] = useState(false);
+  const [exchangeError, setExchangeError] = useState<string | null>(null);
+  const [exchangeNotice, setExchangeNotice] = useState<string | null>(null);
+
+  const [skinShopOpen, setSkinShopOpen] = useState(false);
+  const [skinShopInitialTab, setSkinShopInitialTab] = useState<SkinCategory>('board');
+  const [ownedSkinIds, setOwnedSkinIds] = useState<string[]>(() =>
+    loadLocalOwnedSkinIds(currentActorId)
+  );
+  const [equippedSkins, setEquippedSkins] = useState<EquippedSkinsState>(() =>
+    loadLocalEquippedSkins(currentActorId)
+  );
+  const [skinShopBusy, setSkinShopBusy] = useState(false);
+  const [skinShopError, setSkinShopError] = useState<string | null>(null);
+  const [skinShopNotice, setSkinShopNotice] = useState<string | null>(null);
+  const [skinShopRulesUnavailable, setSkinShopRulesUnavailable] = useState(false);
+  const effectiveBoardTheme = useMemo(
+    () => applyEquippedSkinsToTheme(boardTheme, equippedSkins, ownedSkinIds),
+    [boardTheme, equippedSkins, ownedSkinIds]
+  );
+  const appThemeVars = useMemo(
+    () => deriveAppThemeCssVars(effectiveBoardTheme),
+    [effectiveBoardTheme]
+  );
   const [rescueBusy, setRescueBusy] = useState(false);
   const [rescueError, setRescueError] = useState<string | null>(null);
   const [rescueNotice, setRescueNotice] = useState<string | null>(null);
+  const [adRewardBusy, setAdRewardBusy] = useState(false);
+  const [adRewardError, setAdRewardError] = useState<string | null>(null);
+  const [adRewardNotice, setAdRewardNotice] = useState<string | null>(null);
   const [packBusyId, setPackBusyId] = useState<string | null>(null);
   const [packError, setPackError] = useState<string | null>(null);
   const [packNotice, setPackNotice] = useState<string | null>(null);
@@ -668,6 +740,8 @@ export default function App() {
       setWalletTxs([]);
       setDepositRequests([]);
       setPayoutRequests([]);
+      setOwnedSkinIds([]);
+      setEquippedSkins({ ...DEFAULT_EQUIPPED_SKINS });
     },
     []
   );
@@ -911,6 +985,49 @@ export default function App() {
       unsubPayouts();
     };
   }, [authLoading, cloudProfileLoaded, cloudProfileSynced, currentActorId, economyConfig, lobbyTransport]);
+
+  // Load owned & equipped skins when player identity changes
+  useEffect(() => {
+    setOwnedSkinIds(loadLocalOwnedSkinIds(currentActorId));
+    setEquippedSkins(loadLocalEquippedSkins(currentActorId));
+    setSkinShopRulesUnavailable(false);
+    if (authLoading) return;
+    if (lobbyTransport === 'firebase' && (!cloudProfileLoaded || !cloudProfileSynced)) return;
+    let active = true;
+    void fetchOwnedSkinIds(lobbyTransport, currentActorId, {
+      onPermissionDenied: () => {
+        if (active) setSkinShopRulesUnavailable(true);
+      },
+      onSuccess: () => {
+        if (active) setSkinShopRulesUnavailable(false);
+      },
+    }).then((ids) => {
+      if (active) setOwnedSkinIds(ids);
+    });
+    return () => {
+      active = false;
+    };
+  }, [authLoading, cloudProfileLoaded, cloudProfileSynced, currentActorId, lobbyTransport]);
+
+  // Sync equipped skin IDs when cloud profile updates
+  useEffect(() => {
+    if (
+      !profile.equippedBoardSkinId &&
+      !profile.equippedCheckerSkinId &&
+      !profile.equippedDiceSkinId
+    ) {
+      return;
+    }
+    setEquippedSkins((prev) => ({
+      board: profile.equippedBoardSkinId ?? prev.board,
+      checkers: profile.equippedCheckerSkinId ?? prev.checkers,
+      dice: profile.equippedDiceSkinId ?? prev.dice,
+    }));
+  }, [
+    profile.equippedBoardSkinId,
+    profile.equippedCheckerSkinId,
+    profile.equippedDiceSkinId,
+  ]);
 
   // Subscribe to open lobby tables when viewing the lobby screen
   useEffect(() => {
@@ -1709,14 +1826,49 @@ export default function App() {
     [economyNowMs, profile.lastRescueClaimAtMs, wallet.balance]
   );
 
+  const coinToCreditPackages = useMemo(
+    () => sanitizeCoinToCreditPackages(economyConfig.coinToCreditPackages),
+    [economyConfig.coinToCreditPackages]
+  );
+
+  const adRewardStatus = useMemo(
+    () =>
+      computeAdRewardStatus({
+        lastAdRewardClaimAtMs: profile.lastAdRewardClaimAtMs ?? null,
+        adRewardDailyCount: profile.adRewardDailyCount ?? 0,
+        adRewardDailyKey: profile.adRewardDailyKey ?? null,
+        rewardCredits: economyConfig.adRewardCredits,
+        cooldownSec: economyConfig.adRewardCooldownSec,
+        dailyLimit: economyConfig.adRewardDailyLimit,
+        nowMs: economyNowMs,
+      }),
+    [
+      economyConfig.adRewardCooldownSec,
+      economyConfig.adRewardCredits,
+      economyConfig.adRewardDailyLimit,
+      economyNowMs,
+      profile.adRewardDailyCount,
+      profile.adRewardDailyKey,
+      profile.lastAdRewardClaimAtMs,
+    ]
+  );
+
   useEffect(() => {
-    if (!dailyBonusOpen && !balanceModalOpen && screen !== 'account') return;
+    if (
+      !dailyBonusOpen &&
+      !creditsModalOpen &&
+      !coinsModalOpen &&
+      !skinShopOpen &&
+      screen !== 'account'
+    ) {
+      return;
+    }
     setEconomyNowMs(Date.now());
     const id = window.setInterval(() => {
       setEconomyNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(id);
-  }, [balanceModalOpen, dailyBonusOpen, screen]);
+  }, [coinsModalOpen, creditsModalOpen, dailyBonusOpen, screen, skinShopOpen]);
 
   useEffect(() => {
     if (authLoading || screen !== 'lobby' || !authUser) return;
@@ -1750,17 +1902,298 @@ export default function App() {
     screen,
   ]);
 
-  const handleOpenBalanceModal = useCallback((shortageStake?: number | null) => {
+  const handleOpenCoinsModal = useCallback(() => {
+    setCreditsModalOpen(false);
+    setSkinShopOpen(false);
+    setCoinOrderError(null);
+    setCoinOrderNotice(null);
+    setCoinOrders(listCoinPurchaseOrders(currentActorId));
+    setCoinsModalOpen(true);
+  }, [currentActorId]);
+
+  const handleOpenCreditsModal = useCallback((shortageStake?: number | null) => {
+    setCoinsModalOpen(false);
+    setSkinShopOpen(false);
     setRescueError(null);
     setRescueNotice(null);
-    setPackError(null);
-    setPackNotice(null);
+    setExchangeError(null);
+    setExchangeNotice(null);
+    setAdRewardError(null);
+    setAdRewardNotice(null);
     setBalanceShortageStake(
       typeof shortageStake === 'number' && shortageStake > 0 ? shortageStake : null
     );
     setEconomyNowMs(Date.now());
-    setBalanceModalOpen(true);
+    setCreditsModalOpen(true);
   }, []);
+
+  const handleOpenBalanceModal = handleOpenCreditsModal;
+
+  const handleStartCoinPurchase = useCallback(
+    async (packId: string, methodId: CoinPaymentMethodId) => {
+      setCoinOrderBusy(true);
+      setCoinOrderError(null);
+      setCoinOrderNotice(null);
+      try {
+        const res = await createCoinPurchaseOrder({
+          packId,
+          methodId,
+          context: {
+            uid: currentActorId,
+            playerName: profileRef.current.name,
+            playerEmail: authUser?.email ?? profileRef.current.email ?? null,
+            transport: lobbyTransport,
+            isTelegramMiniApp: isTelegramMiniApp(),
+          },
+        });
+        setCoinOrders(listCoinPurchaseOrders(currentActorId));
+        setActiveCoinOrder(res.order);
+        if (res.wallet) {
+          setWallet(res.wallet);
+        }
+        if (res.tx && lobbyTransport !== 'firebase') {
+          setWalletTxs((prev) =>
+            [res.tx!, ...prev.filter((tx) => tx.txId !== res.tx!.txId)].slice(0, 100)
+          );
+        }
+        setCoinOrderNotice(res.message);
+      } catch (err) {
+        setCoinOrderError(
+          err instanceof Error ? err.message : 'Не удалось создать заказ на покупку монет.'
+        );
+      } finally {
+        setCoinOrderBusy(false);
+      }
+    },
+    [authUser?.email, currentActorId, lobbyTransport]
+  );
+
+  const handleCheckCoinOrderStatus = useCallback(
+    async (
+      order: CoinPurchaseOrder,
+      options?: { txHash?: string; simulatePaidInLocal?: boolean }
+    ) => {
+      setCoinOrderBusy(true);
+      setCoinOrderError(null);
+      setCoinOrderNotice(null);
+      try {
+        const res = await verifyAndCreditCoinOrder({
+          order,
+          context: {
+            uid: currentActorId,
+            playerName: profileRef.current.name,
+            playerEmail: authUser?.email ?? profileRef.current.email ?? null,
+            transport: lobbyTransport,
+            isTelegramMiniApp: isTelegramMiniApp(),
+            txHash: options?.txHash,
+            simulatePaidInLocal: options?.simulatePaidInLocal,
+          },
+        });
+        setCoinOrders(listCoinPurchaseOrders(currentActorId));
+        setActiveCoinOrder(res.order);
+        if (res.wallet) {
+          setWallet(res.wallet);
+        }
+        if (res.tx && lobbyTransport !== 'firebase') {
+          setWalletTxs((prev) =>
+            [res.tx!, ...prev.filter((tx) => tx.txId !== res.tx!.txId)].slice(0, 100)
+          );
+        }
+        setCoinOrderNotice(res.message);
+      } catch (err) {
+        setCoinOrderError(
+          err instanceof Error ? err.message : 'Не удалось проверить статус заказа.'
+        );
+      } finally {
+        setCoinOrderBusy(false);
+      }
+    },
+    [authUser?.email, currentActorId, lobbyTransport]
+  );
+
+  const handleCancelCoinOrder = useCallback(
+    (orderId: string) => {
+      const updated = cancelCoinPurchaseOrder(currentActorId, orderId);
+      setCoinOrders(listCoinPurchaseOrders(currentActorId));
+      setActiveCoinOrder((prev) =>
+        prev?.orderId === orderId ? updated : prev
+      );
+      setCoinOrderNotice('Заказ отменён.');
+    },
+    [currentActorId]
+  );
+
+  const handleOpenSkinShop = useCallback(
+    (tab: SkinCategory = 'board') => {
+      setCoinsModalOpen(false);
+      setCreditsModalOpen(false);
+      setSkinShopError(
+        skinShopRulesUnavailable
+          ? 'Облачная синхронизация магазина недоступна: опубликуйте обновлённые правила firestore.rules в Firebase Console (проект inardi-df7fc, база (default) → Rules).'
+          : null
+      );
+      setSkinShopNotice(null);
+      setSkinShopInitialTab(tab);
+      setSkinShopOpen(true);
+      if (lobbyTransport === 'firebase' && cloudProfileSynced) {
+        void fetchOwnedSkinIds(lobbyTransport, currentActorId, {
+          onPermissionDenied: () => {
+            setSkinShopRulesUnavailable(true);
+            setSkinShopError(
+              'Облачная синхронизация магазина недоступна: опубликуйте обновлённые правила firestore.rules в Firebase Console (проект inardi-df7fc, база (default) → Rules).'
+            );
+          },
+          onSuccess: () => {
+            setSkinShopRulesUnavailable(false);
+            setSkinShopError(null);
+          },
+        }).then((ids) => setOwnedSkinIds(ids));
+      }
+    },
+    [cloudProfileSynced, currentActorId, lobbyTransport, skinShopRulesUnavailable]
+  );
+
+  const handlePurchaseSkin = useCallback(
+    async (skinId: string, selectedCurrency: ShopCurrency) => {
+      setSkinShopBusy(true);
+      setSkinShopError(null);
+      setSkinShopNotice(null);
+      try {
+        const res = await purchaseSkin({
+          transport: lobbyTransport,
+          uid: currentActorId,
+          skinId,
+          selectedCurrency,
+          ownedSkinIds,
+        });
+        setWallet(res.wallet);
+        setOwnedSkinIds(res.ownedSkinIds);
+        if (lobbyTransport !== 'firebase') {
+          setWalletTxs((prev) =>
+            [res.tx, ...prev.filter((tx) => tx.txId !== res.tx.txId)].slice(0, 100)
+          );
+        }
+        const item = getSkinCatalogItem(res.skinId);
+        setSkinShopNotice(
+          item
+            ? `Куплен скин «${item.name}» за ${formatShopCoins(res.priceCoins)}. Баланс комнат (${formatCredits(res.wallet.balance)}) не затронут.`
+            : `Покупка завершена за ${formatShopCoins(res.priceCoins)}.`
+        );
+      } catch (err) {
+        setSkinShopError(
+          err instanceof Error ? err.message : 'Не удалось купить скин.'
+        );
+      } finally {
+        setSkinShopBusy(false);
+      }
+    },
+    [currentActorId, lobbyTransport, ownedSkinIds]
+  );
+
+  const handleEquipSkin = useCallback(
+    async (category: SkinCategory, skinId: string) => {
+      setSkinShopBusy(true);
+      setSkinShopError(null);
+      setSkinShopNotice(null);
+      try {
+        const next = await equipSkin({
+          transport: lobbyTransport,
+          uid: currentActorId,
+          category,
+          skinId,
+          currentEquipped: equippedSkins,
+          ownedSkinIds,
+        });
+        setEquippedSkins(next);
+        const item = getSkinCatalogItem(skinId);
+        setSkinShopNotice(
+          item ? `Скин «${item.name}» применён к столу.` : 'Скин применён.'
+        );
+      } catch (err) {
+        setSkinShopError(
+          err instanceof Error ? err.message : 'Не удалось применить скин.'
+        );
+      } finally {
+        setSkinShopBusy(false);
+      }
+    },
+    [currentActorId, equippedSkins, lobbyTransport, ownedSkinIds]
+  );
+
+  const handleExchangeCoinsToCredits = useCallback(
+    async (packageId: string) => {
+      setExchangeBusy(true);
+      setExchangeError(null);
+      setExchangeNotice(null);
+      try {
+        const res = await exchangeCoinsToCreditsPackage({
+          transport: lobbyTransport,
+          uid: currentActorId,
+          packageId,
+          fallbackPackages: coinToCreditPackages,
+        });
+        setWallet(res.wallet);
+        if (lobbyTransport !== 'firebase') {
+          setWalletTxs((prev) =>
+            [res.tx, ...prev.filter((tx) => tx.txId !== res.tx.txId)].slice(0, 100)
+          );
+        }
+        setExchangeNotice(
+          `Обмен выполнен: ${formatShopCoins(res.coinsSpent)} → +${formatCredits(res.creditsReceived)}.`
+        );
+      } catch (err) {
+        setExchangeError(
+          err instanceof Error ? err.message : 'Не удалось выполнить обмен.'
+        );
+      } finally {
+        setExchangeBusy(false);
+      }
+    },
+    [coinToCreditPackages, currentActorId, lobbyTransport]
+  );
+
+  const handleClaimAdReward = useCallback(async () => {
+    setAdRewardBusy(true);
+    setAdRewardError(null);
+    setAdRewardNotice(null);
+    try {
+      const res = await claimAdRewardCredits({
+        transport: lobbyTransport,
+        uid: currentActorId,
+        fallbackConfig: economyConfig,
+        fallbackProfile: profileRef.current,
+      });
+      setWallet(res.wallet);
+      setProfile((prev) => {
+        const updated: PlayerProfile = {
+          ...prev,
+          coinsBalance: res.wallet.balance,
+          lastAdRewardClaimAtMs: res.claimedAtMs,
+          adRewardDailyCount: res.dailyCount,
+          adRewardDailyKey: res.dayKey,
+        };
+        if (lobbyTransport !== 'firebase') {
+          savePlayerProfile(updated);
+        }
+        return updated;
+      });
+      if (lobbyTransport !== 'firebase') {
+        setWalletTxs((prev) =>
+          [res.tx, ...prev.filter((tx) => tx.txId !== res.tx.txId)].slice(0, 100)
+        );
+      }
+      setEconomyNowMs(Date.now());
+      setAdRewardNotice(
+        `Начислено +${formatCredits(res.creditsRewarded)} за просмотр рекламы!`
+      );
+    } catch (err) {
+      setAdRewardError(
+        err instanceof Error ? err.message : 'Не удалось получить награду за рекламу.'
+      );
+    } finally {
+      setAdRewardBusy(false);
+    }
+  }, [currentActorId, economyConfig, lobbyTransport]);
 
   const handleOpenDailyBonus = useCallback(() => {
     setDailyBonusError(null);
@@ -2850,6 +3283,7 @@ export default function App() {
           boardTheme={boardTheme}
           isFirebase={firebaseEnabled}
           onLanguageChange={handleLanguageChange}
+          onEconomyConfigUpdated={setEconomyConfig}
           onBoardThemeUpdated={setBoardTheme}
           onBackToLobby={() => setScreen('lobby')}
         />
@@ -2862,6 +3296,10 @@ export default function App() {
           rescueBusy={rescueBusy}
           rescueError={rescueError}
           rescueNotice={rescueNotice}
+          adRewardStatus={adRewardStatus}
+          adRewardBusy={adRewardBusy}
+          adRewardError={adRewardError}
+          adRewardNotice={adRewardNotice}
           packBusyId={packBusyId}
           packError={packError}
           packNotice={packNotice}
@@ -2874,9 +3312,11 @@ export default function App() {
           busy={regBusy}
           onBack={() => setScreen('lobby')}
           onOpenAdmin={() => setScreen('admin')}
+          onOpenShop={() => handleOpenSkinShop('board')}
           onSaveProfile={handleSaveProfile}
           onLanguageChange={handleLanguageChange}
           onClaimRescue={() => void handleClaimRescueRefill()}
+          onClaimAdReward={handleClaimAdReward}
           onRequestCoinPack={(pack, method) => void handleRequestCoinPack(pack, method)}
           onRegisterGoogle={handleRegisterGoogle}
           onSignInGoogle={handleSignInGoogle}
@@ -2909,6 +3349,9 @@ export default function App() {
             setScreen('account');
           }}
           onOpenBalanceModal={handleOpenBalanceModal}
+          onOpenCoinsModal={handleOpenCoinsModal}
+          onOpenCreditsModal={handleOpenCreditsModal}
+          onOpenShop={() => handleOpenSkinShop('board')}
           onOpenDailyBonus={handleOpenDailyBonus}
           dailyBonusClaimable={dailyBonusStatus.canClaim}
           onOpenAdmin={() => setScreen('admin')}
@@ -2961,7 +3404,7 @@ export default function App() {
             <BackgammonBoard
               state={gameState}
               viewerSide={room.localSide ?? 'white'}
-              theme={boardTheme}
+              theme={effectiveBoardTheme}
               legalSteps={legalSteps}
               moveOptionsForSelected={moveOptionsForSelected}
               selectedSource={selectedSource}
@@ -3062,26 +3505,62 @@ export default function App() {
         onClose={() => setDailyBonusOpen(false)}
       />
 
-      <BalanceModal
-        isOpen={balanceModalOpen}
-        coinsBalance={wallet.balance}
-        frozenCoins={wallet.frozen}
-        rescueStatus={rescueStatus}
+      <CoinsModal
+        isOpen={coinsModalOpen}
+        shopCoinsBalance={getShopCoinsBalance(wallet)}
+        transport={lobbyTransport}
+        isTelegramMiniApp={isTelegramMiniApp()}
+        orders={coinOrders}
+        activeOrder={activeCoinOrder}
+        busy={coinOrderBusy}
+        error={coinOrderError}
+        notice={coinOrderNotice}
+        onStartPurchase={handleStartCoinPurchase}
+        onCheckOrderStatus={handleCheckCoinOrderStatus}
+        onCancelOrder={handleCancelCoinOrder}
+        onSelectActiveOrder={setActiveCoinOrder}
+        onClose={() => setCoinsModalOpen(false)}
+      />
+
+      <CreditsModal
+        isOpen={creditsModalOpen}
+        roomCreditsBalance={wallet.balance}
+        shopCoinsBalance={getShopCoinsBalance(wallet)}
+        frozenCredits={wallet.frozen}
         shortageStake={balanceShortageStake}
+        exchangePackages={coinToCreditPackages}
+        exchangeBusy={exchangeBusy}
+        exchangeError={exchangeError}
+        exchangeNotice={exchangeNotice}
+        adRewardStatus={adRewardStatus}
+        adRewardBusy={adRewardBusy}
+        adRewardError={adRewardError}
+        adRewardNotice={adRewardNotice}
+        rescueStatus={rescueStatus}
         rescueBusy={rescueBusy}
         rescueError={rescueError}
         rescueNotice={rescueNotice}
-        packBusyId={packBusyId}
-        packError={packError}
-        packNotice={packNotice}
+        onExchangeCoinsToCredits={handleExchangeCoinsToCredits}
+        onClaimAdReward={handleClaimAdReward}
         onClaimRescue={() => void handleClaimRescueRefill()}
-        onRequestCoinPack={(pack, method) => void handleRequestCoinPack(pack, method)}
-        onOpenHistory={() => {
-          setBalanceModalOpen(false);
-          setAccountInitialTab('wallet');
-          setScreen('account');
-        }}
-        onClose={() => setBalanceModalOpen(false)}
+        onOpenBuyCoins={handleOpenCoinsModal}
+        onClose={() => setCreditsModalOpen(false)}
+      />
+
+      <SkinShopModal
+        isOpen={skinShopOpen}
+        shopCoinsBalance={getShopCoinsBalance(wallet)}
+        roomCreditsBalance={wallet.balance}
+        ownedSkinIds={ownedSkinIds}
+        equippedSkins={equippedSkins}
+        busy={skinShopBusy}
+        error={skinShopError}
+        notice={skinShopNotice}
+        initialTab={skinShopInitialTab}
+        onPurchaseSkin={handlePurchaseSkin}
+        onEquipSkin={handleEquipSkin}
+        onOpenCoins={handleOpenCoinsModal}
+        onClose={() => setSkinShopOpen(false)}
       />
 
       {screen === 'playing' &&

@@ -124,6 +124,34 @@ service cloud.firestore {
         : null;
     }
 
+    function existingShopCoins(data) {
+      return ('shopCoinsBalance' in data && data.shopCoinsBalance is int)
+        ? data.shopCoinsBalance
+        : 0;
+    }
+
+    function skinPriceCoins(skinId) {
+      return skinId == 'board_dark_walnut' ? 250
+        : (skinId == 'board_royal_emerald' ? 450
+          : (skinId == 'board_crimson_mahogany' ? 650
+            : (skinId == 'checkers_smooth' ? 180
+              : (skinId == 'checkers_premium' ? 350
+                : (skinId == 'checkers_amber_obsidian' ? 500
+                  : (skinId == 'dice_dark_gold' ? 200
+                    : (skinId == 'dice_tactile_3d' ? 320 : 0)))))));
+    }
+
+    function skinCategory(skinId) {
+      return skinId == 'board_dark_walnut' ? 'board'
+        : (skinId == 'board_royal_emerald' ? 'board'
+          : (skinId == 'board_crimson_mahogany' ? 'board'
+            : (skinId == 'checkers_smooth' ? 'checkers'
+              : (skinId == 'checkers_premium' ? 'checkers'
+                : (skinId == 'checkers_amber_obsidian' ? 'checkers'
+                  : (skinId == 'dice_dark_gold' ? 'dice'
+                    : (skinId == 'dice_tactile_3d' ? 'dice' : '')))))));
+    }
+
     function expectedNextDailyStreak(prevStreak, lastClaim) {
       return (lastClaim == null || request.time > lastClaim + duration.value(48, 'h'))
         ? 1
@@ -148,12 +176,92 @@ service cloud.firestore {
 
     function isValidEconomyConfig(data) {
       return data.keys().hasAll(['rakePercent', 'initialBalance', 'faucetThreshold', 'faucetAmount', 'updatedAt'])
-        && data.keys().hasOnly(['rakePercent', 'initialBalance', 'faucetThreshold', 'faucetAmount', 'updatedAt', 'updatedByUid'])
+        && data.keys().hasOnly([
+          'rakePercent', 'initialBalance', 'faucetThreshold', 'faucetAmount',
+          'coinToCreditPackages', 'adRewardCredits', 'adRewardCooldownSec', 'adRewardDailyLimit',
+          'updatedAt', 'updatedByUid'
+        ])
         && data.rakePercent is int && data.rakePercent >= 0 && data.rakePercent <= 30
         && data.initialBalance is int && data.initialBalance >= 0 && data.initialBalance <= 100000
         && data.faucetThreshold is int && data.faucetThreshold >= 0 && data.faucetThreshold <= 10000
         && data.faucetAmount is int && data.faucetAmount >= 0 && data.faucetAmount <= 50000
+        && (!('coinToCreditPackages' in data) || (data.coinToCreditPackages is map && data.coinToCreditPackages.size() >= 1 && data.coinToCreditPackages.size() <= 12))
+        && (!('adRewardCredits' in data) || (data.adRewardCredits is int && data.adRewardCredits >= 100 && data.adRewardCredits <= 50000))
+        && (!('adRewardCooldownSec' in data) || (data.adRewardCooldownSec is int && data.adRewardCooldownSec >= 60 && data.adRewardCooldownSec <= 86400))
+        && (!('adRewardDailyLimit' in data) || (data.adRewardDailyLimit is int && data.adRewardDailyLimit >= 1 && data.adRewardDailyLimit <= 50))
         && (!('updatedByUid' in data) || data.updatedByUid == null || isValidId(data.updatedByUid));
+    }
+
+    function defaultCoinToCreditCost(pkgId) {
+      return pkgId == 'pkg_30' ? 30
+        : (pkgId == 'pkg_100' ? 100
+        : (pkgId == 'pkg_300' ? 300
+        : (pkgId == 'pkg_1000' ? 1000
+        : (pkgId == 'pkg_3000' ? 3000
+        : (pkgId == 'pkg_10000' ? 10000 : 0)))));
+    }
+
+    function defaultCoinToCreditReward(pkgId) {
+      return pkgId == 'pkg_30' ? 10000
+        : (pkgId == 'pkg_100' ? 35000
+        : (pkgId == 'pkg_300' ? 110000
+        : (pkgId == 'pkg_1000' ? 385000
+        : (pkgId == 'pkg_3000' ? 1200000
+        : (pkgId == 'pkg_10000' ? 4150000 : 0)))));
+    }
+
+    function hasLiveExchangePackagesMap() {
+      return exists(/databases/$(database)/documents/config/economy)
+        && ('coinToCreditPackages' in get(/databases/$(database)/documents/config/economy).data)
+        && get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages is map;
+    }
+
+    function expectedCoinToCreditCost(pkgId) {
+      return hasLiveExchangePackagesMap()
+        ? (
+            pkgId in get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages
+            && get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages[pkgId] is map
+            && get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages[pkgId].coinsCost is int
+              ? get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages[pkgId].coinsCost
+              : 0
+          )
+        : defaultCoinToCreditCost(pkgId);
+    }
+
+    function expectedCoinToCreditReward(pkgId) {
+      return hasLiveExchangePackagesMap()
+        ? (
+            pkgId in get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages
+            && get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages[pkgId] is map
+            && get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages[pkgId].creditsReward is int
+              ? get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages[pkgId].creditsReward
+              : 0
+          )
+        : defaultCoinToCreditReward(pkgId);
+    }
+
+    function expectedAdRewardCredits() {
+      return exists(/databases/$(database)/documents/config/economy)
+        && ('adRewardCredits' in get(/databases/$(database)/documents/config/economy).data)
+        && get(/databases/$(database)/documents/config/economy).data.adRewardCredits is int
+          ? get(/databases/$(database)/documents/config/economy).data.adRewardCredits
+          : 1450;
+    }
+
+    function expectedAdRewardCooldownSec() {
+      return exists(/databases/$(database)/documents/config/economy)
+        && ('adRewardCooldownSec' in get(/databases/$(database)/documents/config/economy).data)
+        && get(/databases/$(database)/documents/config/economy).data.adRewardCooldownSec is int
+          ? get(/databases/$(database)/documents/config/economy).data.adRewardCooldownSec
+          : 3600;
+    }
+
+    function expectedAdRewardDailyLimit() {
+      return exists(/databases/$(database)/documents/config/economy)
+        && ('adRewardDailyLimit' in get(/databases/$(database)/documents/config/economy).data)
+        && get(/databases/$(database)/documents/config/economy).data.adRewardDailyLimit is int
+          ? get(/databases/$(database)/documents/config/economy).data.adRewardDailyLimit
+          : 5;
     }
 
     function isValidHexColor(val) {
@@ -293,6 +401,8 @@ service cloud.firestore {
           'gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak', 'modeStats',
           'lastRatedRoomCode', 'lastRatedMatchKey',
           'coinsBalance', 'initial1000Granted', 'initial1000GrantedAt', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt',
+          'lastAdRewardClaimAt', 'adRewardDailyCount', 'adRewardDailyKey',
+          'equippedBoardSkinId', 'equippedCheckerSkinId', 'equippedDiceSkinId',
           'telegramId', 'authUid', 'username', 'firstName', 'lastName', 'languageCode', 'provider', 'lastSeenAt',
           'isBanned', 'bannedReason', 'bannedAt', 'lastLoginAt', 'createdAt', 'updatedAt'
         ])
@@ -327,22 +437,30 @@ service cloud.firestore {
         && (!('dailyBonusStreak' in data) || (data.dailyBonusStreak is int && data.dailyBonusStreak >= 0 && data.dailyBonusStreak <= 7))
         && (!('lastDailyBonusClaimAt' in data) || data.lastDailyBonusClaimAt == null || data.lastDailyBonusClaimAt is timestamp)
         && (!('lastRescueClaimAt' in data) || data.lastRescueClaimAt == null || data.lastRescueClaimAt is timestamp)
+        && (!('lastAdRewardClaimAt' in data) || data.lastAdRewardClaimAt == null || data.lastAdRewardClaimAt is timestamp)
+        && (!('adRewardDailyCount' in data) || (data.adRewardDailyCount is int && data.adRewardDailyCount >= 0 && data.adRewardDailyCount <= 50))
+        && (!('adRewardDailyKey' in data) || data.adRewardDailyKey == null || (data.adRewardDailyKey is string && data.adRewardDailyKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && (!('equippedBoardSkinId' in data) || data.equippedBoardSkinId == null || isValidId(data.equippedBoardSkinId))
+        && (!('equippedCheckerSkinId' in data) || data.equippedCheckerSkinId == null || isValidId(data.equippedCheckerSkinId))
+        && (!('equippedDiceSkinId' in data) || data.equippedDiceSkinId == null || isValidId(data.equippedDiceSkinId))
         && (!('isBanned' in data) || data.isBanned is bool)
         && (!('bannedReason' in data) || data.bannedReason == null || (data.bannedReason is string && data.bannedReason.size() <= 200));
     }
 
     function isValidWalletDoc(data, userId) {
       return data.keys().hasAll(['uid', 'balance', 'frozen', 'lastAction', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'balance', 'frozen', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'createdAt', 'updatedAt'])
         && data.uid == userId
         && data.balance is int
         && data.balance >= 0
         && data.frozen is int
         && data.frozen >= 0
+        && (!('shopCoinsBalance' in data) || (data.shopCoinsBalance is int && data.shopCoinsBalance >= 0))
         && data.lastAction in [
           'init', 'initial_1000_migration', 'daily_bonus', 'rescue_refill', 'stake_lock_host', 'stake_lock_guest', 'stake_refund',
           'settle_win', 'settle_loss', 'admin_adjustment',
-          'deposit_confirm', 'withdraw_hold', 'withdraw_paid', 'withdraw_refund'
+          'deposit_confirm', 'withdraw_hold', 'withdraw_paid', 'withdraw_refund',
+          'skin_purchase', 'exchange_to_coins', 'exchange_to_credits', 'ad_reward', 'coin_purchase'
         ]
         && (!('lastRoomCode' in data) || data.lastRoomCode == null || isValidRoomCode(data.lastRoomCode))
         && (!('lastRequestId' in data) || data.lastRequestId == null || isValidId(data.lastRequestId))
@@ -351,13 +469,15 @@ service cloud.firestore {
 
     function isValidWalletTxDoc(data, userId, txId) {
       return data.keys().hasAll(['txId', 'uid', 'type', 'amount', 'signedDelta', 'stake', 'pot', 'rakeAmount', 'description', 'createdAt'])
-        && data.keys().hasOnly(['txId', 'uid', 'type', 'amount', 'signedDelta', 'roomCode', 'stake', 'pot', 'rakeAmount', 'balanceAfter', 'description', 'createdAt'])
+        && data.keys().hasOnly(['txId', 'uid', 'type', 'currency', 'amount', 'signedDelta', 'roomCode', 'stake', 'pot', 'rakeAmount', 'balanceAfter', 'shopCoinsBalanceAfter', 'itemId', 'description', 'createdAt'])
         && data.txId == txId
         && data.uid == userId
         && data.type in [
           'initial_bonus', 'initial_1000_migration', 'daily_bonus', 'rescue_refill', 'stake_lock', 'stake_refund', 'win', 'loss', 'rake',
-          'admin_adjustment', 'deposit_confirm', 'withdraw_hold', 'withdraw_paid', 'withdraw_refund'
+          'admin_adjustment', 'deposit_confirm', 'withdraw_hold', 'withdraw_paid', 'withdraw_refund',
+          'skin_purchase', 'currency_exchange', 'coins_to_credits_exchange', 'ad_reward', 'coin_purchase'
         ]
+        && (!('currency' in data) || data.currency == null || data.currency in ['coins', 'credits'])
         && data.amount is int
         && data.amount >= 0
         && data.signedDelta is int
@@ -369,6 +489,8 @@ service cloud.firestore {
         && data.rakeAmount >= 0
         && (!('roomCode' in data) || data.roomCode == null || isValidRoomCode(data.roomCode))
         && (!('balanceAfter' in data) || data.balanceAfter == null || (data.balanceAfter is int && data.balanceAfter >= 0))
+        && (!('shopCoinsBalanceAfter' in data) || data.shopCoinsBalanceAfter == null || (data.shopCoinsBalanceAfter is int && data.shopCoinsBalanceAfter >= 0))
+        && (!('itemId' in data) || data.itemId == null || isValidId(data.itemId))
         && data.description is string
         && data.description.size() >= 1
         && data.description.size() <= 140;
@@ -555,6 +677,111 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
     }
 
+    function isValidWalletSkinPurchaseUpdate(userId) {
+      let txAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId)).data;
+      let price = skinPriceCoins(txAfter.itemId);
+      return isActorOwner(userId)
+        && isActorNotBanned(userId)
+        && incoming().lastAction == 'skin_purchase'
+        && incoming().lastRoomCode == null
+        && incoming().lastTxId is string
+        && isValidId(incoming().lastTxId)
+        && incoming().lastTxId.matches('^skin_[a-zA-Z0-9_\\-]+$')
+        // STRICT INVARIANT: room/table credits balance and frozen escrow can NEVER be spent on skins
+        && incoming().balance == existing().balance
+        && incoming().frozen == existing().frozen
+        && 'shopCoinsBalance' in incoming()
+        && incoming().shopCoinsBalance is int
+        && incoming().shopCoinsBalance >= 0
+        && txAfter.type == 'skin_purchase'
+        && txAfter.currency == 'coins'
+        && txAfter.itemId is string
+        && price > 0
+        && incoming().shopCoinsBalance == existingShopCoins(existing()) - price
+        && !exists(/databases/$(database)/documents/users/$(userId)/ownedSkins/$(txAfter.itemId))
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/ownedSkins/$(txAfter.itemId))
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletExchangeToCoinsUpdate(userId) {
+      let txAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId)).data;
+      let userAfter = getAfter(/databases/$(database)/documents/users/$(userId)).data;
+      return isActorOwner(userId)
+        && isActorNotBanned(userId)
+        && incoming().lastAction == 'exchange_to_coins'
+        && incoming().lastRoomCode == null
+        && incoming().lastTxId is string
+        && isValidId(incoming().lastTxId)
+        && incoming().lastTxId.matches('^exch_[a-zA-Z0-9_\\-]+$')
+        && incoming().frozen == existing().frozen
+        && 'shopCoinsBalance' in incoming()
+        && incoming().shopCoinsBalance is int
+        && incoming().shopCoinsBalance >= 0
+        && txAfter.type == 'currency_exchange'
+        && txAfter.currency == 'credits'
+        && txAfter.amount is int
+        && txAfter.amount >= 10
+        && txAfter.amount <= 100000
+        && incoming().balance == existing().balance - txAfter.amount
+        && incoming().shopCoinsBalance == existingShopCoins(existing()) + txAfter.amount
+        && userAfter.coinsBalance == incoming().balance
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletExchangeToCreditsUpdate(userId) {
+      let txAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId)).data;
+      let userAfter = getAfter(/databases/$(database)/documents/users/$(userId)).data;
+      let cost = expectedCoinToCreditCost(txAfter.itemId);
+      let reward = expectedCoinToCreditReward(txAfter.itemId);
+      return isActorOwner(userId)
+        && isActorNotBanned(userId)
+        && incoming().lastAction == 'exchange_to_credits'
+        && incoming().lastRoomCode == null
+        && incoming().lastTxId is string
+        && isValidId(incoming().lastTxId)
+        && incoming().lastTxId.matches('^c2cr_[a-zA-Z0-9_\\-]+$')
+        && incoming().frozen == existing().frozen
+        && 'shopCoinsBalance' in incoming()
+        && incoming().shopCoinsBalance is int
+        && incoming().shopCoinsBalance >= 0
+        && txAfter.type == 'coins_to_credits_exchange'
+        && txAfter.currency == 'coins'
+        && txAfter.itemId is string
+        && isValidId(txAfter.itemId)
+        && cost > 0
+        && reward > 0
+        && txAfter.amount == cost
+        && txAfter.signedDelta == -cost
+        && incoming().shopCoinsBalance == existingShopCoins(existing()) - cost
+        && incoming().balance == existing().balance + reward
+        && userAfter.coinsBalance == incoming().balance
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletAdRewardUpdate(userId) {
+      let txAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId)).data;
+      let userAfter = getAfter(/databases/$(database)/documents/users/$(userId)).data;
+      let reward = expectedAdRewardCredits();
+      return isActorOwner(userId)
+        && isActorNotBanned(userId)
+        && incoming().lastAction == 'ad_reward'
+        && incoming().lastRoomCode == null
+        && incoming().lastTxId is string
+        && isValidId(incoming().lastTxId)
+        && incoming().lastTxId.matches('^ad_[a-zA-Z0-9_\\-]+$')
+        && incoming().frozen == existing().frozen
+        && existingShopCoins(incoming()) == existingShopCoins(existing())
+        && reward >= 100 && reward <= 50000
+        && incoming().balance == existing().balance + reward
+        && userAfter.coinsBalance == incoming().balance
+        && userAfter.lastAdRewardClaimAt == request.time
+        && txAfter.type == 'ad_reward'
+        && txAfter.currency == 'credits'
+        && txAfter.amount == reward
+        && txAfter.signedDelta == reward
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
     function isValidUserInitial1000Migration(userId) {
       let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
       return isUserDocOwnedByCaller(existing(), userId)
@@ -667,6 +894,44 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(walletAfter.lastTxId));
     }
 
+    function isValidUserAdRewardClaim(userId) {
+      let walletBefore = get(/databases/$(database)/documents/wallets/$(userId)).data;
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      let reward = expectedAdRewardCredits();
+      let cooldownSec = expectedAdRewardCooldownSec();
+      let dailyLimit = expectedAdRewardDailyLimit();
+      let isNewDay = !('adRewardDailyKey' in existing()) || existing().adRewardDailyKey != incoming().adRewardDailyKey;
+      let prevDailyCount = ('adRewardDailyCount' in existing() && existing().adRewardDailyCount is int)
+        ? existing().adRewardDailyCount
+        : 0;
+      return isUserDocOwnedByCaller(existing(), userId)
+        && (!('isBanned' in existing()) || existing().isBanned != true)
+        && exists(/databases/$(database)/documents/wallets/$(userId))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'coinsBalance', 'lastAdRewardClaimAt', 'adRewardDailyCount', 'adRewardDailyKey', 'updatedAt'
+        ])
+        && (
+          !('lastAdRewardClaimAt' in existing())
+          || existing().lastAdRewardClaimAt == null
+          || request.time >= existing().lastAdRewardClaimAt + duration.value(cooldownSec, 's')
+        )
+        && incoming().adRewardDailyKey is string
+        && incoming().adRewardDailyKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && incoming().adRewardDailyCount is int
+        && incoming().adRewardDailyCount >= 1
+        && incoming().adRewardDailyCount <= dailyLimit
+        && (
+          (isNewDay && incoming().adRewardDailyCount == 1)
+          || (!isNewDay && incoming().adRewardDailyCount == prevDailyCount + 1)
+        )
+        && incoming().lastAdRewardClaimAt == request.time
+        && walletAfter.lastAction == 'ad_reward'
+        && walletAfter.updatedAt == request.time
+        && walletAfter.balance == walletBefore.balance + reward
+        && incoming().coinsBalance == walletAfter.balance
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(walletAfter.lastTxId));
+    }
+
     function isValidUserCoinsSyncFromWallet(userId) {
       let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
       return incoming().diff(existing()).affectedKeys().hasOnly(['coinsBalance', 'updatedAt'])
@@ -679,7 +944,7 @@ service cloud.firestore {
             && (
               (
                 isUserDocOwnedByCaller(existing(), userId)
-                && walletAfter.lastAction in ['stake_lock_host', 'stake_lock_guest', 'stake_refund', 'withdraw_hold']
+                && walletAfter.lastAction in ['stake_lock_host', 'stake_lock_guest', 'stake_refund', 'withdraw_hold', 'exchange_to_coins', 'exchange_to_credits']
               )
               || (
                 isAdmin()
@@ -797,6 +1062,25 @@ service cloud.firestore {
         && incoming().balance == existing().balance + depBefore.amountCoins
         && incoming().frozen == existing().frozen
         && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
+    }
+
+    function isValidWalletCoinPurchaseConfirmUpdate(userId) {
+      let txId = incoming().lastTxId;
+      let txAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(txId)).data;
+      return isAdmin()
+        && isValidId(txId)
+        && txId.matches('^cpur_[a-zA-Z0-9_\\-]+$')
+        && incoming().lastAction == 'coin_purchase'
+        && incoming().lastRoomCode == null
+        && incoming().balance == existing().balance
+        && incoming().frozen == existing().frozen
+        && txAfter.type == 'coin_purchase'
+        && txAfter.currency == 'coins'
+        && txAfter.amount is int
+        && txAfter.amount > 0
+        && txAfter.signedDelta == txAfter.amount
+        && existingShopCoins(incoming()) == existingShopCoins(existing()) + txAfter.amount
+        && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(txId));
     }
 
     function isValidWalletWithdrawHoldUpdate(userId) {
@@ -1229,6 +1513,96 @@ service cloud.firestore {
             && incoming().rakeAmount == 0
             && incoming().balanceAfter == walletAfter.balance
           )
+          || (
+            isActorOwner(userId)
+            && incoming().type == 'skin_purchase'
+            && txId.matches('^skin_[a-zA-Z0-9_\\-]+$')
+            && incoming().currency == 'coins'
+            && incoming().itemId is string
+            && skinPriceCoins(incoming().itemId) > 0
+            && walletAfter.lastAction == 'skin_purchase'
+            && walletAfter.lastTxId == txId
+            && incoming().roomCode == null
+            && incoming().amount == skinPriceCoins(incoming().itemId)
+            && incoming().signedDelta == -skinPriceCoins(incoming().itemId)
+            && incoming().balanceAfter == walletAfter.balance
+            && incoming().shopCoinsBalanceAfter == walletAfter.shopCoinsBalance
+            && incoming().stake == 0
+            && incoming().pot == 0
+            && incoming().rakeAmount == 0
+            && existsAfter(/databases/$(database)/documents/users/$(userId)/ownedSkins/$(incoming().itemId))
+          )
+          || (
+            isActorOwner(userId)
+            && incoming().type == 'currency_exchange'
+            && txId.matches('^exch_[a-zA-Z0-9_\\-]+$')
+            && incoming().currency == 'credits'
+            && incoming().amount is int
+            && incoming().amount >= 10
+            && incoming().amount <= 100000
+            && incoming().signedDelta == -incoming().amount
+            && walletAfter.lastAction == 'exchange_to_coins'
+            && walletAfter.lastTxId == txId
+            && incoming().roomCode == null
+            && incoming().balanceAfter == walletAfter.balance
+            && incoming().shopCoinsBalanceAfter == walletAfter.shopCoinsBalance
+            && incoming().stake == 0
+            && incoming().pot == 0
+            && incoming().rakeAmount == 0
+          )
+          || (
+            isActorOwner(userId)
+            && incoming().type == 'coins_to_credits_exchange'
+            && txId.matches('^c2cr_[a-zA-Z0-9_\\-]+$')
+            && incoming().currency == 'coins'
+            && incoming().itemId is string
+            && isValidId(incoming().itemId)
+            && expectedCoinToCreditCost(incoming().itemId) > 0
+            && expectedCoinToCreditReward(incoming().itemId) > 0
+            && incoming().amount == expectedCoinToCreditCost(incoming().itemId)
+            && incoming().signedDelta == -expectedCoinToCreditCost(incoming().itemId)
+            && walletAfter.lastAction == 'exchange_to_credits'
+            && walletAfter.lastTxId == txId
+            && incoming().roomCode == null
+            && incoming().balanceAfter == walletAfter.balance
+            && incoming().shopCoinsBalanceAfter == walletAfter.shopCoinsBalance
+            && incoming().stake == 0
+            && incoming().pot == 0
+            && incoming().rakeAmount == 0
+          )
+          || (
+            isActorOwner(userId)
+            && incoming().type == 'ad_reward'
+            && txId.matches('^ad_[a-zA-Z0-9_\\-]+$')
+            && incoming().currency == 'credits'
+            && incoming().amount == expectedAdRewardCredits()
+            && incoming().signedDelta == expectedAdRewardCredits()
+            && walletAfter.lastAction == 'ad_reward'
+            && walletAfter.lastTxId == txId
+            && incoming().roomCode == null
+            && incoming().balanceAfter == walletAfter.balance
+            && incoming().shopCoinsBalanceAfter == existingShopCoins(walletAfter)
+            && incoming().stake == 0
+            && incoming().pot == 0
+            && incoming().rakeAmount == 0
+          )
+          || (
+            isAdmin()
+            && incoming().type == 'coin_purchase'
+            && txId.matches('^cpur_[a-zA-Z0-9_\\-]+$')
+            && incoming().currency == 'coins'
+            && incoming().amount is int
+            && incoming().amount > 0
+            && incoming().signedDelta == incoming().amount
+            && walletAfter.lastAction == 'coin_purchase'
+            && walletAfter.lastTxId == txId
+            && incoming().roomCode == null
+            && incoming().balanceAfter == walletAfter.balance
+            && incoming().shopCoinsBalanceAfter == existingShopCoins(walletAfter)
+            && incoming().stake == 0
+            && incoming().pot == 0
+            && incoming().rakeAmount == 0
+          )
         );
     }
 
@@ -1374,6 +1748,7 @@ service cloud.firestore {
             && incoming().stats == existing().stats
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar',
+              'equippedBoardSkinId', 'equippedCheckerSkinId', 'equippedDiceSkinId',
               'telegramId', 'authUid', 'username', 'firstName', 'lastName',
               'languageCode', 'provider', 'lastSeenAt',
               'lastLoginAt', 'createdAt', 'updatedAt', 'preferredMode', 'id', 'phone'
@@ -1386,6 +1761,7 @@ service cloud.firestore {
           || isValidUserInitial1000Migration(userId)
           || isValidUserDailyBonusClaim(userId)
           || isValidUserRescueRefillClaim(userId)
+          || isValidUserAdRewardClaim(userId)
           || isValidUserCoinsSyncFromWallet(userId)
           || isValidUserOnlineMatchResultUpdate(userId)
           || (
@@ -1422,6 +1798,38 @@ service cloud.firestore {
 
         allow update, delete: if false;
       }
+
+      match /ownedSkins/{skinId} {
+        allow get, list: if isSignedIn()
+          && isValidId(userId)
+          && (isActorOwner(userId) || isAdmin());
+
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(skinId)
+          && isActorOwner(userId)
+          && isActorNotBanned(userId)
+          && incoming().keys().hasAll(['skinId', 'uid', 'category', 'currency', 'priceCoins', 'txId', 'purchasedAt'])
+          && incoming().keys().hasOnly(['skinId', 'uid', 'category', 'currency', 'priceCoins', 'txId', 'purchasedAt'])
+          && incoming().skinId == skinId
+          && incoming().uid == userId
+          && incoming().category == skinCategory(skinId)
+          && incoming().currency == 'coins'
+          && skinPriceCoins(skinId) > 0
+          && incoming().priceCoins == skinPriceCoins(skinId)
+          && incoming().txId is string
+          && isValidId(incoming().txId)
+          && incoming().txId.matches('^skin_[a-zA-Z0-9_\\-]+$')
+          && incoming().purchasedAt == request.time
+          && exists(/databases/$(database)/documents/wallets/$(userId))
+          && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.lastAction == 'skin_purchase'
+          && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.lastTxId == incoming().txId
+          && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.balance == get(/databases/$(database)/documents/wallets/$(userId)).data.balance
+          && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.frozen == get(/databases/$(database)/documents/wallets/$(userId)).data.frozen
+          && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.shopCoinsBalance == existingShopCoins(get(/databases/$(database)/documents/wallets/$(userId)).data) - skinPriceCoins(skinId);
+
+        allow update, delete: if false;
+      }
     }
 
     match /wallets/{userId} {
@@ -1450,11 +1858,20 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && (
+          !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
+          || incoming().lastAction in ['skin_purchase', 'exchange_to_coins', 'exchange_to_credits', 'coin_purchase']
+        )
         && (
           isValidWalletDailyBonusUpdate(userId)
           || isValidWalletRescueRefillUpdate(userId)
           || isValidWalletInitial1000MigrationUpdate(userId)
+          || isValidWalletSkinPurchaseUpdate(userId)
+          || isValidWalletExchangeToCoinsUpdate(userId)
+          || isValidWalletExchangeToCreditsUpdate(userId)
+          || isValidWalletAdRewardUpdate(userId)
+          || isValidWalletCoinPurchaseConfirmUpdate(userId)
           || isValidWalletHostLockUpdate(userId)
           || isValidWalletGuestLockUpdate(userId)
           || isValidWalletRefundUpdate(userId)

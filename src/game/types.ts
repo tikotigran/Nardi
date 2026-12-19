@@ -64,11 +64,18 @@ export interface PlayerProfile {
   lastRatedRoomCode?: string | null;
   lastRatedMatchKey?: string | null;
   coinsBalance?: number;
+  shopCoinsBalance?: number;
+  equippedBoardSkinId?: string | null;
+  equippedCheckerSkinId?: string | null;
+  equippedDiceSkinId?: string | null;
   initial1000Granted?: boolean;
   initial1000GrantedAtMs?: number | null;
   dailyBonusStreak?: number;
   lastDailyBonusClaimAtMs?: number | null;
   lastRescueClaimAtMs?: number | null;
+  lastAdRewardClaimAtMs?: number | null;
+  adRewardDailyCount?: number;
+  adRewardDailyKey?: string | null;
   isBanned?: boolean;
   bannedReason?: string | null;
   telegramId?: number | string | null;
@@ -204,6 +211,26 @@ export type RoomMatchStatus =
 
 export type MatchWinReason = 'board_win' | 'surrender' | 'timeout' | null;
 
+export type ShopCurrency = 'coins' | 'credits';
+export type SkinCategory = 'board' | 'checkers' | 'dice';
+
+export interface OwnedSkinDoc {
+  skinId: string;
+  uid: string;
+  category: SkinCategory;
+  currency: 'coins';
+  priceCoins: number;
+  txId: string;
+  purchasedAt?: unknown;
+  purchasedAtMs?: number;
+}
+
+export interface EquippedSkinsState {
+  board: string;
+  checkers: string;
+  dice: string;
+}
+
 export type WalletTransactionType =
   | 'initial_bonus'
   | 'initial_1000_migration'
@@ -219,7 +246,12 @@ export type WalletTransactionType =
   | 'deposit_confirm'
   | 'withdraw_hold'
   | 'withdraw_paid'
-  | 'withdraw_refund';
+  | 'withdraw_refund'
+  | 'skin_purchase'
+  | 'currency_exchange'
+  | 'coins_to_credits_exchange'
+  | 'ad_reward'
+  | 'coin_purchase';
 
 export type WalletLastAction =
   | 'init'
@@ -236,7 +268,12 @@ export type WalletLastAction =
   | 'deposit_confirm'
   | 'withdraw_hold'
   | 'withdraw_paid'
-  | 'withdraw_refund';
+  | 'withdraw_refund'
+  | 'skin_purchase'
+  | 'exchange_to_coins'
+  | 'exchange_to_credits'
+  | 'ad_reward'
+  | 'coin_purchase';
 
 export type CashierDepositMethod = 'card' | 'apple_pay' | 'google_pay' | 'ton_direct' | 'telegram_stars';
 export type CashierSettlementRail = 'ton' | 'usdt' | 'stars';
@@ -294,8 +331,9 @@ export interface PayoutRequestDoc {
 
 export interface WalletDoc {
   uid: string;
-  balance: number;
-  frozen: number;
+  balance: number; // Green credits / banknotes used exclusively for room table stakes
+  frozen: number; // Green credits escrowed in active rooms
+  shopCoinsBalance?: number; // Yellow coins used exclusively for skin shop purchases
   lastRoomCode: string | null;
   lastRequestId?: string | null;
   lastTxId: string | null;
@@ -309,6 +347,7 @@ export interface WalletTransactionDoc {
   txId: string;
   uid: string;
   type: WalletTransactionType;
+  currency?: ShopCurrency;
   amount: number;
   signedDelta: number;
   roomCode: string | null;
@@ -316,6 +355,8 @@ export interface WalletTransactionDoc {
   pot: number;
   rakeAmount: number;
   balanceAfter: number | null;
+  shopCoinsBalanceAfter?: number | null;
+  itemId?: string | null;
   description: string;
   createdAt?: unknown;
   createdAtMs?: number;
@@ -346,6 +387,10 @@ export interface EconomyConfigDoc {
   initialBalance: number;
   faucetThreshold: number;
   faucetAmount: number;
+  coinToCreditPackages?: import('./economyPackages').CoinToCreditPackage[];
+  adRewardCredits?: number;
+  adRewardCooldownSec?: number;
+  adRewardDailyLimit?: number;
   updatedAt?: unknown;
   updatedAtMs?: number;
   updatedByUid?: string | null;

@@ -1,5 +1,10 @@
-import React, { useState } from 'react';
-import { Clock, LifeBuoy, Sparkles, Star, Wallet } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Clapperboard, Clock, LifeBuoy, Play, Sparkles, Star, Wallet } from 'lucide-react';
+import {
+  AD_WATCH_DURATION_SEC,
+  AdRewardStatus,
+} from '../game/economyPackages';
+import { formatCredits } from '../game/skinShop';
 import {
   COIN_PACKS,
   CoinPack,
@@ -254,6 +259,191 @@ export const CoinPacksSection: React.FC<CoinPacksSectionProps> = ({
 
       <p className="mt-2 text-[11px] text-[#9b8466]">
         Режим заглушки: заявка сохраняется со статусом «ожидает оплаты», автоматического списания и начисления пока нет.
+      </p>
+    </div>
+  );
+};
+
+interface AdRewardCardProps {
+  status: AdRewardStatus;
+  busy: boolean;
+  error: string | null;
+  notice: string | null;
+  onClaimAdReward: () => Promise<void> | void;
+  className?: string;
+}
+
+export const AdRewardCard: React.FC<AdRewardCardProps> = ({
+  status,
+  busy,
+  error,
+  notice,
+  onClaimAdReward,
+  className = '',
+}) => {
+  const [watchingSecLeft, setWatchingSecLeft] = useState<number | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const claimedRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearInterval(timerRef.current);
+      }
+    };
+  }, []);
+
+  const startWatchAd = () => {
+    if (busy || !status.canClaim || watchingSecLeft !== null) return;
+    claimedRef.current = false;
+    setWatchingSecLeft(AD_WATCH_DURATION_SEC);
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+    }
+    let remaining = AD_WATCH_DURATION_SEC;
+    timerRef.current = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        if (timerRef.current !== null) {
+          window.clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+        setWatchingSecLeft(null);
+        if (!claimedRef.current) {
+          claimedRef.current = true;
+          void onClaimAdReward();
+        }
+      } else {
+        setWatchingSecLeft(remaining);
+      }
+    }, 1000);
+  };
+
+  const isWatching = watchingSecLeft !== null;
+  const watchProgressPct = isWatching
+    ? Math.round(((AD_WATCH_DURATION_SEC - watchingSecLeft) / AD_WATCH_DURATION_SEC) * 100)
+    : 0;
+  const cooldownMinutes = Math.max(1, Math.round(status.cooldownSec / 60));
+
+  return (
+    <div
+      data-testid="ad-reward-card"
+      className={[
+        'rounded-xl border p-4',
+        status.canClaim
+          ? 'border-emerald-500/45 bg-gradient-to-br from-emerald-950/35 to-[#16100a]'
+          : 'border-[#4a311e] bg-[#1a110b]/85',
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <div
+            className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+              status.canClaim
+                ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300'
+                : 'border-[#5c3e26] bg-[#2a1b12] text-[#a78f70]'
+            }`}
+          >
+            <Clapperboard className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold text-[#f3e5ce]">
+              +{formatCredits(status.rewardCredits)} за просмотр рекламы
+            </h3>
+            <p className="mt-0.5 text-[11px] text-[#c7b08e]">
+              Кулдаун {cooldownMinutes} мин · Сегодня осталось: {status.dailyRemaining} из{' '}
+              {status.dailyLimit}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {isWatching && (
+        <div
+          className="mt-3 rounded-lg border border-emerald-500/40 bg-black/35 p-2.5 space-y-2"
+          data-testid="ad-reward-watching-progress"
+        >
+          <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-200">
+            <span>Просмотр рекламного ролика (превью)...</span>
+            <span className="font-mono tabular-nums">{watchingSecLeft} сек</span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-[#24180f]">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-300 transition-all duration-1000 ease-linear"
+              style={{ width: `${watchProgressPct}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          data-testid="ad-reward-error"
+          className="mt-2.5 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-1.5 text-xs text-rose-200"
+        >
+          {error}
+        </div>
+      )}
+
+      {notice && (
+        <div
+          role="status"
+          data-testid="ad-reward-notice"
+          className="mt-2.5 rounded-lg border border-emerald-500/40 bg-emerald-950/40 px-3 py-1.5 text-xs text-emerald-200"
+        >
+          {notice}
+        </div>
+      )}
+
+      <div className="mt-3">
+        {isWatching ? (
+          <button
+            type="button"
+            disabled
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-950/50 px-4 py-2.5 text-xs font-bold text-emerald-200 cursor-wait"
+          >
+            <Clock className="h-4 w-4 animate-pulse" />
+            <span>Начисление через {watchingSecLeft} сек...</span>
+          </button>
+        ) : status.isDailyLimitReached ? (
+          <div className="rounded-lg border border-[#4a311e] bg-black/25 px-3 py-2 text-center text-xs text-[#b49d7d]">
+            Дневной лимит ({status.dailyLimit}/{status.dailyLimit}) исчерпан. Возвращайтесь завтра!
+          </div>
+        ) : status.isOnCooldown ? (
+          <div
+            data-testid="ad-reward-cooldown"
+            className="flex items-center justify-center gap-2 rounded-xl border border-amber-500/35 bg-black/25 px-3 py-2.5 text-xs text-amber-100"
+          >
+            <Clock className="h-4 w-4 shrink-0 text-amber-300" />
+            <span>Следующий просмотр через:</span>
+            <span className="font-mono text-sm font-bold text-amber-200 tabular-nums">
+              {formatCountdownMs(status.cooldownRemainingMs)}
+            </span>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={startWatchAd}
+            data-testid="ad-reward-claim-btn"
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/65 bg-gradient-to-b from-emerald-500 to-emerald-700 px-4 py-2.5 text-sm font-bold text-white shadow transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+          >
+            <Play className="h-4 w-4 fill-current" />
+            <span>
+              {busy
+                ? 'Начисляем...'
+                : `Получить +${formatCredits(status.rewardCredits)} за рекламу`}
+            </span>
+          </button>
+        )}
+      </div>
+
+      <p className="mt-2 text-[10px] text-[#9b8466]">
+        Защита от накрутки: кулдаун и дневной лимит проверяются транзакцией и правилами Firestore. Сейчас используется таймер-превью ({AD_WATCH_DURATION_SEC} сек) до подключения рекламного SDK.
       </p>
     </div>
   );
