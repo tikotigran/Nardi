@@ -264,3 +264,93 @@ export function compressAvatarImage(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
+
+export interface BuildUserProfileCreateDocParams<TTimestamp> {
+  uid: string;
+  name: string;
+  country: string;
+  preferredLanguage?: string;
+  avatar: PlayerAvatar;
+  email: string;
+  provider?: string | null;
+  isTelegramProfile: boolean;
+  telegramId?: number | string | null;
+  authUid?: string | null;
+  username?: string;
+  firstName?: string;
+  lastName?: string;
+  languageCode?: string;
+  touchSeen?: boolean;
+  serverTimestamp: () => TTimestamp;
+}
+
+/**
+ * Builds the exact initial Firestore document payload for `users/{uid}` `create`.
+ * Never emits `deleteField()` or `undefined` values, and keeps Telegram-only
+ * fields (`authUid`, `telegramId`, etc.) strictly isolated to `tg_*` documents.
+ */
+export function buildUserProfileCreateDoc<TTimestamp>(
+  params: BuildUserProfileCreateDocParams<TTimestamp>
+): Record<string, unknown> {
+  const { isTelegramProfile } = params;
+  const resolvedLanguage = isSupportedLanguage(params.preferredLanguage)
+    ? params.preferredLanguage
+    : undefined;
+  const cleanEmail = params.email.trim().slice(0, 128);
+  const resolvedProvider = isTelegramProfile
+    ? 'telegram'
+    : params.provider && params.provider !== 'telegram'
+    ? params.provider.trim().slice(0, 32)
+    : 'google';
+
+  const doc: Record<string, unknown> = {
+    uid: params.uid,
+    name: params.name,
+    country: params.country,
+    ...(resolvedLanguage ? { preferredLanguage: resolvedLanguage } : {}),
+    avatar: params.avatar,
+    rating: DEFAULT_PLAYER_RATING,
+    stats: {
+      matchesPlayed: 0,
+      wins: 0,
+      losses: 0,
+      marsWins: 0,
+      currentStreak: 0,
+      bestStreak: 0,
+    },
+    gamesPlayed: 0,
+    wins: 0,
+    losses: 0,
+    currentWinStreak: 0,
+    bestWinStreak: 0,
+    modeStats: createEmptyPlayerModeStats(),
+    lastRatedRoomCode: null,
+    lastRatedMatchKey: null,
+    coinsBalance: INITIAL_WALLET_BALANCE,
+    initial1000Granted: true,
+    initial1000GrantedAt: params.serverTimestamp(),
+    dailyBonusStreak: 0,
+    lastDailyBonusClaimAt: null,
+    lastRescueClaimAt: null,
+    email: cleanEmail || (isTelegramProfile ? '' : null),
+    provider: resolvedProvider || 'google',
+    isBanned: false,
+    bannedReason: null,
+    lastLoginAt: params.serverTimestamp(),
+    ...(params.touchSeen ? { lastSeenAt: params.serverTimestamp() } : {}),
+    createdAt: params.serverTimestamp(),
+    updatedAt: params.serverTimestamp(),
+  };
+
+  if (isTelegramProfile) {
+    if (params.telegramId !== undefined) doc.telegramId = params.telegramId;
+    if (params.authUid !== undefined) doc.authUid = params.authUid;
+    if (params.username !== undefined) doc.username = params.username;
+    if (params.firstName !== undefined) doc.firstName = params.firstName;
+    if (params.lastName !== undefined) doc.lastName = params.lastName;
+    if (params.languageCode !== undefined) doc.languageCode = params.languageCode;
+  }
+
+  return doc;
+}
+

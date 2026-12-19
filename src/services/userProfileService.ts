@@ -18,7 +18,11 @@ import {
   PlayerStats,
 } from '../game/types';
 import { isSupportedLanguage } from '../i18n/i18nLogic';
-import { PRESET_AVATARS, createDefaultProfile } from './profileService';
+import {
+  PRESET_AVATARS,
+  buildUserProfileCreateDoc,
+  createDefaultProfile,
+} from './profileService';
 import {
   DEFAULT_PLAYER_RATING,
   buildMatchRatingReceiptKey,
@@ -541,47 +545,29 @@ export async function saveCloudUserProfile(
     ? existingData.preferredLanguage
     : undefined;
 
+  let failedPayload: Record<string, unknown> | undefined;
   try {
     if (!exists) {
-      await setDoc(ref, {
+      const createPayload = buildUserProfileCreateDoc({
         uid,
         name: payload.name,
         country: payload.country,
-        ...(resolvedLanguage ? { preferredLanguage: resolvedLanguage } : {}),
+        preferredLanguage: resolvedLanguage,
         avatar: payload.avatar,
-        rating: DEFAULT_PLAYER_RATING,
-        stats: initialStats,
-        gamesPlayed: 0,
-        wins: 0,
-        losses: 0,
-        currentWinStreak: 0,
-        bestWinStreak: 0,
-        modeStats: createEmptyPlayerModeStats(),
-        lastRatedRoomCode: null,
-        lastRatedMatchKey: null,
-        coinsBalance: REAL_INITIAL_WALLET_BALANCE,
-        initial1000Granted: true,
-        initial1000GrantedAt: serverTimestamp(),
-        dailyBonusStreak: 0,
-        lastDailyBonusClaimAt: null,
-        lastRescueClaimAt: null,
-        email: cleanEmail || (isTgProfile ? '' : null),
-        ...(isTgProfile && cleanTelegramId !== undefined ? { telegramId: cleanTelegramId } : {}),
-        ...(isTgProfile && cleanAuthUid !== undefined ? { authUid: cleanAuthUid } : {}),
-        ...(isTgProfile && cleanUsername !== undefined ? { username: cleanUsername } : {}),
-        ...(isTgProfile && cleanFirstName !== undefined ? { firstName: cleanFirstName } : {}),
-        ...(isTgProfile && cleanLastName !== undefined ? { lastName: cleanLastName } : {}),
-        ...(isTgProfile && cleanLanguageCode !== undefined ? { languageCode: cleanLanguageCode } : {}),
-        ...(isTgProfile
-          ? { provider: 'telegram' }
-          : { provider: cleanProvider && cleanProvider !== 'telegram' ? cleanProvider : 'google' }),
-        isBanned: false,
-        bannedReason: null,
-        lastLoginAt: serverTimestamp(),
-        ...(options?.touchSeen ? { lastSeenAt: serverTimestamp() } : {}),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        email: cleanEmail,
+        provider: cleanProvider,
+        isTelegramProfile: isTgProfile,
+        telegramId: cleanTelegramId,
+        authUid: cleanAuthUid,
+        username: cleanUsername,
+        firstName: cleanFirstName,
+        lastName: cleanLastName,
+        languageCode: cleanLanguageCode,
+        touchSeen: options?.touchSeen,
+        serverTimestamp,
       });
+      failedPayload = createPayload;
+      await setDoc(ref, createPayload);
     } else {
       const rawExisting = existingData as Record<string, unknown> | null;
       const updatePayload: Record<string, unknown> = {
@@ -644,13 +630,15 @@ export async function saveCloudUserProfile(
       if (options?.touchSeen) {
         updatePayload.lastSeenAt = serverTimestamp();
       }
+      failedPayload = updatePayload;
       await updateDoc(ref, updatePayload);
     }
   } catch (error) {
     handleFirestoreError(
       error,
       exists ? OperationType.UPDATE : OperationType.CREATE,
-      path
+      path,
+      failedPayload
     );
   }
 
