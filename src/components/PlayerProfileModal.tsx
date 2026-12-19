@@ -29,6 +29,8 @@ interface PlayerProfileModalProps {
   profile: PlayerProfile;
   coinsBalance: number;
   actorId: string;
+  cloudProfileSynced?: boolean;
+  cloudProfileError?: string | null;
   onOpenBalance: () => void;
   onEditProfile: () => void;
   onClose: () => void;
@@ -79,6 +81,8 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
   profile,
   coinsBalance,
   actorId,
+  cloudProfileSynced = true,
+  cloudProfileError = null,
   onOpenBalance,
   onEditProfile,
   onClose,
@@ -142,8 +146,9 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
     { id: 'long', label: 'Длинные' },
   ];
 
+  const statsReady = cloudProfileSynced;
   const isModeEmpty =
-    (statsTab === 'short' || statsTab === 'long') && stats.gamesPlayed === 0;
+    statsReady && (statsTab === 'short' || statsTab === 'long') && stats.gamesPlayed === 0;
 
   return (
     <div
@@ -302,6 +307,16 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
         </div>
 
         {/* Stats Grid */}
+        {!statsReady && (
+          <div
+            className="mt-3 rounded-xl border border-[#5d3a2c] bg-[#241611] px-3.5 py-2.5 text-center text-xs text-[#f1c4b2]"
+            data-testid="player-profile-stats-unavailable"
+          >
+            {cloudProfileError === 'permission-denied'
+              ? 'Профиль в облаке не загружен (permission-denied). Статистика скрыта до подтверждения доступа.'
+              : 'Загружаем сохранённый профиль из облака… Статистика появится после синхронизации.'}
+          </div>
+        )}
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           {/* Card 1: Rating */}
           <div className="rounded-xl border border-[#5f4124]/80 bg-gradient-to-br from-[#281910] to-[#160e09] p-4">
@@ -315,17 +330,19 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
               data-testid="profile-rating-value"
               className="mt-1.5 font-mono-tabular text-3xl font-bold text-[#f6d388]"
             >
-              {Math.max(0, Math.round(profile.rating))}
+              {statsReady ? Math.max(0, Math.round(profile.rating)) : '—'}
             </div>
             <div className="mt-2.5">
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#3a2618]">
                 <div
                   className={`h-full rounded-full bg-gradient-to-r transition-all duration-300 ${rankStyle.barClass}`}
-                  style={{ width: `${rank.progressPercent}%` }}
+                  style={{ width: `${statsReady ? rank.progressPercent : 0}%` }}
                 />
               </div>
               <div className="mt-1.5 text-[11px] text-[#b49d7d]">
-                {rank.nextRating !== null
+                {!statsReady
+                  ? 'Ожидание данных профиля'
+                  : rank.nextRating !== null
                   ? `До следующего ранга: ${rank.pointsToNext} (цель ${rank.nextRating})`
                   : 'Высший ранг клуба достигнут'}
               </div>
@@ -343,7 +360,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                   data-testid="profile-games-played"
                   className="font-mono-tabular text-xl font-bold text-[#faf2e4]"
                 >
-                  {stats.gamesPlayed}
+                  {statsReady ? stats.gamesPlayed : '—'}
                 </div>
                 <div className="mt-0.5 text-[10px] font-medium text-[#a99375]">
                   Сыграно
@@ -354,7 +371,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                   data-testid="profile-wins"
                   className="font-mono-tabular text-xl font-bold text-[#4ade80]"
                 >
-                  {stats.wins}
+                  {statsReady ? stats.wins : '—'}
                 </div>
                 <div className="mt-0.5 text-[10px] font-medium text-[#86efac]/80">
                   Победы
@@ -365,7 +382,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                   data-testid="profile-losses"
                   className="font-mono-tabular text-xl font-bold text-[#f87171]"
                 >
-                  {stats.losses}
+                  {statsReady ? stats.losses : '—'}
                 </div>
                 <div className="mt-0.5 text-[10px] font-medium text-[#fca5a5]/80">
                   Поражения
@@ -384,17 +401,19 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                 data-testid="profile-winrate"
                 className="font-mono-tabular text-xl font-bold text-[#faf2e4]"
               >
-                {stats.winRatePercent}%
+                {statsReady ? `${stats.winRatePercent}%` : '—'}
               </span>
             </div>
             <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full border border-[#3a2618] bg-[#241810]">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-[#b87f35] via-[#e5b869] to-[#4ade80] transition-all duration-300"
-                style={{ width: `${stats.winRatePercent}%` }}
+                style={{ width: `${statsReady ? stats.winRatePercent : 0}%` }}
               />
             </div>
             <div className="mt-2 text-[11px] text-[#a99375]">
-              {stats.gamesPlayed > 0
+              {!statsReady
+                ? 'Статистика появится после загрузки профиля'
+                : stats.gamesPlayed > 0
                 ? `${stats.wins} побед из ${stats.gamesPlayed} матчей`
                 : 'Сыграйте онлайн-матч для расчёта процента побед'}
             </div>
@@ -413,14 +432,14 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                 data-testid="profile-best-streak"
                 className="font-mono-tabular text-3xl font-bold text-[#f5d080]"
               >
-                {stats.bestWinStreak}
+                {statsReady ? stats.bestWinStreak : '—'}
               </span>
               <span className="text-xs text-[#b49d7d]">подряд</span>
             </div>
             <div className="mt-2 text-[11px] text-[#a99375]">
               Текущая серия:{' '}
               <span className="font-mono-tabular font-semibold text-[#f3ead8]">
-                {stats.currentWinStreak}
+                {statsReady ? stats.currentWinStreak : '—'}
               </span>
             </div>
           </div>

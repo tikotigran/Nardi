@@ -8,7 +8,7 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import { OperationType, db, handleFirestoreError } from '../firebase';
+import { OperationType, auth, db, handleFirestoreError } from '../firebase';
 import {
   AppLanguage,
   GameMode,
@@ -22,6 +22,7 @@ import {
   PRESET_AVATARS,
   buildUserProfileCreateDoc,
   createDefaultProfile,
+  resolveAuthUserCreateIdentity,
 } from './profileService';
 import {
   DEFAULT_PLAYER_RATING,
@@ -129,28 +130,44 @@ function sanitizeUserPayload(uid: string, profile: PlayerProfile): FirestoreUser
   };
 }
 
+export function isPermissionDeniedError(error: unknown): boolean {
+  if (!error) return false;
+  if (typeof error === 'object' && 'code' in error) {
+    const code = String((error as { code?: unknown }).code).toLowerCase();
+    if (code.includes('permission-denied') || code.includes('permission_denied')) {
+      return true;
+    }
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  const lower = message.toLowerCase();
+  return lower.includes('permission-denied') || lower.includes('permission_denied');
+}
+
 export function buildDefaultProfileFromGoogleUser(
   user: User,
   fallback?: PlayerProfile
 ): PlayerProfile {
-  const base = fallback ?? createDefaultProfile();
+  const canUseFallback = Boolean(fallback && fallback.id === user.uid);
+  const base = canUseFallback && fallback ? fallback : createDefaultProfile();
   const displayName = user.displayName?.trim() || '';
   const emailName = user.email ? user.email.split('@')[0]?.trim() ?? '' : '';
   const resolvedName =
     displayName.slice(0, 24) ||
     emailName.slice(0, 24) ||
-    (base.name && base.name !== 'Игрок' ? base.name : 'Игрок');
+    (canUseFallback && base.name && base.name !== 'Игрок' ? base.name : 'Игрок');
 
   const photoUrl = user.photoURL?.trim() ?? '';
   const resolvedAvatar: PlayerAvatar =
     photoUrl.startsWith('https://') && photoUrl.length <= 2048
       ? { type: 'custom', dataUrl: photoUrl }
-      : base.avatar;
+      : canUseFallback
+      ? base.avatar
+      : { type: 'preset', id: 'crown' };
 
   return {
     ...base,
     id: user.uid,
-    email: user.email?.trim() || base.email,
+    email: user.email?.trim() || '',
     name: resolvedName,
     avatar: resolvedAvatar,
     telegramId: null,
@@ -170,9 +187,23 @@ export function buildDefaultProfileFromTelegramUser(
 ): PlayerProfile {
   const seeded = buildTelegramProfileSeed(tgUser, fallback);
   const stableId = tgUser ? getTelegramActorId(tgUser.id) : user.uid;
+  const fallbackName =
+    seeded.name && seeded.name !== 'Игрок'
+      ? seeded.name
+      : user.displayName?.trim().slice(0, 24) || 'Игрок';
+  const photoUrl = user.photoURL?.trim() ?? '';
+  const resolvedAvatar: PlayerAvatar =
+    seeded.avatar.type === 'custom'
+      ? seeded.avatar
+      : photoUrl.startsWith('https://') && photoUrl.length <= 2048
+      ? { type: 'custom', dataUrl: photoUrl }
+      : seeded.avatar;
   return {
-    ...buildDefaultProfileFromGoogleUser(user, seeded),
+    ...seeded,
     id: stableId,
+    name: fallbackName,
+    avatar: resolvedAvatar,
+    email: user.email?.trim() || '',
     telegramId: tgUser?.id ?? seeded.telegramId ?? null,
     authUid: user.uid,
     username: tgUser?.username ?? seeded.username ?? '',
@@ -548,13 +579,19 @@ export async function saveCloudUserProfile(
   let failedPayload: Record<string, unknown> | undefined;
   try {
     if (!exists) {
+      const authIdentity = resolveAuthUserCreateIdentity({
+        targetUid: uid,
+        isTelegramProfile: isTgProfile,
+        fallbackEmail: cleanEmail,
+        authCurrentUser: auth.currentUser,
+      });
       const createPayload = buildUserProfileCreateDoc({
-        uid,
+        uid: authIdentity.uid,
         name: payload.name,
         country: payload.country,
         preferredLanguage: resolvedLanguage,
         avatar: payload.avatar,
-        email: cleanEmail,
+        email: authIdentity.email,
         provider: cleanProvider,
         isTelegramProfile: isTgProfile,
         telegramId: cleanTelegramId,
@@ -655,7 +692,9 @@ export async function saveCloudUserProfile(
     ...profile,
     id: uid,
     email:
-      cleanEmail ||
+      (!isTgProfile && auth.currentUser && auth.currentUser.uid === uid
+        ? (auth.currentUser.email ?? '').trim()
+        : cleanEmail) ||
       (typeof existingData?.email === 'string'
         ? existingData.email
         : isTgProfile

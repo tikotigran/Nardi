@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { buildUserProfileCreateDoc } from './profileService';
+import {
+  buildUserProfileCreateDoc,
+  clearPlayerProfile,
+  resolveAuthUserCreateIdentity,
+  shouldDiscardCachedProfileForAuthUid,
+} from './profileService';
 
 const SERVER_TS = { __serverTimestamp: true } as const;
 
@@ -138,4 +143,87 @@ test('Telegram create payload keeps required authUid and telegram metadata', () 
   assert.equal(doc.initial1000GrantedAt, SERVER_TS);
   assert.equal(doc.createdAt, SERVER_TS);
   assert.equal(doc.updatedAt, SERVER_TS);
+});
+
+test('shouldDiscardCachedProfileForAuthUid discards stale profile when Google auth uid changes', () => {
+  assert.equal(
+    shouldDiscardCachedProfileForAuthUid(
+      { id: 'tikjan_uid_123' },
+      'victoria_uid_456',
+      false
+    ),
+    true
+  );
+  assert.equal(
+    shouldDiscardCachedProfileForAuthUid(
+      { id: 'victoria_uid_456' },
+      'victoria_uid_456',
+      false
+    ),
+    false
+  );
+  assert.equal(
+    shouldDiscardCachedProfileForAuthUid(
+      { id: 'tg_12345' },
+      'anon_auth_uid',
+      true
+    ),
+    false
+  );
+  assert.equal(
+    shouldDiscardCachedProfileForAuthUid(null, 'victoria_uid_456', false),
+    true
+  );
+});
+
+test('resolveAuthUserCreateIdentity enforces exact Firebase Auth uid and email on non-Telegram create', () => {
+  const identity = resolveAuthUserCreateIdentity({
+    targetUid: 'victoria_uid_456',
+    isTelegramProfile: false,
+    fallbackEmail: 'stale-tikjan@gmail.com',
+    authCurrentUser: {
+      uid: 'victoria_uid_456',
+      email: 'victoria.leroy456@gmail.com',
+    },
+  });
+  assert.deepEqual(identity, {
+    uid: 'victoria_uid_456',
+    email: 'victoria.leroy456@gmail.com',
+  });
+
+  assert.throws(
+    () =>
+      resolveAuthUserCreateIdentity({
+        targetUid: 'tikjan_uid_123',
+        isTelegramProfile: false,
+        fallbackEmail: 'stale-tikjan@gmail.com',
+        authCurrentUser: {
+          uid: 'victoria_uid_456',
+          email: 'victoria.leroy456@gmail.com',
+        },
+      }),
+    /Auth UID mismatch/
+  );
+});
+
+test('clearPlayerProfile removes cached profile key from localStorage', () => {
+  const store = new Map<string, string>([
+    ['narde_player_profile_v1', JSON.stringify({ id: 'tikjan_uid_123', name: 'TikJan' })],
+  ]);
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      removeItem: (key: string) => store.delete(key),
+    },
+  };
+  try {
+    clearPlayerProfile();
+    assert.equal(store.has('narde_player_profile_v1'), false);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
 });

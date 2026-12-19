@@ -1037,17 +1037,24 @@ async function ensureProfileAndWalletReadyForClaim(
         email: options?.email ?? null,
       });
     } else if (initialPlan.needsCreate) {
-      const baseProfile = options?.fallbackProfile ?? createDefaultProfile();
+      const candidateFallback =
+        options?.fallbackProfile && options.fallbackProfile.id === uid
+          ? options.fallbackProfile
+          : createDefaultProfile();
+      const authEmail =
+        !isTgActor && auth.currentUser && auth.currentUser.uid === uid
+          ? auth.currentUser.email ?? ''
+          : options?.email ?? null;
       await saveCloudUserProfile(
         uid,
         {
-          ...baseProfile,
+          ...candidateFallback,
           id: uid,
-          ...(isTgActor ? { authUid: activeAuthUid, provider: 'telegram' } : {}),
+          ...(isTgActor ? { authUid: activeAuthUid, provider: 'telegram' } : { email: authEmail ?? '' }),
         },
         {
-          email: options?.email ?? baseProfile.email ?? null,
-          ...(isTgActor ? { authUid: activeAuthUid, provider: 'telegram', touchSeen: true } : {}),
+          email: authEmail,
+          ...(isTgActor ? { authUid: activeAuthUid, provider: 'telegram', touchSeen: true } : { provider: 'google' }),
           touchLogin: true,
           knownExists: false,
         }

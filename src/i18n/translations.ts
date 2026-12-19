@@ -133,6 +133,12 @@ export const TRANSLATIONS = {
     accountLoginGoogleShort: 'Войти (Google)',
     accountStatsTitle: 'Статистика игр',
     accountWinrate: 'Винрейт {{pct}}%',
+    accountProfileSyncingShort: 'Синхронизация…',
+    accountProfileAccessDeniedShort: 'Нет доступа к профилю',
+    accountStatsUnavailablePermission:
+      'Профиль в облаке не загружен (permission-denied). Статистика скрыта до подтверждения доступа к users/{uid}.',
+    accountStatsUnavailableLoading:
+      'Загружаем сохранённый профиль из облака… Статистика появится после синхронизации.',
     statMatches: 'Матчей',
     statWins: 'Побед',
     statLosses: 'Поражений',
@@ -155,6 +161,8 @@ export const TRANSLATIONS = {
     accountBackToGame: 'Назад к игре',
     accountSaveChanges: 'Сохранить изменения',
     accountSavedCloud: 'Изменения сохранены в вашем облачном аккаунте.',
+    accountSavedPendingCloud:
+      'Изменения отправлены на синхронизацию с облачным профилем.',
     accountSavedLocal: 'Локальный профиль обновлён.',
     profileModalTitle: 'Профиль игрока',
     profileModalCountryOptional: 'Страна / Город (необяз.)',
@@ -619,6 +627,12 @@ export const TRANSLATIONS = {
     accountLoginGoogleShort: 'Մուտք (Google)',
     accountStatsTitle: 'Խաղերի վիճակագրություն',
     accountWinrate: 'Հաղթանակներ {{pct}}%',
+    accountProfileSyncingShort: 'Համաժամացում…',
+    accountProfileAccessDeniedShort: 'Մուտքն արգելված է',
+    accountStatsUnavailablePermission:
+      'Ամպային պրոֆիլը չի բեռնվել (permission-denied)։ Վիճակագրությունը թաքցված է մինչև users/{uid} հասանելիությունը։',
+    accountStatsUnavailableLoading:
+      'Բեռնում ենք պահպանված պրոֆիլը ամպից… Վիճակագրությունը կցուցադրվի համաժամացումից հետո։',
     statMatches: 'Խաղեր',
     statWins: 'Հաղթանակ',
     statLosses: 'Պարտություն',
@@ -640,6 +654,8 @@ export const TRANSLATIONS = {
     accountBackToGame: 'Վերադառնալ խաղին',
     accountSaveChanges: 'Պահպանել փոփոխությունները',
     accountSavedCloud: 'Փոփոխությունները պահպանվեցին ամպային հաշվում։',
+    accountSavedPendingCloud:
+      'Փոփոխությունները ուղարկվել են ամպային պրոֆիլի հետ համաժամացման։',
     accountSavedLocal: 'Տեղական պրոֆիլը թարմացվեց։',
     profileModalTitle: 'Խաղացողի պրոֆիլ',
     profileModalCountryOptional: 'Երկիր / Քաղաք (ոչ պարտադիր)',
@@ -1102,6 +1118,12 @@ export const TRANSLATIONS = {
     accountLoginGoogleShort: 'Connexion (Google)',
     accountStatsTitle: 'Statistiques de jeu',
     accountWinrate: 'Victoires {{pct}}%',
+    accountProfileSyncingShort: 'Synchronisation…',
+    accountProfileAccessDeniedShort: 'Accès refusé',
+    accountStatsUnavailablePermission:
+      'Le profil cloud n’a pas pu être chargé (permission-denied). Statistiques masquées jusqu’à l’accès à users/{uid}.',
+    accountStatsUnavailableLoading:
+      'Chargement du profil enregistré depuis le cloud… Les statistiques apparaîtront après synchronisation.',
     statMatches: 'Matchs',
     statWins: 'Gagnés',
     statLosses: 'Perdus',
@@ -1123,6 +1145,8 @@ export const TRANSLATIONS = {
     accountBackToGame: 'Retour au jeu',
     accountSaveChanges: 'Enregistrer',
     accountSavedCloud: 'Modifications enregistrées dans votre compte cloud.',
+    accountSavedPendingCloud:
+      'Modifications envoyées pour synchronisation avec le profil cloud.',
     accountSavedLocal: 'Profil local mis à jour.',
     profileModalTitle: 'Profil du joueur',
     profileModalCountryOptional: 'Pays / Ville (optionnel)',
@@ -1585,6 +1609,12 @@ export const TRANSLATIONS = {
     accountLoginGoogleShort: 'Sign In (Google)',
     accountStatsTitle: 'Match Statistics',
     accountWinrate: 'Winrate {{pct}}%',
+    accountProfileSyncingShort: 'Syncing…',
+    accountProfileAccessDeniedShort: 'Profile access denied',
+    accountStatsUnavailablePermission:
+      'Cloud profile could not be loaded (permission-denied). Stats are hidden until users/{uid} access succeeds.',
+    accountStatsUnavailableLoading:
+      'Loading your saved cloud profile… Stats will appear once synced.',
     statMatches: 'Matches',
     statWins: 'Wins',
     statLosses: 'Losses',
@@ -1606,6 +1636,8 @@ export const TRANSLATIONS = {
     accountBackToGame: 'Back to Game',
     accountSaveChanges: 'Save Changes',
     accountSavedCloud: 'Changes saved to your cloud account.',
+    accountSavedPendingCloud:
+      'Changes queued for sync with your cloud profile.',
     accountSavedLocal: 'Local profile updated.',
     profileModalTitle: 'Player Profile',
     profileModalCountryOptional: 'Country / City (optional)',

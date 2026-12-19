@@ -176,6 +176,50 @@ function isValidAvatar(avatar: unknown): avatar is PlayerAvatar {
   return false;
 }
 
+export function clearPlayerProfile(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.removeItem(PROFILE_STORAGE_KEY);
+  } catch {
+    // Ignore storage removal errors gracefully
+  }
+}
+
+export function shouldDiscardCachedProfileForAuthUid(
+  cachedProfile: Pick<PlayerProfile, 'id'> | null | undefined,
+  authUid: string | null | undefined,
+  isTelegramProfile = false
+): boolean {
+  if (isTelegramProfile) return false;
+  if (!authUid) return false;
+  if (!cachedProfile?.id) return true;
+  return cachedProfile.id !== authUid;
+}
+
+export function resolveAuthUserCreateIdentity(params: {
+  targetUid: string;
+  isTelegramProfile: boolean;
+  fallbackEmail?: string | null;
+  authCurrentUser?: { uid: string; email?: string | null } | null;
+}): { uid: string; email: string } {
+  const { targetUid, isTelegramProfile, fallbackEmail, authCurrentUser } = params;
+  if (!isTelegramProfile && authCurrentUser) {
+    if (authCurrentUser.uid !== targetUid) {
+      throw new Error(
+        `Auth UID mismatch on profile create: target=${targetUid}, auth=${authCurrentUser.uid}`
+      );
+    }
+    return {
+      uid: authCurrentUser.uid,
+      email: (authCurrentUser.email ?? '').trim().slice(0, 128),
+    };
+  }
+  return {
+    uid: targetUid,
+    email: (fallbackEmail ?? '').trim().slice(0, 128),
+  };
+}
+
 export function savePlayerProfile(profile: PlayerProfile): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {

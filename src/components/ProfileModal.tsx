@@ -12,6 +12,8 @@ import { LanguageSwitcher } from './LanguageSwitcher';
 interface ProfileModalProps {
   open: boolean;
   profile: PlayerProfile;
+  cloudProfileSynced?: boolean;
+  cloudProfileError?: string | null;
   onLanguageChange?: (lang: AppLanguage) => void;
   onSave: (updated: PlayerProfile) => void;
   onClose: () => void;
@@ -20,6 +22,8 @@ interface ProfileModalProps {
 export const ProfileModal: React.FC<ProfileModalProps> = ({
   open,
   profile,
+  cloudProfileSynced = true,
+  cloudProfileError = null,
   onLanguageChange,
   onSave,
   onClose,
@@ -118,7 +122,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 {name.trim() || t('playerDefaultName')}
               </div>
               <div className="text-xs text-[#bfa98a] mt-0.5 tabular-nums">
-                {t('accountRatingBadge', { rating: profile.rating })}
+                {t('accountRatingBadge', {
+                  rating: cloudProfileSynced ? profile.rating : '—',
+                })}
               </div>
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
                 <input
@@ -244,13 +250,22 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
           {/* Player Statistics */}
           <div className="rounded-xl border border-[#3a2618] bg-[#160f0a] p-3.5">
-            <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-2.5">
-              {t('profileModalStatsTitle')}
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <div className="text-xs font-semibold tracking-wider text-[#b99f7d]">
+                {t('profileModalStatsTitle')}
+              </div>
+              {!cloudProfileSynced && (
+                <span className="text-[11px] font-medium text-[#fca5a5]">
+                  {cloudProfileError === 'permission-denied'
+                    ? t('accountProfileAccessDeniedShort')
+                    : t('accountProfileSyncingShort')}
+                </span>
+              )}
             </div>
             <div className="grid grid-cols-4 gap-2 text-center">
               <div>
                 <div className="font-mono-tabular text-lg font-bold text-[#faf2e4]">
-                  {profile.stats.matchesPlayed}
+                  {cloudProfileSynced ? profile.stats.matchesPlayed : '—'}
                 </div>
                 <div className="text-[11px] text-[#9f8669]">
                   {t('statMatches')}
@@ -258,19 +273,19 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               </div>
               <div>
                 <div className="font-mono-tabular text-lg font-bold text-[#4ade80]">
-                  {profile.stats.wins}
+                  {cloudProfileSynced ? profile.stats.wins : '—'}
                 </div>
                 <div className="text-[11px] text-[#9f8669]">{t('statWins')}</div>
               </div>
               <div>
                 <div className="font-mono-tabular text-lg font-bold text-[#e5b869]">
-                  {profile.stats.marsWins}
+                  {cloudProfileSynced ? profile.stats.marsWins : '—'}
                 </div>
                 <div className="text-[11px] text-[#9f8669]">{t('statMars')}</div>
               </div>
               <div>
                 <div className="font-mono-tabular text-lg font-bold text-[#faf2e4]">
-                  {profile.stats.currentStreak}
+                  {cloudProfileSynced ? profile.stats.currentStreak : '—'}
                 </div>
                 <div className="text-[11px] text-[#9f8669]">
                   {t('statStreak')}

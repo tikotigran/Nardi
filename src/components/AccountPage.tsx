@@ -89,6 +89,8 @@ interface AccountPageProps {
   initialTab?: 'profile' | 'wallet';
   authUser: User | null;
   authError: string | null;
+  cloudProfileSynced?: boolean;
+  cloudProfileError?: string | null;
   isAdmin?: boolean;
   busy: boolean;
   onBack: () => void;
@@ -116,6 +118,8 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   initialTab = 'profile',
   authUser,
   authError,
+  cloudProfileSynced = true,
+  cloudProfileError = null,
   isAdmin = false,
   busy,
   onBack,
@@ -156,9 +160,17 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       avatar: profile.avatar,
       preferredLanguage: language,
     });
-    setSaveNotice(authUser ? t('accountSavedCloud') : t('accountSavedLocal'));
+    setSaveNotice(
+      authUser
+        ? cloudProfileSynced
+          ? t('accountSavedCloud')
+          : t('accountSavedPendingCloud')
+        : t('accountSavedLocal')
+    );
     window.setTimeout(() => setSaveNotice(null), 2600);
   };
+
+  const statsReady = !authUser || cloudProfileSynced;
 
   const accountIdentifier = authUser
     ? authUser.email || (tgUser ? `Telegram ID: ${tgUser.id}` : null)
@@ -335,7 +347,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     )}
                     <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#261910] border border-[#4c3422] text-[11px] font-semibold text-[#e5b869] font-mono-tabular">
                       <Trophy className="w-3 h-3" />
-                      <span>{t('accountRatingBadge', { rating: profile.rating })}</span>
+                      <span>
+                        {t('accountRatingBadge', {
+                          rating: statsReady ? profile.rating : '—',
+                        })}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -395,20 +411,48 @@ export const AccountPage: React.FC<AccountPageProps> = ({
               </section>
 
               {/* Full Statistics Card */}
-              <section className="rounded-xl border border-[#4a311e] bg-[#1a110b]/95 p-3.5 space-y-2.5 shadow-xl">
-                <div className="flex items-center justify-between">
+              <section
+                className="rounded-xl border border-[#4a311e] bg-[#1a110b]/95 p-3.5 space-y-2.5 shadow-xl"
+                data-testid="account-stats-card"
+              >
+                <div className="flex items-center justify-between gap-2">
                   <h2 className="text-xs sm:text-sm font-bold text-[#faf2e4] tracking-wide">
                     {t('accountStatsTitle')}
                   </h2>
-                  <span className="text-[11px] font-mono-tabular text-[#d4a359]">
-                    {t('accountWinrate', { pct: winRate })}
-                  </span>
+                  {statsReady ? (
+                    <span
+                      className="text-[11px] font-mono-tabular text-[#d4a359]"
+                      data-testid="account-winrate-badge"
+                    >
+                      {t('accountWinrate', { pct: winRate })}
+                    </span>
+                  ) : (
+                    <span
+                      className="text-[11px] font-medium text-[#fca5a5]"
+                      data-testid="account-stats-status-badge"
+                    >
+                      {cloudProfileError === 'permission-denied'
+                        ? t('accountProfileAccessDeniedShort')
+                        : t('accountProfileSyncingShort')}
+                    </span>
+                  )}
                 </div>
+
+                {!statsReady && (
+                  <p
+                    className="rounded-lg border border-[#5d3a2c] bg-[#241611] px-2.5 py-2 text-[11px] leading-snug text-[#f1c4b2]"
+                    data-testid="account-stats-unavailable-notice"
+                  >
+                    {cloudProfileError === 'permission-denied'
+                      ? t('accountStatsUnavailablePermission')
+                      : t('accountStatsUnavailableLoading')}
+                  </p>
+                )}
 
                 <div className="grid grid-cols-3 gap-2">
                   <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
                     <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#faf2e4] leading-tight">
-                      {profile.stats.matchesPlayed}
+                      {statsReady ? profile.stats.matchesPlayed : '—'}
                     </div>
                     <div className="text-[10px] text-[#9f8669] mt-0.5 truncate">
                       {t('statMatches')}
@@ -416,7 +460,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   </div>
                   <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
                     <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#4ade80] leading-tight">
-                      {profile.stats.wins}
+                      {statsReady ? profile.stats.wins : '—'}
                     </div>
                     <div className="text-[10px] text-[#9f8669] mt-0.5 truncate">
                       {t('statWins')}
@@ -424,7 +468,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   </div>
                   <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
                     <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#f87171] leading-tight">
-                      {profile.stats.losses}
+                      {statsReady ? profile.stats.losses : '—'}
                     </div>
                     <div className="text-[10px] text-[#9f8669] mt-0.5 truncate">
                       {t('statLosses')}
@@ -432,7 +476,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   </div>
                   <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
                     <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#e5b869] leading-tight">
-                      {profile.stats.marsWins}
+                      {statsReady ? profile.stats.marsWins : '—'}
                     </div>
                     <div className="text-[10px] text-[#9f8669] mt-0.5 flex items-center justify-center gap-0.5 truncate">
                       <Award className="w-2.5 h-2.5 shrink-0" />
@@ -441,7 +485,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   </div>
                   <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
                     <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#faf2e4] leading-tight">
-                      {profile.stats.currentStreak}
+                      {statsReady ? profile.stats.currentStreak : '—'}
                     </div>
                     <div className="text-[10px] text-[#9f8669] mt-0.5 truncate">
                       {t('statStreak')}
@@ -449,7 +493,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   </div>
                   <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
                     <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#e5b869] leading-tight">
-                      {profile.stats.bestStreak}
+                      {statsReady ? profile.stats.bestStreak : '—'}
                     </div>
                     <div className="text-[10px] text-[#9f8669] mt-0.5 flex items-center justify-center gap-0.5 truncate">
                       <Flame className="w-2.5 h-2.5 shrink-0" />

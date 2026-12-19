@@ -29,6 +29,7 @@ import { RegistrationModal } from './components/RegistrationModal';
 import { RulesModal } from './components/RulesModal';
 import { WaitingOpponentOverlay } from './components/WaitingOpponentOverlay';
 import {
+  auth,
   signInWithGoogle,
   signInWithTelegramMiniApp,
   signOutFirebase,
@@ -117,14 +118,18 @@ import {
   normalizeRoomCode,
 } from './services/onlineRoomService';
 import {
+  clearPlayerProfile,
+  createDefaultProfile,
   loadPlayerProfile,
   recordMatchOutcome,
   savePlayerProfile,
+  shouldDiscardCachedProfileForAuthUid,
 } from './services/profileService';
 import {
   buildDefaultProfileFromGoogleUser,
   buildDefaultProfileFromTelegramUser,
   fetchCloudUserProfile,
+  isPermissionDeniedError,
   linkTelegramCloudSession,
   recordOnlineMatchOutcomeInFirestore,
   saveCloudUserProfile,
@@ -226,6 +231,7 @@ export default function App() {
   );
   const [cloudProfileLoaded, setCloudProfileLoaded] = useState(false);
   const [cloudProfileSynced, setCloudProfileSynced] = useState(false);
+  const [cloudProfileError, setCloudProfileError] = useState<string | null>(null);
   const [regBusy, setRegBusy] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [economyConfig, setEconomyConfig] = useState<EconomyConfigDoc>(
@@ -349,6 +355,7 @@ export default function App() {
   const isSigningInRef = useRef(false);
   const manualTelegramSignOutRef = useRef(false);
   const telegramAutoAuthStartedRef = useRef(false);
+  const lastAuthUidRef = useRef<string | null>(null);
   const closedStaleTablesRef = useRef<Set<string>>(new Set());
 
   roomRef.current = room;
@@ -611,6 +618,30 @@ export default function App() {
     }
   }, [firebaseEnabled, syncProfileLanguage]);
 
+  const resetLocalProfileStateForAuth = useCallback(
+    (nextUser: User | null) => {
+      clearPlayerProfile();
+      didPromptDailyBonusForRef.current = null;
+      const tgUser =
+        nextUser && isTelegramMiniApp() ? getTelegramUserContext() : null;
+      const freshProfile: PlayerProfile = !nextUser
+        ? createDefaultProfile()
+        : nextUser.isAnonymous && tgUser
+        ? buildDefaultProfileFromTelegramUser(nextUser, tgUser)
+        : buildDefaultProfileFromGoogleUser(nextUser);
+      profileRef.current = freshProfile;
+      setProfile(freshProfile);
+      setRoom((prev) =>
+        prev.opponent === 'online' ? prev : syncProfileToRoom(prev, freshProfile)
+      );
+      setWallet(createInitialWalletDoc(getSessionActorId(nextUser)));
+      setWalletTxs([]);
+      setDepositRequests([]);
+      setPayoutRequests([]);
+    },
+    []
+  );
+
   // Subscribe to Firebase Auth state & auto-provision / sync cloud user profile
   useEffect(() => {
     let active = true;
@@ -624,11 +655,21 @@ export default function App() {
     const unsub = subscribeToAuth((user) => {
       if (!active) return;
       window.clearTimeout(fallbackTimer);
+
+      const prevUid = lastAuthUidRef.current;
+      const nextUid = user?.uid ?? null;
+      const uidChanged = prevUid !== nextUid;
+      lastAuthUidRef.current = nextUid;
+
       setAuthUser(user);
 
       if (!user) {
+        if (prevUid !== null || Boolean(profileRef.current.email)) {
+          resetLocalProfileStateForAuth(null);
+        }
         setIsAdmin(false);
         setCloudProfileSynced(false);
+        setCloudProfileError(null);
         if (screenRef.current === 'admin') {
           setScreen('lobby');
         }
@@ -648,12 +689,28 @@ export default function App() {
 
       setAuthLoading(false);
 
+      const tgUserOnAuth = isTelegramMiniApp() ? getTelegramUserContext() : null;
+      const shouldUseStableTgId = Boolean(user.isAnonymous && tgUserOnAuth);
+
+      // Immediately clear stale local profile cache (e.g. previous account's name/stats)
+      // when auth.currentUser.uid changes or doesn't match the cached profile.
+      if (
+        (prevUid !== null && uidChanged) ||
+        shouldDiscardCachedProfileForAuthUid(
+          profileRef.current,
+          user.uid,
+          shouldUseStableTgId
+        )
+      ) {
+        resetLocalProfileStateForAuth(user);
+      }
+
       void checkUserIsAdmin(user)
         .then((flag) => {
-          if (active) setIsAdmin(flag);
+          if (active && auth.currentUser?.uid === user.uid) setIsAdmin(flag);
         })
         .catch(() => {
-          if (active) setIsAdmin(false);
+          if (active && auth.currentUser?.uid === user.uid) setIsAdmin(false);
         });
 
       // If explicit sign-in/register call is running, it handles cloud profile fetch/creation
@@ -663,8 +720,7 @@ export default function App() {
 
       setCloudProfileLoaded(false);
       setCloudProfileSynced(false);
-      const tgUserOnAuth = isTelegramMiniApp() ? getTelegramUserContext() : null;
-      const shouldUseStableTgId = Boolean(user.isAnonymous && tgUserOnAuth);
+      setCloudProfileError(null);
       const profileSyncPromise = shouldUseStableTgId && tgUserOnAuth
         ? linkTelegramCloudSession({
             profileId: getTelegramActorId(tgUserOnAuth.id),
@@ -674,6 +730,9 @@ export default function App() {
             email: user.email,
           })
         : fetchCloudUserProfile(user.uid).then(async (cloudProfile) => {
+            if (!active || auth.currentUser?.uid !== user.uid) {
+              return null;
+            }
             if (cloudProfile) {
               void saveCloudUserProfile(user.uid, cloudProfile, {
                 email: user.email,
@@ -681,12 +740,12 @@ export default function App() {
               }).catch(() => {});
               return cloudProfile;
             }
-            const autoProfile = isTelegramMiniApp()
-              ? buildDefaultProfileFromTelegramUser(user, tgUserOnAuth, profileRef.current)
-              : buildDefaultProfileFromGoogleUser(user, profileRef.current);
+            const autoProfile = shouldUseStableTgId
+              ? buildDefaultProfileFromTelegramUser(user, tgUserOnAuth)
+              : buildDefaultProfileFromGoogleUser(user);
             return saveCloudUserProfile(user.uid, autoProfile, {
               email: user.email,
-              provider: isTelegramMiniApp() ? 'telegram' : 'google',
+              provider: shouldUseStableTgId ? 'telegram' : 'google',
               touchLogin: true,
               knownExists: false,
             });
@@ -694,20 +753,27 @@ export default function App() {
 
       void profileSyncPromise
         .then((syncedProfile) => {
-          if (!active) return;
+          if (!active || !syncedProfile || auth.currentUser?.uid !== user.uid) {
+            return;
+          }
           savePlayerProfile(syncedProfile);
           if (tgUserOnAuth) saveTelegramLocalProfile(tgUserOnAuth.id, syncedProfile);
+          profileRef.current = syncedProfile;
           setProfile(syncedProfile);
           syncProfileLanguage(syncedProfile.preferredLanguage);
+          setCloudProfileError(null);
           setCloudProfileSynced(true);
         })
         .catch((err) => {
-          if (!active) return;
+          if (!active || auth.currentUser?.uid !== user.uid) return;
           setCloudProfileSynced(false);
+          setCloudProfileError(
+            isPermissionDeniedError(err) ? 'permission-denied' : 'sync-error'
+          );
           console.error('Failed to sync user profile:', err);
         })
         .finally(() => {
-          if (active) {
+          if (active && auth.currentUser?.uid === user.uid) {
             setCloudProfileLoaded(true);
           }
         });
@@ -717,7 +783,7 @@ export default function App() {
       window.clearTimeout(fallbackTimer);
       unsub();
     };
-  }, [authenticateInTelegramMiniApp, syncProfileLanguage]);
+  }, [authenticateInTelegramMiniApp, resetLocalProfileStateForAuth, syncProfileLanguage]);
 
   // Subscribe to global platform economy config (rake %, initial bonus, faucet)
   useEffect(() => {
@@ -738,7 +804,7 @@ export default function App() {
   // Initialize & subscribe to player's coin wallet and ledger
   useEffect(() => {
     if (authLoading) return;
-    if (lobbyTransport === 'firebase' && !cloudProfileLoaded) return;
+    if (lobbyTransport === 'firebase' && (!cloudProfileLoaded || !cloudProfileSynced)) return;
     let active = true;
     void ensureWalletInitialized(lobbyTransport, currentActorId, economyConfig)
       .then((docData) => {
@@ -812,7 +878,7 @@ export default function App() {
       unsubDeposits();
       unsubPayouts();
     };
-  }, [authLoading, cloudProfileLoaded, currentActorId, economyConfig, lobbyTransport]);
+  }, [authLoading, cloudProfileLoaded, cloudProfileSynced, currentActorId, economyConfig, lobbyTransport]);
 
   // Subscribe to open lobby tables when viewing the lobby screen
   useEffect(() => {
@@ -1449,10 +1515,14 @@ export default function App() {
     }
 
     setAuthError(null);
+    setCloudProfileError(null);
     setRegBusy(true);
     isSigningInRef.current = true;
     try {
       const user = await signInWithGoogle();
+      lastAuthUidRef.current = user.uid;
+      resetLocalProfileStateForAuth(user);
+      setCloudProfileSynced(false);
       const [existingCloud, adminFlag] = await Promise.all([
         fetchCloudUserProfile(user.uid),
         checkUserIsAdmin(user).catch(() => false),
@@ -1460,6 +1530,7 @@ export default function App() {
       setIsAdmin(adminFlag);
       if (existingCloud) {
         savePlayerProfile(existingCloud);
+        profileRef.current = existingCloud;
         setProfile(existingCloud);
         syncProfileLanguage(existingCloud.preferredLanguage);
         void saveCloudUserProfile(user.uid, existingCloud, {
@@ -1467,10 +1538,7 @@ export default function App() {
           touchLogin: true,
         }).catch(() => {});
       } else {
-        const autoProfile = buildDefaultProfileFromGoogleUser(
-          user,
-          profileRef.current
-        );
+        const autoProfile = buildDefaultProfileFromGoogleUser(user);
         const saved = await saveCloudUserProfile(user.uid, autoProfile, {
           email: user.email,
           provider: 'google',
@@ -1478,13 +1546,19 @@ export default function App() {
           knownExists: false,
         });
         savePlayerProfile(saved);
+        profileRef.current = saved;
         setProfile(saved);
         syncProfileLanguage(saved.preferredLanguage);
       }
+      setCloudProfileError(null);
       setCloudProfileSynced(true);
       setCloudProfileLoaded(true);
       setGuestEntered(false);
     } catch (err) {
+      setCloudProfileSynced(false);
+      setCloudProfileError(
+        isPermissionDeniedError(err) ? 'permission-denied' : 'sync-error'
+      );
       setAuthError(
         err instanceof Error
           ? err.message
@@ -1496,7 +1570,7 @@ export default function App() {
       isSigningInRef.current = false;
       setRegBusy(false);
     }
-  }, [authenticateInTelegramMiniApp, syncProfileLanguage]);
+  }, [authenticateInTelegramMiniApp, resetLocalProfileStateForAuth, syncProfileLanguage]);
 
   const handleSignInGoogle = useCallback(async () => {
     await authenticateWithGoogle(false);
@@ -1555,12 +1629,16 @@ export default function App() {
     if (isTelegramMiniApp()) {
       manualTelegramSignOutRef.current = true;
     }
+    lastAuthUidRef.current = null;
+    resetLocalProfileStateForAuth(null);
+    setCloudProfileSynced(false);
+    setCloudProfileError(null);
     setOnlineError(null);
     setIsAdmin(false);
     setGuestEntered(false);
     setScreen('lobby');
     await signOutFirebase();
-  }, [detachOnlineRoom]);
+  }, [detachOnlineRoom, resetLocalProfileStateForAuth]);
 
   const handleRefreshLobbyTables = useCallback(async () => {
     setLobbyLoading(true);
@@ -2182,22 +2260,50 @@ export default function App() {
 
   const handleSaveProfile = useCallback(
     (updated: PlayerProfile) => {
-      savePlayerProfile(updated);
+      const targetId =
+        authUser && !isTelegramActorId(currentActorId) ? authUser.uid : currentActorId;
+      const normalized: PlayerProfile = {
+        ...updated,
+        id: targetId,
+        email:
+          authUser && !isTelegramActorId(currentActorId)
+            ? authUser.email?.trim() || ''
+            : updated.email,
+      };
+      if (!authUser || cloudProfileSynced) {
+        savePlayerProfile(normalized);
+      }
       const tgUser = getTelegramUserContext();
-      if (tgUser) saveTelegramLocalProfile(tgUser.id, updated);
-      setProfile(updated);
-      setRoom((prev) => syncProfileToRoom(prev, updated));
+      if (tgUser) saveTelegramLocalProfile(tgUser.id, normalized);
+      profileRef.current = normalized;
+      setProfile(normalized);
+      setRoom((prev) => syncProfileToRoom(prev, normalized));
       if (authUser) {
-        void saveCloudUserProfile(currentActorId, updated, {
+        void saveCloudUserProfile(targetId, normalized, {
           email: authUser.email,
-          ...(isTelegramActorId(currentActorId) ? { authUid: authUser.uid } : {}),
+          ...(isTelegramActorId(targetId) ? { authUid: authUser.uid } : {}),
           touchSeen: true,
-        }).catch((err) => {
-          console.error('Failed to update cloud profile:', err);
-        });
+        })
+          .then((saved) => {
+            if (auth.currentUser?.uid !== authUser.uid) return;
+            savePlayerProfile(saved);
+            if (tgUser) saveTelegramLocalProfile(tgUser.id, saved);
+            profileRef.current = saved;
+            setProfile(saved);
+            setCloudProfileError(null);
+            setCloudProfileSynced(true);
+          })
+          .catch((err) => {
+            if (auth.currentUser?.uid !== authUser.uid) return;
+            setCloudProfileSynced(false);
+            setCloudProfileError(
+              isPermissionDeniedError(err) ? 'permission-denied' : 'sync-error'
+            );
+            console.error('Failed to update cloud profile:', err);
+          });
       }
     },
-    [authUser, currentActorId]
+    [authUser, cloudProfileSynced, currentActorId]
   );
 
   const handleLanguageChange = useCallback(
@@ -2730,6 +2836,8 @@ export default function App() {
           initialTab={accountInitialTab}
           authUser={authUser}
           authError={authError}
+          cloudProfileSynced={cloudProfileSynced}
+          cloudProfileError={cloudProfileError}
           isAdmin={isAdmin}
           busy={regBusy}
           onBack={() => setScreen('lobby')}
@@ -2890,6 +2998,8 @@ export default function App() {
       <ProfileModal
         open={profileOpen}
         profile={profile}
+        cloudProfileSynced={!authUser || cloudProfileSynced}
+        cloudProfileError={cloudProfileError}
         onLanguageChange={handleLanguageChange}
         onSave={handleSaveProfile}
         onClose={() => setProfileOpen(false)}
@@ -2900,6 +3010,8 @@ export default function App() {
         profile={profile}
         coinsBalance={wallet.balance}
         actorId={currentActorId}
+        cloudProfileSynced={!authUser || cloudProfileSynced}
+        cloudProfileError={cloudProfileError}
         onOpenBalance={() => handleOpenBalanceModal(null)}
         onEditProfile={() => {
           setAccountInitialTab('profile');
