@@ -8,7 +8,10 @@ let activeDiceDurationMs = 750;
 let audioUnlockInitialized = false;
 let lastDiceSoundAtMs = 0;
 let lastCheckerSoundAtMs = 0;
+let dicePlaySeq = 0;
+let checkerPlaySeq = 0;
 let activeDiceStopper: (() => void) | null = null;
+let activeCheckerStopper: (() => void) | null = null;
 
 const decodedAudioCache = new Map<string, AudioBuffer>();
 const pendingDecodeMap = new Map<string, Promise<AudioBuffer | null>>();
@@ -19,6 +22,7 @@ function clampDiceDurationMs(ms?: number): number {
 }
 
 export function stopActiveDiceSound(): void {
+  dicePlaySeq += 1;
   if (activeDiceStopper) {
     try {
       activeDiceStopper();
@@ -26,6 +30,17 @@ export function stopActiveDiceSound(): void {
       // Ignore cleanup errors
     }
     activeDiceStopper = null;
+  }
+}
+
+function stopActiveCheckerHtmlAudio(): void {
+  if (activeCheckerStopper) {
+    try {
+      activeCheckerStopper();
+    } catch {
+      // Ignore cleanup errors
+    }
+    activeCheckerStopper = null;
   }
 }
 
@@ -629,6 +644,7 @@ export function playDiceRollSound(
   }
   lastDiceSoundAtMs = nowMs;
 
+  const seq = ++dicePlaySeq;
   const resolvedDurationMs = clampDiceDurationMs(options?.durationMs);
   const resolvedUrl =
     typeof customSoundUrl === 'string'
@@ -638,6 +654,7 @@ export function playDiceRollSound(
 
   if (resolvedUrl && isValidDiceSoundUrl(resolvedUrl)) {
     const fallbackToSynth = () => {
+      if (seq !== dicePlaySeq) return;
       const fallbackCtx = getContext();
       if (fallbackCtx) {
         playSynthesizedDiceRoll(fallbackCtx, resolvedDurationMs);
@@ -652,6 +669,7 @@ export function playDiceRollSound(
       }
 
       void decodeCustomAudioBuffer(ctx, resolvedUrl).then((buffer) => {
+        if (seq !== dicePlaySeq) return;
         if (buffer) {
           playDecodedBufferForDuration(ctx, buffer, resolvedDurationMs);
         } else {
@@ -816,13 +834,34 @@ function playCheckerHtmlAudioFallback(url: string, onFailure: () => void): void 
     onFailure();
     return;
   }
+  stopActiveCheckerHtmlAudio();
   try {
     const audio = new Audio(url);
     audio.volume = 0.9;
     audio.preload = 'auto';
+
+    let stopped = false;
+    const cleanup = () => {
+      if (stopped) return;
+      stopped = true;
+      try {
+        audio.pause();
+        audio.currentTime = 0;
+      } catch {
+        // Ignore
+      }
+      if (activeCheckerStopper === cleanup) {
+        activeCheckerStopper = null;
+      }
+    };
+
+    activeCheckerStopper = cleanup;
+    audio.onended = cleanup;
+
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === 'function') {
       void playPromise.catch(() => {
+        cleanup();
         onFailure();
       });
     }
@@ -839,11 +878,12 @@ export function playCheckerPlaceSound(
   if (muted) return;
 
   const nowMs = Date.now();
-  if (!options?.bypassDedupe && nowMs - lastCheckerSoundAtMs < 45) {
+  if (!options?.bypassDedupe && nowMs - lastCheckerSoundAtMs < 65) {
     return;
   }
   lastCheckerSoundAtMs = nowMs;
 
+  const seq = ++checkerPlaySeq;
   const variant = options?.variant ?? 'normal';
   const resolvedUrl =
     typeof customSoundUrl === 'string'
@@ -853,6 +893,7 @@ export function playCheckerPlaceSound(
 
   if (resolvedUrl && isValidCheckerSoundUrl(resolvedUrl)) {
     const fallbackToSynth = () => {
+      if (seq !== checkerPlaySeq) return;
       const fallbackCtx = getContext();
       if (fallbackCtx) {
         playSynthesizedCheckerLand(fallbackCtx, variant);
@@ -867,6 +908,7 @@ export function playCheckerPlaceSound(
       }
 
       void decodeCustomAudioBuffer(ctx, resolvedUrl).then((buffer) => {
+        if (seq !== checkerPlaySeq) return;
         if (buffer) {
           playDecodedOneShotBuffer(ctx, buffer);
         } else {

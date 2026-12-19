@@ -385,7 +385,13 @@ const Dice3DStage: React.FC<Dice3DStageProps> = ({
     h: 260,
   });
 
-  useEffect(() => {
+  const activeAnimRef = useRef<{
+    rollKey: string;
+    startTime: number;
+    finished: boolean;
+  }>({ rollKey: '', startTime: 0, finished: false });
+
+  useLayoutEffect(() => {
     const el = stageRef.current;
     if (!el) return;
 
@@ -483,21 +489,47 @@ const Dice3DStage: React.FC<Dice3DStageProps> = ({
     };
 
     if (!rolling || prefersReducedMotion) {
+      activeAnimRef.current = { rollKey, startTime: 0, finished: true };
+      applyAtProgress(1);
+      return;
+    }
+
+    if (
+      activeAnimRef.current.rollKey === rollKey &&
+      activeAnimRef.current.finished
+    ) {
       applyAtProgress(1);
       return;
     }
 
     const durationMs = Math.max(400, Math.min(2500, Math.round(diceAnimationDurationMs)));
-    const startTime = performance.now();
-    applyAtProgress(0);
+    let startTime: number;
+    if (
+      activeAnimRef.current.rollKey === rollKey &&
+      activeAnimRef.current.startTime > 0
+    ) {
+      // Continue seamlessly across mid-roll layout measurements without restarting from frame 0
+      startTime = activeAnimRef.current.startTime;
+    } else {
+      startTime = performance.now();
+      activeAnimRef.current = { rollKey, startTime, finished: false };
+    }
+
+    const initialProgress = Math.min(1, Math.max(0, (performance.now() - startTime) / durationMs));
+    applyAtProgress(initialProgress);
+    if (initialProgress >= 1) {
+      activeAnimRef.current = { rollKey, startTime, finished: true };
+      return;
+    }
 
     const step = (now: number) => {
       const elapsed = now - startTime;
-      const progress = Math.min(1, elapsed / durationMs);
+      const progress = Math.min(1, Math.max(0, elapsed / durationMs));
       applyAtProgress(progress);
       if (progress < 1) {
         rafRef.current = window.requestAnimationFrame(step);
       } else {
+        activeAnimRef.current = { rollKey, startTime, finished: true };
         rafRef.current = null;
       }
     };
@@ -510,7 +542,7 @@ const Dice3DStage: React.FC<Dice3DStageProps> = ({
         rafRef.current = null;
       }
     };
-  }, [diceAnimationDurationMs, rolling, trajectories]);
+  }, [diceAnimationDurationMs, rollKey, rolling, trajectories]);
 
   // Update used-state dimming immediately without moving landed dice
   useEffect(() => {

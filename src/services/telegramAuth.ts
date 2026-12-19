@@ -502,6 +502,49 @@ export function loadTelegramLocalProfile(
       avatar: parsed.avatar ?? seeded.avatar,
       rating: typeof parsed.rating === 'number' ? parsed.rating : seeded.rating,
       stats: parsed.stats ?? seeded.stats,
+      gamesPlayed:
+        typeof parsed.gamesPlayed === 'number' ? parsed.gamesPlayed : seeded.gamesPlayed,
+      wins: typeof parsed.wins === 'number' ? parsed.wins : seeded.wins,
+      losses: typeof parsed.losses === 'number' ? parsed.losses : seeded.losses,
+      currentWinStreak:
+        typeof parsed.currentWinStreak === 'number'
+          ? parsed.currentWinStreak
+          : seeded.currentWinStreak,
+      bestWinStreak:
+        typeof parsed.bestWinStreak === 'number'
+          ? parsed.bestWinStreak
+          : seeded.bestWinStreak,
+      modeStats: parsed.modeStats ?? seeded.modeStats,
+      coinsBalance:
+        typeof parsed.coinsBalance === 'number' && Number.isFinite(parsed.coinsBalance)
+          ? Math.max(0, Math.floor(parsed.coinsBalance))
+          : seeded.coinsBalance,
+      initial1000Granted:
+        typeof parsed.initial1000Granted === 'boolean'
+          ? parsed.initial1000Granted
+          : seeded.initial1000Granted,
+      initial1000GrantedAtMs:
+        typeof parsed.initial1000GrantedAtMs === 'number' ||
+        parsed.initial1000GrantedAtMs === null
+          ? parsed.initial1000GrantedAtMs
+          : seeded.initial1000GrantedAtMs,
+      dailyBonusStreak:
+        typeof parsed.dailyBonusStreak === 'number' &&
+        Number.isFinite(parsed.dailyBonusStreak)
+          ? Math.max(0, Math.min(7, Math.floor(parsed.dailyBonusStreak)))
+          : seeded.dailyBonusStreak,
+      lastDailyBonusClaimAtMs:
+        typeof parsed.lastDailyBonusClaimAtMs === 'number' &&
+        Number.isFinite(parsed.lastDailyBonusClaimAtMs) &&
+        parsed.lastDailyBonusClaimAtMs > 0
+          ? parsed.lastDailyBonusClaimAtMs
+          : seeded.lastDailyBonusClaimAtMs,
+      lastRescueClaimAtMs:
+        typeof parsed.lastRescueClaimAtMs === 'number' &&
+        Number.isFinite(parsed.lastRescueClaimAtMs) &&
+        parsed.lastRescueClaimAtMs > 0
+          ? parsed.lastRescueClaimAtMs
+          : seeded.lastRescueClaimAtMs,
     };
   } catch {
     return seeded;

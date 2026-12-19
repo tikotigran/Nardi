@@ -266,6 +266,71 @@ export function validateTableStake(raw: number): string | null {
   return null;
 }
 
+export function extractFirestoreErrorCode(error: unknown): string | null {
+  if (!error) return null;
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' && code.trim()) {
+      return code.trim();
+    }
+  }
+  const msg = error instanceof Error ? error.message : String(error);
+  const trimmed = msg.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { code?: unknown; error?: unknown };
+      if (typeof parsed.code === 'string' && parsed.code.trim()) {
+        return parsed.code.trim();
+      }
+      if (typeof parsed.error === 'string') {
+        const bracketMatch = parsed.error.match(/\[([a-z0-9\-/]+)\]/i);
+        if (bracketMatch) return bracketMatch[1];
+      }
+    } catch {
+      // Ignore malformed JSON error strings
+    }
+  }
+  const bracketMatch = msg.match(/\[([a-z0-9\-/]+)\]/i);
+  if (bracketMatch) return bracketMatch[1];
+  if (/permission[-_\s]?denied/i.test(msg)) return 'permission-denied';
+  if (/unauthenticated/i.test(msg)) return 'unauthenticated';
+  if (/unavailable|offline|network/i.test(msg)) return 'unavailable';
+  return null;
+}
+
+export function formatWalletClaimErrorMessage(
+  error: unknown,
+  fallbackMessage: string
+): string {
+  if (error instanceof Error) {
+    const msg = error.message;
+    if (
+      msg.includes('уже получен') ||
+      msg.includes('заблокирован') ||
+      msg.includes('доступен только') ||
+      msg.includes('доступно через') ||
+      msg.includes('не найден') ||
+      msg.includes('не создан') ||
+      msg.includes('Нет прав доступа') ||
+      msg.includes('ошибки сети')
+    ) {
+      return msg;
+    }
+  }
+
+  const code = extractFirestoreErrorCode(error);
+  if (code === 'permission-denied') {
+    return 'Нет прав доступа для начисления бонуса. Убедитесь, что актуальные правила Firestore опубликованы.';
+  }
+  if (code === 'unauthenticated') {
+    return 'Сессия входа истекла. Перезапустите приложение и попробуйте снова.';
+  }
+  if (code === 'unavailable' || code === 'deadline-exceeded') {
+    return 'Не удалось начислить бонус из-за ошибки сети. Проверьте интернет и попробуйте снова.';
+  }
+  return fallbackMessage;
+}
+
 export function formatCoins(amount: number): string {
   const safe = Math.round(Number.isFinite(amount) ? amount : 0);
   const absFormatted = Math.abs(safe)

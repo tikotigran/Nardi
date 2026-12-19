@@ -6,8 +6,10 @@ import {
   getTelegramActorId,
   getTelegramUserContext,
   initializeTelegramWebApp,
+  loadTelegramLocalProfile,
   normalizeTelegramHexColor,
   parseTelegramUserFromInitData,
+  saveTelegramLocalProfile,
   type TelegramWebAppLike,
 } from './telegramAuth';
 
@@ -157,4 +159,54 @@ test('initializeTelegramWebApp invokes ready, expand, disableVerticalSwipes, col
   assert.deepEqual(legacyCalls, ['ready']);
   assert.equal(normalizeTelegramHexColor('#abc'), '#aabbcc');
   assert.equal(normalizeTelegramHexColor('invalid'), '#140f0b');
+});
+
+test('loadTelegramLocalProfile preserves daily bonus, rescue, balance, and mode stats', () => {
+  const store = new Map<string, string>();
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, val: string) => {
+        store.set(key, val);
+      },
+    },
+  };
+  try {
+    const tgUser = { id: 777123, displayName: 'Arman' };
+    const seeded = buildTelegramProfileSeed(tgUser);
+    saveTelegramLocalProfile(tgUser.id, {
+      ...seeded,
+      coinsBalance: 1250,
+      initial1000Granted: true,
+      initial1000GrantedAtMs: 1_700_000_000_000,
+      dailyBonusStreak: 3,
+      lastDailyBonusClaimAtMs: 1_700_000_100_000,
+      lastRescueClaimAtMs: 1_700_000_200_000,
+      gamesPlayed: 5,
+      wins: 3,
+      losses: 2,
+      currentWinStreak: 2,
+      bestWinStreak: 3,
+    });
+
+    const loaded = loadTelegramLocalProfile(tgUser);
+    assert.equal(loaded.coinsBalance, 1250);
+    assert.equal(loaded.initial1000Granted, true);
+    assert.equal(loaded.initial1000GrantedAtMs, 1_700_000_000_000);
+    assert.equal(loaded.dailyBonusStreak, 3);
+    assert.equal(loaded.lastDailyBonusClaimAtMs, 1_700_000_100_000);
+    assert.equal(loaded.lastRescueClaimAtMs, 1_700_000_200_000);
+    assert.equal(loaded.gamesPlayed, 5);
+    assert.equal(loaded.wins, 3);
+    assert.equal(loaded.losses, 2);
+    assert.equal(loaded.currentWinStreak, 2);
+    assert.equal(loaded.bestWinStreak, 3);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
 });

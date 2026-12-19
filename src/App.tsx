@@ -47,8 +47,14 @@ import {
   rollDicePair,
   rollSingleDie,
   startTurnWithDice,
+  submitOpeningDie,
   undoLastMoveStep,
 } from './game/rules';
+import {
+  buildDiceRollEventKey,
+  buildOpeningRollEventKey,
+  classifyOnlineDiceTransition,
+} from './game/soundEventGuard';
 import {
   AIDifficulty,
   AppLanguage,
@@ -157,6 +163,7 @@ import {
 } from './services/walletService';
 import {
   applyTelegramThemeColors,
+  buildTelegramProfileSeed,
   getTelegramUserContext,
   isTelegramMiniApp,
   loadTelegramLocalProfile,
@@ -214,6 +221,7 @@ export default function App() {
     getInitialAutostart()
   );
   const [cloudProfileLoaded, setCloudProfileLoaded] = useState(false);
+  const [cloudProfileSynced, setCloudProfileSynced] = useState(false);
   const [regBusy, setRegBusy] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [economyConfig, setEconomyConfig] = useState<EconomyConfigDoc>(
@@ -264,6 +272,14 @@ export default function App() {
   );
   const [diceRolling, setDiceRolling] = useState(false);
   const [diceRollNonce, setDiceRollNonce] = useState(0);
+  const [openingDiceRolling, setOpeningDiceRolling] = useState<{
+    white: boolean;
+    black: boolean;
+  }>({ white: false, black: false });
+  const [openingDiceNonce, setOpeningDiceNonce] = useState<{
+    white: number;
+    black: number;
+  }>({ white: 0, black: 0 });
   const [isBoardAnimating, setIsBoardAnimating] = useState(false);
   const [autoRoll, setAutoRoll] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -306,6 +322,13 @@ export default function App() {
   const didPromptDailyBonusForRef = useRef<string | null>(null);
 
   const timersRef = useRef<number[]>([]);
+  const normalDiceTimerRef = useRef<number | null>(null);
+  const openingDiceTimersRef = useRef<{
+    white: number | null;
+    black: number | null;
+  }>({ white: null, black: null });
+  const lastOpeningRollKeyRef = useRef<string | null>(null);
+  const lastDiceRollKeyRef = useRef<string | null>(null);
   const aiRunningTurnRef = useRef<number | null>(null);
   const recordedMatchIdRef = useRef<string | null>(null);
   const timeoutClaimedKeyRef = useRef<string | null>(null);
@@ -330,10 +353,96 @@ export default function App() {
 
   const gameState = room.boardState;
 
+  const clearDiceTimers = useCallback(() => {
+    if (normalDiceTimerRef.current !== null) {
+      window.clearTimeout(normalDiceTimerRef.current);
+      normalDiceTimerRef.current = null;
+    }
+    if (openingDiceTimersRef.current.white !== null) {
+      window.clearTimeout(openingDiceTimersRef.current.white);
+      openingDiceTimersRef.current.white = null;
+    }
+    if (openingDiceTimersRef.current.black !== null) {
+      window.clearTimeout(openingDiceTimersRef.current.black);
+      openingDiceTimersRef.current.black = null;
+    }
+  }, []);
+
+  const resetDiceRollVisuals = useCallback(() => {
+    clearDiceTimers();
+    setDiceRolling(false);
+    setOpeningDiceRolling({ white: false, black: false });
+  }, [clearDiceTimers]);
+
+  const startNormalDiceAnimation = useCallback((playSound: boolean) => {
+    const dur = diceRollDurationRef.current;
+    if (normalDiceTimerRef.current !== null) {
+      window.clearTimeout(normalDiceTimerRef.current);
+      normalDiceTimerRef.current = null;
+    }
+    setDiceRollNonce((n) => n + 1);
+    setDiceRolling(true);
+    if (playSound) {
+      playDiceRollSound(mutedRef.current, undefined, { durationMs: dur });
+    }
+    normalDiceTimerRef.current = window.setTimeout(() => {
+      normalDiceTimerRef.current = null;
+      setDiceRolling(false);
+    }, dur);
+  }, []);
+
+  const startOpeningDiceAnimation = useCallback(
+    (sides: Player[], playSound: boolean) => {
+      if (sides.length === 0) return;
+      const dur = diceRollDurationRef.current;
+      const rollWhite = sides.includes('white');
+      const rollBlack = sides.includes('black');
+
+      setOpeningDiceNonce((prev) => ({
+        white: rollWhite ? prev.white + 1 : prev.white,
+        black: rollBlack ? prev.black + 1 : prev.black,
+      }));
+      setOpeningDiceRolling((prev) => ({
+        white: rollWhite ? true : prev.white,
+        black: rollBlack ? true : prev.black,
+      }));
+
+      if (playSound) {
+        playDiceRollSound(mutedRef.current, undefined, { durationMs: dur });
+      }
+
+      if (rollWhite) {
+        if (openingDiceTimersRef.current.white !== null) {
+          window.clearTimeout(openingDiceTimersRef.current.white);
+        }
+        openingDiceTimersRef.current.white = window.setTimeout(() => {
+          openingDiceTimersRef.current.white = null;
+          setOpeningDiceRolling((prev) =>
+            prev.white ? { ...prev, white: false } : prev
+          );
+        }, dur);
+      }
+
+      if (rollBlack) {
+        if (openingDiceTimersRef.current.black !== null) {
+          window.clearTimeout(openingDiceTimersRef.current.black);
+        }
+        openingDiceTimersRef.current.black = window.setTimeout(() => {
+          openingDiceTimersRef.current.black = null;
+          setOpeningDiceRolling((prev) =>
+            prev.black ? { ...prev, black: false } : prev
+          );
+        }, dur);
+      }
+    },
+    []
+  );
+
   const clearScheduledTimers = useCallback(() => {
     timersRef.current.forEach((id) => window.clearTimeout(id));
     timersRef.current = [];
-  }, []);
+    clearDiceTimers();
+  }, [clearDiceTimers]);
 
   const scheduleTimer = useCallback((fn: () => void, ms: number) => {
     const id = window.setTimeout(fn, ms);
@@ -400,13 +509,16 @@ export default function App() {
       setScreen('lobby');
     };
 
+    let signedInUser: User | null = null;
     try {
       if (!firebaseEnabled) {
+        setCloudProfileSynced(false);
         activateTelegramLocalFallback();
         return;
       }
 
       const user = await signInWithTelegramMiniApp();
+      signedInUser = user;
       const [existingCloud, adminFlag] = await Promise.all([
         fetchCloudUserProfile(user.uid),
         checkUserIsAdmin(user).catch(() => false),
@@ -431,21 +543,34 @@ export default function App() {
         const saved = await saveCloudUserProfile(user.uid, autoProfile, {
           email: user.email,
           touchLogin: true,
-          knownExists: false,
         });
         savePlayerProfile(saved);
         if (tgUser) saveTelegramLocalProfile(tgUser.id, saved);
         setProfile(saved);
         syncProfileLanguage(saved.preferredLanguage);
       }
+      setCloudProfileSynced(true);
       setCloudProfileLoaded(true);
       setGuestEntered(false);
     } catch (err) {
-      console.warn(
-        'Telegram Mini App Firebase anonymous auth unavailable, falling back to Telegram ID session:',
-        err
-      );
-      activateTelegramLocalFallback();
+      setCloudProfileSynced(false);
+      if (signedInUser) {
+        console.error(
+          'Telegram Mini App signed in, but failed to sync cloud user profile:',
+          err
+        );
+        const localTgProfile = loadTelegramLocalProfile(tgUser, profileRef.current);
+        setProfile({ ...localTgProfile, id: signedInUser.uid });
+        syncProfileLanguage(localTgProfile.preferredLanguage);
+        setCloudProfileLoaded(true);
+        setGuestEntered(false);
+      } else {
+        console.warn(
+          'Telegram Mini App Firebase anonymous auth unavailable, falling back to Telegram ID session:',
+          err
+        );
+        activateTelegramLocalFallback();
+      }
     } finally {
       isSigningInRef.current = false;
       setAuthLoading(false);
@@ -458,11 +583,11 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const fallbackTimer = window.setTimeout(() => {
-      if (active) {
+      if (active && !isSigningInRef.current) {
         setAuthLoading(false);
         setCloudProfileLoaded(true);
       }
-    }, 1500);
+    }, 4000);
 
     const unsub = subscribeToAuth((user) => {
       if (!active) return;
@@ -471,6 +596,7 @@ export default function App() {
 
       if (!user) {
         setIsAdmin(false);
+        setCloudProfileSynced(false);
         if (screenRef.current === 'admin') {
           setScreen('lobby');
         }
@@ -504,6 +630,7 @@ export default function App() {
       }
 
       setCloudProfileLoaded(false);
+      setCloudProfileSynced(false);
       void fetchCloudUserProfile(user.uid)
         .then(async (cloudProfile) => {
           if (!active) return;
@@ -524,7 +651,6 @@ export default function App() {
             const saved = await saveCloudUserProfile(user.uid, autoProfile, {
               email: user.email,
               touchLogin: true,
-              knownExists: false,
             });
             if (!active) return;
             savePlayerProfile(saved);
@@ -532,9 +658,11 @@ export default function App() {
             setProfile(saved);
             syncProfileLanguage(saved.preferredLanguage);
           }
+          if (active) setCloudProfileSynced(true);
         })
         .catch((err) => {
           if (!active) return;
+          setCloudProfileSynced(false);
           console.error('Failed to sync user profile:', err);
         })
         .finally(() => {
@@ -569,6 +697,7 @@ export default function App() {
   // Initialize & subscribe to player's coin wallet and ledger
   useEffect(() => {
     if (authLoading) return;
+    if (lobbyTransport === 'firebase' && !cloudProfileLoaded) return;
     let active = true;
     void ensureWalletInitialized(lobbyTransport, currentActorId, economyConfig)
       .then((docData) => {
@@ -642,7 +771,7 @@ export default function App() {
       unsubDeposits();
       unsubPayouts();
     };
-  }, [authLoading, currentActorId, economyConfig, lobbyTransport]);
+  }, [authLoading, cloudProfileLoaded, currentActorId, economyConfig, lobbyTransport]);
 
   // Subscribe to open lobby tables when viewing the lobby screen
   useEffect(() => {
@@ -765,6 +894,8 @@ export default function App() {
     (code: string, actorId: string, transport: LobbyTransportKind) => {
       detachOnlineRoom();
       activeOnlineCodeRef.current = code;
+      lastOpeningRollKeyRef.current = null;
+      lastDiceRollKeyRef.current = null;
 
       onlineUnsubRef.current = subscribeToTable(
         transport,
@@ -809,6 +940,8 @@ export default function App() {
               nextRoom.adminDiceRoll.rollId !== prevRoom.adminDiceRoll?.rollId
           );
 
+          let triggeredAnimationInThisSnapshot = false;
+
           if (
             screenRef.current === 'playing' &&
             prevRoom.roomCode === nextRoom.roomCode
@@ -820,42 +953,34 @@ export default function App() {
             ) {
               playVictorySound(mutedRef.current);
             } else if (nextRoom.status === 'playing') {
-              const prevBoard = prevRoom.boardState;
-              const nextBoard = nextRoom.boardState;
-              const triggerRemoteDiceAnimation = () => {
-                const dur = diceRollDurationRef.current;
-                setDiceRollNonce((n) => n + 1);
-                setDiceRolling(true);
-                playDiceRollSound(mutedRef.current, undefined, { durationMs: dur });
-                scheduleTimer(() => {
-                  setDiceRolling(false);
-                }, dur);
-              };
+              const decision = classifyOnlineDiceTransition({
+                roomCode: nextRoom.roomCode ?? code,
+                roundNumber: nextRoom.roundNumber,
+                prevBoard: prevRoom.boardState,
+                nextBoard: nextRoom.boardState,
+                adminRollChanged,
+                adminRollId: nextRoom.adminDiceRoll?.rollId ?? null,
+                lastHandledOpeningRollKey: lastOpeningRollKeyRef.current,
+                lastHandledDiceRollKey: lastDiceRollKeyRef.current,
+              });
 
-              if (adminRollChanged) {
-                triggerRemoteDiceAnimation();
-              } else if (
-                nextBoard.turnPhase === 'opening_roll' &&
-                (prevBoard.openingRoll?.whiteDie !==
-                  nextBoard.openingRoll?.whiteDie ||
-                  prevBoard.openingRoll?.blackDie !==
-                    nextBoard.openingRoll?.blackDie)
-              ) {
-                triggerRemoteDiceAnimation();
-              } else if (
-                nextBoard.turnPhase === 'no_moves' &&
-                (prevBoard.turnPhase !== 'no_moves' ||
-                  prevBoard.turnNumber !== nextBoard.turnNumber)
-              ) {
+              lastOpeningRollKeyRef.current = decision.nextOpeningRollKey;
+              lastDiceRollKeyRef.current = decision.nextDiceRollKey;
+
+              if (decision.kind === 'opening_die') {
+                triggeredAnimationInThisSnapshot = true;
+                startOpeningDiceAnimation(
+                  decision.animateOpeningSides,
+                  decision.playDiceSound
+                );
+              } else if (decision.animateNormalDice) {
+                triggeredAnimationInThisSnapshot = true;
+                if (decision.kind === 'admin_roll') {
+                  setSelectedSource(null);
+                }
+                startNormalDiceAnimation(decision.playDiceSound);
+              } else if (decision.playNoMovesSound) {
                 playNoMovesSound(mutedRef.current);
-              } else if (
-                nextBoard.dice &&
-                nextBoard.turnPhase === 'moving' &&
-                (prevBoard.turnPhase === 'waiting_roll' ||
-                  prevBoard.turnPhase === 'opening_roll' ||
-                  prevBoard.turnNumber !== nextBoard.turnNumber)
-              ) {
-                triggerRemoteDiceAnimation();
               }
             }
           }
@@ -885,18 +1010,8 @@ export default function App() {
             setSelectedSource(null);
           }
 
-          if (shouldResetRollVisual) {
-            setDiceRolling(false);
-          }
-
-          if (adminRollChanged && nextRoom.status === 'playing') {
-            const adminDur = diceRollDurationRef.current;
-            setSelectedSource(null);
-            setDiceRollNonce((n) => n + 1);
-            setDiceRolling(true);
-            scheduleTimer(() => {
-              setDiceRolling(false);
-            }, adminDur);
+          if (shouldResetRollVisual && !triggeredAnimationInThisSnapshot) {
+            resetDiceRollVisuals();
           }
 
           roomRef.current = nextRoom;
@@ -916,7 +1031,12 @@ export default function App() {
         }
       );
     },
-    [detachOnlineRoom, scheduleTimer]
+    [
+      detachOnlineRoom,
+      resetDiceRollVisuals,
+      startNormalDiceAnimation,
+      startOpeningDiceAnimation,
+    ]
   );
 
   // Live 1s countdown clock for active turn timer
@@ -1311,12 +1431,12 @@ export default function App() {
         const saved = await saveCloudUserProfile(user.uid, autoProfile, {
           email: user.email,
           touchLogin: true,
-          knownExists: false,
         });
         savePlayerProfile(saved);
         setProfile(saved);
         syncProfileLanguage(saved.preferredLanguage);
       }
+      setCloudProfileSynced(true);
       setCloudProfileLoaded(true);
       setGuestEntered(false);
     } catch (err) {
@@ -1445,7 +1565,9 @@ export default function App() {
 
   useEffect(() => {
     if (authLoading || screen !== 'lobby' || !authUser) return;
-    if (lobbyTransport === 'firebase' && !cloudProfileLoaded) return;
+    if (lobbyTransport === 'firebase' && (!cloudProfileLoaded || !cloudProfileSynced)) {
+      return;
+    }
     if (profile.isBanned === true) return;
     if (didPromptDailyBonusForRef.current === currentActorId) return;
     const statusNow = computeDailyBonusStatus({
@@ -1464,6 +1586,7 @@ export default function App() {
     authLoading,
     authUser,
     cloudProfileLoaded,
+    cloudProfileSynced,
     currentActorId,
     lobbyTransport,
     profile.dailyBonusStreak,
@@ -1496,7 +1619,17 @@ export default function App() {
     setDailyBonusError(null);
     setDailyBonusSuccess(null);
     try {
-      const result = await claimDailyBonus(lobbyTransport, currentActorId);
+      const tgUser = getTelegramUserContext();
+      const fallbackProfile = isTelegramMiniApp()
+        ? buildTelegramProfileSeed(tgUser, profileRef.current)
+        : profileRef.current;
+      const result = await claimDailyBonus(lobbyTransport, currentActorId, {
+        fallbackProfile,
+        email: authUser?.email ?? null,
+      });
+      if (lobbyTransport === 'firebase') {
+        setCloudProfileSynced(true);
+      }
       setWallet(result.wallet);
       setProfile((prev) => {
         const next: PlayerProfile = {
@@ -1507,6 +1640,7 @@ export default function App() {
         };
         if (lobbyTransport !== 'firebase') {
           savePlayerProfile(next);
+          if (tgUser) saveTelegramLocalProfile(tgUser.id, next);
         }
         return next;
       });
@@ -1521,14 +1655,24 @@ export default function App() {
     } finally {
       setDailyBonusBusy(false);
     }
-  }, [currentActorId, lobbyTransport]);
+  }, [authUser?.email, currentActorId, lobbyTransport]);
 
   const handleClaimRescueRefill = useCallback(async () => {
     setRescueBusy(true);
     setRescueError(null);
     setRescueNotice(null);
     try {
-      const result = await claimRescueRefill(lobbyTransport, currentActorId);
+      const tgUser = getTelegramUserContext();
+      const fallbackProfile = isTelegramMiniApp()
+        ? buildTelegramProfileSeed(tgUser, profileRef.current)
+        : profileRef.current;
+      const result = await claimRescueRefill(lobbyTransport, currentActorId, {
+        fallbackProfile,
+        email: authUser?.email ?? null,
+      });
+      if (lobbyTransport === 'firebase') {
+        setCloudProfileSynced(true);
+      }
       setWallet(result.wallet);
       setProfile((prev) => {
         const next: PlayerProfile = {
@@ -1538,6 +1682,7 @@ export default function App() {
         };
         if (lobbyTransport !== 'firebase') {
           savePlayerProfile(next);
+          if (tgUser) saveTelegramLocalProfile(tgUser.id, next);
         }
         return next;
       });
@@ -1552,7 +1697,7 @@ export default function App() {
     } finally {
       setRescueBusy(false);
     }
-  }, [currentActorId, lobbyTransport]);
+  }, [authUser?.email, currentActorId, lobbyTransport]);
 
   const handleRequestCoinPack = useCallback(
     async (pack: CoinPack, paymentMethod: CoinPackPaymentMethod) => {
@@ -1660,7 +1805,9 @@ export default function App() {
       aiRunningTurnRef.current = null;
       recordedMatchIdRef.current = null;
       timeoutClaimedKeyRef.current = null;
-      setDiceRolling(false);
+      lastOpeningRollKeyRef.current = null;
+      lastDiceRollKeyRef.current = null;
+      resetDiceRollVisuals();
       setSelectedSource(null);
 
       try {
@@ -1696,6 +1843,7 @@ export default function App() {
       economyConfig.rakePercent,
       lobbyTransport,
       profile,
+      resetDiceRollVisuals,
     ]
   );
 
@@ -1707,7 +1855,9 @@ export default function App() {
       aiRunningTurnRef.current = null;
       recordedMatchIdRef.current = null;
       timeoutClaimedKeyRef.current = null;
-      setDiceRolling(false);
+      lastOpeningRollKeyRef.current = null;
+      lastDiceRollKeyRef.current = null;
+      resetDiceRollVisuals();
       setSelectedSource(null);
 
       try {
@@ -1746,6 +1896,7 @@ export default function App() {
       currentActorId,
       lobbyTransport,
       profile,
+      resetDiceRollVisuals,
     ]
   );
 
@@ -1799,7 +1950,9 @@ export default function App() {
       clearScheduledTimers();
       aiRunningTurnRef.current = null;
       recordedMatchIdRef.current = null;
-      setDiceRolling(false);
+      lastOpeningRollKeyRef.current = null;
+      lastDiceRollKeyRef.current = null;
+      resetDiceRollVisuals();
       setSelectedSource(null);
       detachOnlineRoom();
 
@@ -1830,13 +1983,15 @@ export default function App() {
         document.activeElement.blur();
       }
     },
-    [clearScheduledTimers, detachOnlineRoom, profile]
+    [clearScheduledTimers, detachOnlineRoom, profile, resetDiceRollVisuals]
   );
 
   const handleBackToMenu = useCallback(() => {
     clearScheduledTimers();
     aiRunningTurnRef.current = null;
-    setDiceRolling(false);
+    lastOpeningRollKeyRef.current = null;
+    lastDiceRollKeyRef.current = null;
+    resetDiceRollVisuals();
     setSelectedSource(null);
 
     const currentRoom = roomRef.current;
@@ -1889,12 +2044,14 @@ export default function App() {
 
     setOnlineError(null);
     setScreen('lobby');
-  }, [clearScheduledTimers, detachOnlineRoom]);
+  }, [clearScheduledTimers, detachOnlineRoom, resetDiceRollVisuals]);
 
   const handleNextRound = useCallback(() => {
     clearScheduledTimers();
     aiRunningTurnRef.current = null;
-    setDiceRolling(false);
+    lastOpeningRollKeyRef.current = null;
+    lastDiceRollKeyRef.current = null;
+    resetDiceRollVisuals();
     setSelectedSource(null);
     const currentRoom = roomRef.current;
     const nextRoom = startNextRoundInRoom(currentRoom, Date.now());
@@ -1911,7 +2068,7 @@ export default function App() {
         console.error('Failed to start next online round:', err);
       });
     }
-  }, [clearScheduledTimers]);
+  }, [clearScheduledTimers, resetDiceRollVisuals]);
 
   const handleRematch = useCallback(() => {
     const currentRoom = roomRef.current;
@@ -1922,7 +2079,9 @@ export default function App() {
     aiRunningTurnRef.current = null;
     recordedMatchIdRef.current = null;
     timeoutClaimedKeyRef.current = null;
-    setDiceRolling(false);
+    lastOpeningRollKeyRef.current = null;
+    lastDiceRollKeyRef.current = null;
+    resetDiceRollVisuals();
     setSelectedSource(null);
     const nextRoom = startRematchInRoom(currentRoom, Date.now());
     roomRef.current = nextRoom;
@@ -1938,14 +2097,16 @@ export default function App() {
         console.error('Failed to start online rematch:', err);
       });
     }
-  }, [clearScheduledTimers]);
+  }, [clearScheduledTimers, resetDiceRollVisuals]);
 
   const handleSurrender = useCallback(() => {
     const currentRoom = roomRef.current;
     if (screen !== 'playing' || currentRoom.status !== 'playing') return;
     clearScheduledTimers();
     aiRunningTurnRef.current = null;
-    setDiceRolling(false);
+    lastOpeningRollKeyRef.current = null;
+    lastDiceRollKeyRef.current = null;
+    resetDiceRollVisuals();
     setSelectedSource(null);
     const surrenderingSide =
       currentRoom.opponent === 'online'
@@ -2039,24 +2200,66 @@ export default function App() {
     [muted]
   );
 
+  const isLocalDiceRolling =
+    gameState.turnPhase === 'opening_roll'
+      ? room.opponent === 'online'
+        ? diceRolling || openingDiceRolling[localOnlineSide]
+        : diceRolling || openingDiceRolling.white || openingDiceRolling.black
+      : diceRolling;
+
   const handleRollDice = useCallback(() => {
     unlockAudioNow();
-    if (diceRolling || isBoardAnimating || !canRollNow) {
+    if (isLocalDiceRolling || isBoardAnimating || !canRollNow) {
       return;
     }
-
-    const rollDurationMs = diceRollDurationRef.current;
 
     if (gameState.turnPhase === 'opening_roll') {
       const currentRoom = roomRef.current;
       if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
         const die = rollSingleDie();
-        setDiceRollNonce((n) => n + 1);
-        setDiceRolling(true);
-        playDiceRollSound(muted, undefined, { durationMs: rollDurationMs });
+        const optimisticBoard = submitOpeningDie(
+          currentRoom.boardState,
+          localOnlineSide,
+          die
+        );
+        if (optimisticBoard === currentRoom.boardState) {
+          return;
+        }
+
+        const prevOpeningKey = lastOpeningRollKeyRef.current;
+        const prevDiceKey = lastDiceRollKeyRef.current;
+        const roomCode = currentRoom.roomCode;
+
+        lastOpeningRollKeyRef.current = buildOpeningRollEventKey(
+          roomCode,
+          currentRoom.roundNumber,
+          optimisticBoard.openingRoll
+        );
+        if (optimisticBoard.turnPhase === 'moving') {
+          lastDiceRollKeyRef.current = buildDiceRollEventKey(
+            roomCode,
+            currentRoom.roundNumber,
+            optimisticBoard
+          );
+        }
+
+        const optimisticRoom = updateBoardInRoom(
+          currentRoom,
+          optimisticBoard,
+          Date.now()
+        );
+        roomRef.current = optimisticRoom;
+        setRoom(optimisticRoom);
+
+        if (optimisticBoard.turnPhase === 'opening_roll') {
+          startOpeningDiceAnimation([localOnlineSide], true);
+        } else {
+          startNormalDiceAnimation(true);
+        }
+
         void submitTableOpeningDie(
           transportRef.current,
-          currentRoom.roomCode,
+          roomCode,
           localOnlineSide,
           die,
           {
@@ -2066,42 +2269,49 @@ export default function App() {
           }
         ).catch((err) => {
           console.error('Failed to submit online opening die:', err);
+          if (roomRef.current === optimisticRoom) {
+            lastOpeningRollKeyRef.current = prevOpeningKey;
+            lastDiceRollKeyRef.current = prevDiceKey;
+            roomRef.current = currentRoom;
+            setRoom(currentRoom);
+            resetDiceRollVisuals();
+          }
         });
-        scheduleTimer(() => {
-          setDiceRolling(false);
-        }, rollDurationMs);
         return;
       }
 
       const [wDie, bDie] = rollDicePair();
-      setDiceRollNonce((n) => n + 1);
-      setDiceRolling(true);
-      playDiceRollSound(muted, undefined, { durationMs: rollDurationMs });
+      if (wDie === bDie) {
+        startOpeningDiceAnimation(['white', 'black'], true);
+      } else {
+        startNormalDiceAnimation(true);
+      }
       applyBoardUpdate((prev) => resolveOpeningRollPair(prev, wDie, bDie));
-      scheduleTimer(() => {
-        setDiceRolling(false);
-      }, rollDurationMs);
       return;
     }
 
     const [d1, d2] = rollDicePair();
-    setDiceRollNonce((n) => n + 1);
-    setDiceRolling(true);
-    playDiceRollSound(muted, undefined, { durationMs: rollDurationMs });
+    const currentRoom = roomRef.current;
+    const nextBoard = startTurnWithDice(currentRoom.boardState, d1, d2);
+    if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
+      lastDiceRollKeyRef.current = buildDiceRollEventKey(
+        currentRoom.roomCode,
+        currentRoom.roundNumber,
+        nextBoard
+      );
+    }
+    startNormalDiceAnimation(true);
     applyBoardUpdate((prev) => startTurnWithDice(prev, d1, d2));
-
-    scheduleTimer(() => {
-      setDiceRolling(false);
-    }, rollDurationMs);
   }, [
     applyBoardUpdate,
     canRollNow,
-    diceRolling,
     gameState.turnPhase,
     isBoardAnimating,
+    isLocalDiceRolling,
     localOnlineSide,
-    muted,
-    scheduleTimer,
+    resetDiceRollVisuals,
+    startNormalDiceAnimation,
+    startOpeningDiceAnimation,
   ]);
 
   const handleExecuteOption = useCallback(
@@ -2187,7 +2397,7 @@ export default function App() {
         return;
       }
 
-      setDiceRolling(false);
+      resetDiceRollVisuals();
       applyBoardUpdate((prev) => resetOpeningTie(prev));
     };
 
@@ -2204,6 +2414,7 @@ export default function App() {
     gameState.openingRoll?.attempt,
     gameState.openingRoll?.isTie,
     gameState.turnPhase,
+    resetDiceRollVisuals,
     room.status,
     screen,
   ]);
@@ -2215,7 +2426,7 @@ export default function App() {
       room.status !== 'playing' ||
       !autoRoll ||
       !canRollNow ||
-      diceRolling ||
+      isLocalDiceRolling ||
       rulesOpen ||
       profileOpen
     ) {
@@ -2230,8 +2441,8 @@ export default function App() {
   }, [
     autoRoll,
     canRollNow,
-    diceRolling,
     handleRollDice,
+    isLocalDiceRolling,
     profileOpen,
     room.status,
     rulesOpen,
@@ -2285,19 +2496,12 @@ export default function App() {
 
       scheduleTimer(() => {
         const [d1, d2] = rollDicePair();
-        const rollDurationMs = diceRollDurationRef.current;
-        setDiceRollNonce((n) => n + 1);
-        setDiceRolling(true);
-        playDiceRollSound(muted, undefined, { durationMs: rollDurationMs });
+        startNormalDiceAnimation(true);
         applyBoardUpdate((prev) =>
           prev.turnPhase === 'waiting_roll' && prev.currentPlayer === aiSide
             ? startTurnWithDice(prev, d1, d2)
             : prev
         );
-
-        scheduleTimer(() => {
-          setDiceRolling(false);
-        }, rollDurationMs);
       }, 480);
       return;
     }
@@ -2356,6 +2560,7 @@ export default function App() {
     playSoundForStep,
     room.status,
     scheduleTimer,
+    startNormalDiceAnimation,
   ]);
 
   // Keyboard shortcuts
@@ -2418,7 +2623,7 @@ export default function App() {
   );
 
   const canClickBoardToRoll =
-    canRollNow && !autoRoll && !diceRolling && !isBoardAnimating;
+    canRollNow && !autoRoll && !isLocalDiceRolling && !isBoardAnimating;
 
   return (
     <div style={appThemeVars as React.CSSProperties}>
@@ -2568,6 +2773,8 @@ export default function App() {
               isHumanTurn={isHumanTurn}
               diceRolling={diceRolling}
               diceRollNonce={diceRollNonce}
+              openingDiceRolling={openingDiceRolling}
+              openingDiceNonce={openingDiceNonce}
               canClickBoardToRoll={canClickBoardToRoll}
               onSelectSource={handleSelectSource}
               onExecuteOption={handleExecuteOption}
@@ -2594,7 +2801,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleRollDice}
-                  disabled={!canRollNow || diceRolling || isBoardAnimating}
+                  disabled={!canRollNow || isLocalDiceRolling || isBoardAnimating}
                   data-testid="roll-dice-btn"
                   className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-1 sm:py-1.5 rounded-md bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:bg-[var(--app-panel-surface,#332216)] disabled:text-[#7c654d] text-[var(--app-accent-text,#1a1008)] font-bold text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                 >

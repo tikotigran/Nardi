@@ -10,6 +10,10 @@ import {
   buildHiddenCheckerSlots,
   detectCheckerFlights,
 } from '../game/checkerAnimation';
+import {
+  buildCheckerMoveSoundKey,
+  hasBoardPiecesChanged,
+} from '../game/soundEventGuard';
 import { BoardThemeConfig, GameState, MoveOption, MoveStep, Player } from '../game/types';
 import { getBoardViewLayout } from '../game/boardView';
 import {
@@ -31,6 +35,8 @@ interface BackgammonBoardProps {
   isHumanTurn: boolean;
   diceRolling: boolean;
   diceRollNonce?: number;
+  openingDiceRolling?: { white: boolean; black: boolean };
+  openingDiceNonce?: { white: number; black: number };
   canClickBoardToRoll: boolean;
   onSelectSource: (source: number | 'bar') => void;
   onExecuteOption: (option: MoveOption) => void;
@@ -63,6 +69,7 @@ interface QueuedFlightStep {
   flights: CheckerFlightSpec[];
   prevState: GameState;
   targetState: GameState;
+  moveSoundKey: string;
 }
 
 function buildPointSvgPath(params: {
@@ -127,6 +134,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   isHumanTurn,
   diceRolling,
   diceRollNonce = 0,
+  openingDiceRolling,
+  openingDiceNonce,
   canClickBoardToRoll,
   onSelectSource,
   onExecuteOption,
@@ -213,6 +222,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   const latestPropStateRef = useRef<GameState>(state);
   const flightQueueRef = useRef<QueuedFlightStep[]>([]);
   const isBatchRunningRef = useRef(false);
+  const lastClaimedMoveSoundKeyRef = useRef<string | null>(null);
+  const lastPlayedMoveSoundKeyRef = useRef<string | null>(null);
   const flightTimerRef = useRef<number | null>(null);
   const raf1Ref = useRef<number | null>(null);
   const raf2Ref = useRef<number | null>(null);
@@ -221,6 +232,20 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   const onCheckerLandedRef = useRef(onCheckerLanded);
   onCheckerLandedRef.current = onCheckerLanded;
   latestPropStateRef.current = state;
+
+  const emitCheckerLandedOnce = useCallback(
+    (
+      moveSoundKey: string,
+      info: { flights: CheckerFlightSpec[]; isHit: boolean; isBearOff: boolean }
+    ) => {
+      if (lastPlayedMoveSoundKeyRef.current === moveSoundKey) {
+        return;
+      }
+      lastPlayedMoveSoundKeyRef.current = moveSoundKey;
+      onCheckerLandedRef.current?.(info);
+    },
+    []
+  );
 
   const clearFlightTimers = useCallback(() => {
     if (flightTimerRef.current !== null) {
@@ -373,7 +398,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         nextStep.targetState.lastMove?.to === 'off';
 
       if (renderedItems.length === 0) {
-        onCheckerLandedRef.current?.({
+        emitCheckerLandedOnce(nextStep.moveSoundKey, {
           flights: nextStep.flights,
           isHit,
           isBearOff,
@@ -406,7 +431,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         setActiveFlightBatch(null);
         setFlightMoved(false);
         isBatchRunningRef.current = false;
-        onCheckerLandedRef.current?.({
+        emitCheckerLandedOnce(nextStep.moveSoundKey, {
           flights: nextStep.flights,
           isHit,
           isBearOff,
@@ -425,11 +450,48 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     setActiveFlightBatch(null);
     setFlightMoved(false);
     setDisplayedPiecesState(latestPropStateRef.current);
-  }, [clearFlightTimers, measureLocationCenter]);
+  }, [clearFlightTimers, emitCheckerLandedOnce, measureLocationCenter]);
 
   useEffect(() => {
     const prev = prevPropStateRef.current;
     prevPropStateRef.current = state;
+
+    // Reset / new round / mode change -> snap cleanly without stale flights or sound keys
+    if (
+      state.config.mode !== prev.config.mode ||
+      state.turnNumber < prev.turnNumber ||
+      state.turnNumber - prev.turnNumber > 1
+    ) {
+      clearFlightTimers();
+      flightQueueRef.current = [];
+      isBatchRunningRef.current = false;
+      lastClaimedMoveSoundKeyRef.current = null;
+      lastPlayedMoveSoundKeyRef.current = null;
+      setActiveFlightBatch(null);
+      setFlightMoved(false);
+      setDisplayedPiecesState(state);
+      return;
+    }
+
+    // Ignore Firestore snapshot echoes / metadata updates where no checkers actually moved
+    if (!hasBoardPiecesChanged(prev, state)) {
+      if (!isBatchRunningRef.current && flightQueueRef.current.length === 0) {
+        setDisplayedPiecesState(state);
+      }
+      return;
+    }
+
+    const moveSoundKey = buildCheckerMoveSoundKey(state);
+    if (
+      moveSoundKey === lastClaimedMoveSoundKeyRef.current ||
+      moveSoundKey === lastPlayedMoveSoundKeyRef.current
+    ) {
+      if (!isBatchRunningRef.current && flightQueueRef.current.length === 0) {
+        setDisplayedPiecesState(state);
+      }
+      return;
+    }
+    lastClaimedMoveSoundKeyRef.current = moveSoundKey;
 
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
@@ -447,8 +509,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       isBatchRunningRef.current = false;
       setActiveFlightBatch(null);
       setDisplayedPiecesState(state);
-      if (reducedFlights.length > 0) {
-        onCheckerLandedRef.current?.({
+      if (reducedFlights.length > 0 || state.lastMove) {
+        emitCheckerLandedOnce(moveSoundKey, {
           flights: reducedFlights,
           isHit:
             reducedFlights.some((f) => Boolean(f.isHitFlight)) ||
@@ -461,21 +523,6 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       return;
     }
 
-    // Reset / new round / mode change -> snap cleanly without stale flights
-    if (
-      state.config.mode !== prev.config.mode ||
-      state.turnNumber < prev.turnNumber ||
-      state.turnNumber - prev.turnNumber > 1
-    ) {
-      clearFlightTimers();
-      flightQueueRef.current = [];
-      isBatchRunningRef.current = false;
-      setActiveFlightBatch(null);
-      setFlightMoved(false);
-      setDisplayedPiecesState(state);
-      return;
-    }
-
     const flights = detectCheckerFlights(
       prev,
       state,
@@ -483,8 +530,9 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     );
 
     if (flights.length === 0) {
-      if (state.lastMove && state.lastMove !== prev.lastMove) {
-        onCheckerLandedRef.current?.({
+      // Pieces moved in a bulk jump (e.g., lagged multi-move snapshot): play at most once
+      if (state.lastMove) {
+        emitCheckerLandedOnce(moveSoundKey, {
           flights: [],
           isHit: Boolean(state.lastMove.isHit),
           isBearOff: state.lastMove.to === 'off',
@@ -500,12 +548,19 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       flights,
       prevState: prev,
       targetState: state,
+      moveSoundKey,
     });
 
     if (!isBatchRunningRef.current) {
       startNextQueuedBatch();
     }
-  }, [clearFlightTimers, previewMode, startNextQueuedBatch, state]);
+  }, [
+    clearFlightTimers,
+    emitCheckerLandedOnce,
+    previewMode,
+    startNextQueuedBatch,
+    state,
+  ]);
 
   const isAnimating = activeFlightBatch !== null;
 
@@ -1163,14 +1218,22 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                       {leftDie !== null && (
                         <DieFace
                           value={leftDie}
-                          rolling={diceRolling}
+                          rolling={
+                            openingDiceRolling
+                              ? openingDiceRolling[topSide]
+                              : diceRolling
+                          }
                           onBoard
                           throwFromSide="left"
                           diceStyle={resolvedTheme.diceStyle}
                           diceSizePercent={resolvedTheme.diceSizePercent}
                           diceAnimationType={resolvedTheme.diceAnimationType}
                           diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
-                          rollNonce={diceRollNonce}
+                          rollNonce={
+                            openingDiceNonce
+                              ? openingDiceNonce[topSide]
+                              : diceRollNonce
+                          }
                           dieIndex={0}
                         />
                       )}
@@ -1252,14 +1315,22 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                       {rightDie !== null && (
                         <DieFace
                           value={rightDie}
-                          rolling={diceRolling}
+                          rolling={
+                            openingDiceRolling
+                              ? openingDiceRolling[bottomSide]
+                              : diceRolling
+                          }
                           onBoard
                           throwFromSide="right"
                           diceStyle={resolvedTheme.diceStyle}
                           diceSizePercent={resolvedTheme.diceSizePercent}
                           diceAnimationType={resolvedTheme.diceAnimationType}
                           diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
-                          rollNonce={diceRollNonce}
+                          rollNonce={
+                            openingDiceNonce
+                              ? openingDiceNonce[bottomSide]
+                              : diceRollNonce
+                          }
                           dieIndex={1}
                         />
                       )}

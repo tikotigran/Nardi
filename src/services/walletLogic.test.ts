@@ -29,6 +29,8 @@ import {
   INITIAL_WALLET_BALANCE,
   REAL_INITIAL_WALLET_BALANCE,
   computeInitial1000Migration,
+  extractFirestoreErrorCode,
+  formatWalletClaimErrorMessage,
   validateTableStake,
 } from './walletLogic';
 import { quoteDepositConversion } from './cashierLogic';
@@ -442,4 +444,49 @@ test('initial balance is 1000 and one-time migration only tops up balances below
     nextBalance: 200,
     delta: 0,
   });
+});
+
+test('extractFirestoreErrorCode and formatWalletClaimErrorMessage handle JSON, codes, and Russian messages', () => {
+  assert.equal(
+    extractFirestoreErrorCode({ code: 'permission-denied' }),
+    'permission-denied'
+  );
+  assert.equal(
+    extractFirestoreErrorCode(
+      new Error(
+        JSON.stringify({
+          code: 'permission-denied',
+          error: '[permission-denied] Missing or insufficient permissions.',
+        })
+      )
+    ),
+    'permission-denied'
+  );
+  assert.equal(
+    extractFirestoreErrorCode(new Error('[unavailable] client is offline')),
+    'unavailable'
+  );
+
+  const permMsg = formatWalletClaimErrorMessage(
+    new Error(JSON.stringify({ error: '[permission-denied] Denied' })),
+    'Fallback'
+  );
+  assert.match(permMsg, /Нет прав доступа/);
+
+  const netMsg = formatWalletClaimErrorMessage(
+    { code: 'unavailable' },
+    'Fallback'
+  );
+  assert.match(netMsg, /ошибки сети/);
+
+  const domainMsg = formatWalletClaimErrorMessage(
+    new Error('Ежедневный бонус уже получен. Следующий будет доступен через 01:00:00.'),
+    'Fallback'
+  );
+  assert.match(domainMsg, /уже получен/);
+
+  assert.equal(
+    formatWalletClaimErrorMessage(new Error('unknown error'), 'Fallback'),
+    'Fallback'
+  );
 });

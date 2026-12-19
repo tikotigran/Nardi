@@ -12,11 +12,17 @@ import {
 import {
   EconomyConfigDoc,
   LobbyTransportKind,
+  PlayerProfile,
   WalletDoc,
   WalletTransactionDoc,
   WalletTransactionType,
 } from '../game/types';
-import { OperationType, db, handleFirestoreError } from '../firebase';
+import {
+  OperationType,
+  db,
+  handleFirestoreError,
+  logFirestoreError,
+} from '../firebase';
 import {
   DAILY_BONUS_COOLDOWN_MS,
   DAILY_BONUS_RESET_MS,
@@ -35,8 +41,14 @@ import {
   computeRescueStatus,
   formatCoins,
   formatCountdownMs,
+  formatWalletClaimErrorMessage,
 } from './walletLogic';
-import { loadPlayerProfile, savePlayerProfile } from './profileService';
+import {
+  createDefaultProfile,
+  loadPlayerProfile,
+  savePlayerProfile,
+} from './profileService';
+import { saveCloudUserProfile } from './userProfileService';
 
 const LOCAL_ECONOMY_KEY = 'narde_economy_config_v1';
 
@@ -949,9 +961,41 @@ function extractTsMs(value: unknown): number | null {
   return null;
 }
 
+export interface BonusClaimOptions {
+  fallbackProfile?: PlayerProfile;
+  email?: string | null;
+}
+
+async function ensureProfileAndWalletReadyForClaim(
+  uid: string,
+  options?: BonusClaimOptions
+): Promise<void> {
+  const userRef = doc(db, 'users', uid);
+  const walletRef = doc(db, 'wallets', uid);
+
+  const [userSnap, walletSnap] = await Promise.all([
+    getDoc(userRef),
+    getDoc(walletRef),
+  ]);
+
+  if (!userSnap.exists()) {
+    const baseProfile = options?.fallbackProfile ?? createDefaultProfile();
+    await saveCloudUserProfile(
+      uid,
+      { ...baseProfile, id: uid },
+      { email: options?.email ?? baseProfile.email ?? null, touchLogin: true }
+    );
+  }
+
+  if (!walletSnap.exists()) {
+    await ensureWalletInitialized('firebase', uid);
+  }
+}
+
 export async function claimDailyBonus(
   transport: LobbyTransportKind,
-  uid: string
+  uid: string,
+  options?: BonusClaimOptions
 ): Promise<DailyBonusClaimResult> {
   const nowMs = Date.now();
   const txId = `daily_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
@@ -959,9 +1003,13 @@ export async function claimDailyBonus(
   if (transport !== 'firebase') {
     const wallet = ensureLocalWalletInStorage(uid, nowMs);
     const localProfile = loadPlayerProfile();
+    const baseProfile =
+      options?.fallbackProfile && localProfile.id !== options.fallbackProfile.id
+        ? options.fallbackProfile
+        : localProfile;
     const status = computeDailyBonusStatus({
-      dailyBonusStreak: localProfile.dailyBonusStreak ?? 0,
-      lastDailyBonusClaimAtMs: localProfile.lastDailyBonusClaimAtMs ?? null,
+      dailyBonusStreak: baseProfile.dailyBonusStreak ?? 0,
+      lastDailyBonusClaimAtMs: baseProfile.lastDailyBonusClaimAtMs ?? null,
       nowMs,
     });
     if (!status.canClaim) {
@@ -999,7 +1047,7 @@ export async function claimDailyBonus(
       })
     );
     savePlayerProfile({
-      ...localProfile,
+      ...baseProfile,
       coinsBalance: nextBalance,
       dailyBonusStreak: nextStreak,
       lastDailyBonusClaimAtMs: nowMs,
@@ -1013,6 +1061,8 @@ export async function claimDailyBonus(
   const txRef = doc(db, 'wallets', uid, 'transactions', txId);
 
   try {
+    await ensureProfileAndWalletReadyForClaim(uid, options);
+
     return await runTransaction(db, async (tx) => {
       const [userSnap, walletSnap] = await Promise.all([
         tx.get(userRef),
@@ -1115,13 +1165,17 @@ export async function claimDailyBonus(
     ) {
       throw error;
     }
-    handleFirestoreError(error, OperationType.WRITE, walletPath);
+    logFirestoreError(error, OperationType.WRITE, walletPath);
+    throw new Error(
+      formatWalletClaimErrorMessage(error, 'Не удалось получить ежедневный бонус.')
+    );
   }
 }
 
 export async function claimRescueRefill(
   transport: LobbyTransportKind,
-  uid: string
+  uid: string,
+  options?: BonusClaimOptions
 ): Promise<RescueRefillClaimResult> {
   const nowMs = Date.now();
   const txId = `rescue_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
@@ -1129,9 +1183,13 @@ export async function claimRescueRefill(
   if (transport !== 'firebase') {
     const wallet = ensureLocalWalletInStorage(uid, nowMs);
     const localProfile = loadPlayerProfile();
+    const baseProfile =
+      options?.fallbackProfile && localProfile.id !== options.fallbackProfile.id
+        ? options.fallbackProfile
+        : localProfile;
     const status = computeRescueStatus({
       coinsBalance: wallet.balance,
-      lastRescueClaimAtMs: localProfile.lastRescueClaimAtMs ?? null,
+      lastRescueClaimAtMs: baseProfile.lastRescueClaimAtMs ?? null,
       nowMs,
     });
     if (!status.isBelowThreshold) {
@@ -1172,7 +1230,7 @@ export async function claimRescueRefill(
       })
     );
     savePlayerProfile({
-      ...localProfile,
+      ...baseProfile,
       coinsBalance: nextBalance,
       lastRescueClaimAtMs: nowMs,
     });
@@ -1185,6 +1243,8 @@ export async function claimRescueRefill(
   const txRef = doc(db, 'wallets', uid, 'transactions', txId);
 
   try {
+    await ensureProfileAndWalletReadyForClaim(uid, options);
+
     return await runTransaction(db, async (tx) => {
       const [userSnap, walletSnap] = await Promise.all([
         tx.get(userRef),
@@ -1280,7 +1340,13 @@ export async function claimRescueRefill(
     ) {
       throw error;
     }
-    handleFirestoreError(error, OperationType.WRITE, walletPath);
+    logFirestoreError(error, OperationType.WRITE, walletPath);
+    throw new Error(
+      formatWalletClaimErrorMessage(
+        error,
+        'Не удалось получить бесплатное пополнение.'
+      )
+    );
   }
 }
 
