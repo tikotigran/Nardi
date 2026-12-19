@@ -581,7 +581,8 @@ function buildFirebaseTxPayload(params: {
 export async function ensureWalletInitialized(
   transport: LobbyTransportKind,
   uid: string,
-  economyConfig?: EconomyConfigDoc
+  economyConfig?: EconomyConfigDoc,
+  onUserSyncError?: (err: unknown) => void
 ): Promise<WalletDoc> {
   if (transport !== 'firebase') {
     const resolvedConfig = await resolveEconomyConfigForWallet(transport, economyConfig);
@@ -800,6 +801,7 @@ export async function ensureWalletInitialized(
         }
       });
     } catch (syncError) {
+      onUserSyncError?.(syncError);
       logFirestoreError(syncError, OperationType.UPDATE, userPath, userUpdatePayload);
     }
   }
@@ -1029,7 +1031,8 @@ export interface BonusClaimOptions {
 async function ensureProfileAndWalletReadyForClaim(
   uid: string,
   options?: BonusClaimOptions,
-  onStep?: (stepPath: string) => void
+  onStep?: (stepPath: string) => void,
+  onUserSyncError?: (err: unknown) => void
 ): Promise<void> {
   const userPath = `users/${uid}`;
   const walletPath = `wallets/${uid}`;
@@ -1159,7 +1162,7 @@ async function ensureProfileAndWalletReadyForClaim(
 
   if (walletPlan.needsWalletInit) {
     onStep?.(`init:${walletPath}`);
-    await ensureWalletInitialized('firebase', uid);
+    await ensureWalletInitialized('firebase', uid, undefined, onUserSyncError);
   }
 }
 
@@ -1238,6 +1241,7 @@ export async function claimDailyBonus(
   let lastDiagnostic: Record<string, unknown> | null = null;
   let lastObservedDocAuthUid: string | null = null;
   let lastSchemaDiag = '';
+  let lastInitSyncErr = '';
 
   const USER_ALLOWED_KEYS = new Set([
     'uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar', 'rating', 'stats',
@@ -1409,13 +1413,17 @@ export async function claimDailyBonus(
 
       const uExtra = Object.keys(userData).filter((k) => !USER_ALLOWED_KEYS.has(k));
       const wExtra = Object.keys(wallet).filter((k) => !WALLET_ALLOWED_KEYS.has(k));
+      const hasInit = 'initial1000Granted' in userData ? String(userData.initial1000Granted) : 'missing';
+      const hasCoin = 'coinsBalance' in userData ? String(userData.coinsBalance) : 'missing';
+      const hasStrk = 'dailyBonusStreak' in userData ? String(userData.dailyBonusStreak) : 'missing';
+      const hasLastClm = 'lastDailyBonusClaimAt' in userData ? String(Boolean(userData.lastDailyBonusClaimAt)) : 'missing';
       lastSchemaDiag =
-        `bal=${String(wallet.balance)}(${typeof wallet.balance}) frz=${String(wallet.frozen)} ` +
-        `wAct=${String(wallet.lastAction)} wCr=${Boolean(wallet.createdAt)} wUid=${String(wallet.uid)} ` +
-        `uCr=${Boolean(userData.createdAt)} uUid=${String(userData.uid)} uCoin=${String(userData.coinsBalance)} ` +
-        `uStrk=${String(userData.dailyBonusStreak)}->${nextStreak} rwd=${expectedReward} ` +
-        `uBan=${String(userData.isBanned)} lastClm=${lastClaimMs ?? 'null'} ` +
-        `uExtra=${uExtra.join(',') || '-'} wExtra=${wExtra.join(',') || '-'}`;
+        `bal=${String(wallet.balance)}(${typeof wallet.balance}) frz=${String(wallet.frozen)}(${typeof wallet.frozen}) ` +
+        `wAct=${String(wallet.lastAction)} wTx=${String(wallet.lastTxId)} ` +
+        `uInit=${hasInit} uCoin=${hasCoin} uStrk=${hasStrk}->${nextStreak} uClm=${hasLastClm} ` +
+        `uBan=${String(userData.isBanned)} rwd=${expectedReward} ` +
+        `uExtra=${uExtra.join(',') || '-'} wExtra=${wExtra.join(',') || '-'} ` +
+        `syncErr=${lastInitSyncErr || '-'}`;
 
       lastDiagnostic = {
         authUid,
@@ -1483,9 +1491,17 @@ export async function claimDailyBonus(
 
   try {
     activePath = `prepare:${uid}`;
-    await ensureProfileAndWalletReadyForClaim(uid, options, (stepPath) => {
-      activePath = stepPath;
-    });
+    await ensureProfileAndWalletReadyForClaim(
+      uid,
+      options,
+      (stepPath) => {
+        activePath = stepPath;
+      },
+      (syncErr) => {
+        const sCode = extractFirestoreErrorCode(syncErr) ?? 'unknown';
+        lastInitSyncErr = `${sCode}`;
+      }
+    );
     if (isTgActor) {
       await relinkTelegramIfNeeded('pre_claim');
     }
