@@ -34,6 +34,7 @@ import {
   signInWithTelegramMiniApp,
   signOutFirebase,
   subscribeToAuth,
+  waitForAuthReadyWithToken,
 } from './firebase';
 import { chooseAITurnMoves } from './game/ai';
 import { deriveAppThemeCssVars } from './game/boardTheme';
@@ -729,27 +730,29 @@ export default function App() {
             fallbackProfile: profileRef.current,
             email: user.email,
           })
-        : fetchCloudUserProfile(user.uid).then(async (cloudProfile) => {
-            if (!active || auth.currentUser?.uid !== user.uid) {
-              return null;
-            }
-            if (cloudProfile) {
-              void saveCloudUserProfile(user.uid, cloudProfile, {
+        : waitForAuthReadyWithToken(user)
+            .then(() => fetchCloudUserProfile(user.uid))
+            .then(async (cloudProfile) => {
+              if (!active || auth.currentUser?.uid !== user.uid) {
+                return null;
+              }
+              if (cloudProfile) {
+                void saveCloudUserProfile(user.uid, cloudProfile, {
+                  email: user.email,
+                  touchLogin: true,
+                }).catch(() => {});
+                return cloudProfile;
+              }
+              const autoProfile = shouldUseStableTgId
+                ? buildDefaultProfileFromTelegramUser(user, tgUserOnAuth)
+                : buildDefaultProfileFromGoogleUser(user);
+              return saveCloudUserProfile(user.uid, autoProfile, {
                 email: user.email,
+                ...(shouldUseStableTgId ? { provider: 'telegram' } : {}),
                 touchLogin: true,
-              }).catch(() => {});
-              return cloudProfile;
-            }
-            const autoProfile = shouldUseStableTgId
-              ? buildDefaultProfileFromTelegramUser(user, tgUserOnAuth)
-              : buildDefaultProfileFromGoogleUser(user);
-            return saveCloudUserProfile(user.uid, autoProfile, {
-              email: user.email,
-              provider: shouldUseStableTgId ? 'telegram' : 'google',
-              touchLogin: true,
-              knownExists: false,
+                knownExists: false,
+              });
             });
-          });
 
       void profileSyncPromise
         .then((syncedProfile) => {
@@ -1520,6 +1523,7 @@ export default function App() {
     isSigningInRef.current = true;
     try {
       const user = await signInWithGoogle();
+      await waitForAuthReadyWithToken(user);
       lastAuthUidRef.current = user.uid;
       resetLocalProfileStateForAuth(user);
       setCloudProfileSynced(false);
@@ -1541,7 +1545,6 @@ export default function App() {
         const autoProfile = buildDefaultProfileFromGoogleUser(user);
         const saved = await saveCloudUserProfile(user.uid, autoProfile, {
           email: user.email,
-          provider: 'google',
           touchLogin: true,
           knownExists: false,
         });

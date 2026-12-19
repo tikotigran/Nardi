@@ -56,34 +56,41 @@ test('Google create payload matches firestore.rules isValidUserProfileDoc and al
     assert.notEqual(doc[key], undefined, `Key must not be undefined: ${key}`);
   }
 
-  // Telegram-only fields must NOT be present on Google profile create
-  for (const tgKey of [
+  // Telegram-only and optional post-create fields must NOT be present on Google profile create
+  for (const omittedKey of [
     'telegramId',
     'authUid',
     'username',
     'firstName',
     'lastName',
     'languageCode',
+    'provider',
+    'lastSeenAt',
+    'gamesPlayed',
+    'wins',
+    'losses',
+    'currentWinStreak',
+    'bestWinStreak',
+    'modeStats',
+    'lastRatedRoomCode',
+    'lastRatedMatchKey',
+    'coinsBalance',
+    'initial1000Granted',
+    'initial1000GrantedAt',
+    'dailyBonusStreak',
+    'lastDailyBonusClaimAt',
+    'lastRescueClaimAt',
+    'isBanned',
+    'bannedReason',
+    'lastLoginAt',
   ]) {
-    assert.equal(tgKey in doc, false, `Google doc must omit ${tgKey}`);
+    assert.equal(omittedKey in doc, false, `Google doc must omit ${omittedKey}`);
   }
 
   // Exact initial values checked by allow create
   assert.equal(doc.uid, uid);
   assert.equal(doc.email, 'victoria.leroy456@gmail.com');
-  assert.equal(doc.provider, 'google');
   assert.equal(doc.rating, 1000);
-  assert.equal(doc.coinsBalance, 1000);
-  assert.equal(doc.initial1000Granted, true);
-  assert.equal(doc.initial1000GrantedAt, SERVER_TS);
-  assert.equal(doc.dailyBonusStreak, 0);
-  assert.equal(doc.lastDailyBonusClaimAt, null);
-  assert.equal(doc.lastRescueClaimAt, null);
-  assert.equal(doc.lastRatedRoomCode, null);
-  assert.equal(doc.lastRatedMatchKey, null);
-  assert.equal(doc.isBanned, false);
-  assert.equal(doc.bannedReason, null);
-  assert.equal(doc.lastLoginAt, SERVER_TS);
   assert.equal(doc.createdAt, SERVER_TS);
   assert.equal(doc.updatedAt, SERVER_TS);
   assert.deepEqual(doc.stats, {
@@ -93,22 +100,6 @@ test('Google create payload matches firestore.rules isValidUserProfileDoc and al
     marsWins: 0,
     currentStreak: 0,
     bestStreak: 0,
-  });
-  assert.deepEqual(doc.modeStats, {
-    short: {
-      gamesPlayed: 0,
-      wins: 0,
-      losses: 0,
-      currentWinStreak: 0,
-      bestWinStreak: 0,
-    },
-    long: {
-      gamesPlayed: 0,
-      wins: 0,
-      losses: 0,
-      currentWinStreak: 0,
-      bestWinStreak: 0,
-    },
   });
 });
 

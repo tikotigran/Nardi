@@ -593,8 +593,15 @@ export async function ensureWalletInitialized(
   const initTxId = `init_${uid}`;
   const txRef = doc(db, 'wallets', uid, 'transactions', initTxId);
 
+  let failedPayload: unknown;
+  let activePath = walletPath;
+  let createdWallet: WalletDoc | null = null;
+  let shouldSyncUserProfile = false;
+  let userMigrationMode: 'none' | 'initial1000' | 'legacy' | 'coinsOnly' = 'none';
+  let syncBalanceTarget = startBalance;
+
   try {
-    return await runTransaction(db, async (tx) => {
+    createdWallet = await runTransaction(db, async (tx) => {
       const [walletSnap, userSnap] = await Promise.all([
         tx.get(walletRef),
         tx.get(userRef),
@@ -613,18 +620,6 @@ export async function ensureWalletInitialized(
             currentBalance: walletBalance,
             initial1000Granted: false,
           });
-          const userUpdatePayload: Record<string, unknown> = {
-            coinsBalance: plan.nextBalance,
-            initial1000Granted: true,
-            initial1000GrantedAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          };
-          if (typeof userData.coinsBalance !== 'number') {
-            userUpdatePayload.dailyBonusStreak = 0;
-            userUpdatePayload.lastDailyBonusClaimAt = null;
-            userUpdatePayload.lastRescueClaimAt = null;
-          }
-
           if (plan.delta > 0) {
             const migrateTxId = `migrate_1000_${uid}`;
             const migrateTxRef = doc(db, 'wallets', uid, 'transactions', migrateTxId);
@@ -651,6 +646,17 @@ export async function ensureWalletInitialized(
                 description: `Разовое начисление до 1 000 демо-очков (+${plan.delta})`,
               })
             );
+            const userUpdatePayload: Record<string, unknown> = {
+              coinsBalance: plan.nextBalance,
+              initial1000Granted: true,
+              initial1000GrantedAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            };
+            if (typeof userData.coinsBalance !== 'number') {
+              userUpdatePayload.dailyBonusStreak = 0;
+              userUpdatePayload.lastDailyBonusClaimAt = null;
+              userUpdatePayload.lastRescueClaimAt = null;
+            }
             tx.update(userRef, userUpdatePayload);
             return {
               ...existingWallet,
@@ -662,27 +668,24 @@ export async function ensureWalletInitialized(
             };
           }
 
-          tx.update(userRef, userUpdatePayload);
+          shouldSyncUserProfile = true;
+          userMigrationMode = 'initial1000';
+          syncBalanceTarget = plan.nextBalance;
           return existingWallet;
         }
 
         if (userData && typeof userData.coinsBalance !== 'number') {
-          tx.update(userRef, {
-            coinsBalance: walletBalance,
-            dailyBonusStreak: 0,
-            lastDailyBonusClaimAt: null,
-            lastRescueClaimAt: null,
-            updatedAt: serverTimestamp(),
-          });
+          shouldSyncUserProfile = true;
+          userMigrationMode = 'legacy';
+          syncBalanceTarget = walletBalance;
         } else if (
           userData &&
           typeof userData.coinsBalance === 'number' &&
           Math.floor(userData.coinsBalance) !== walletBalance
         ) {
-          tx.update(userRef, {
-            coinsBalance: walletBalance,
-            updatedAt: serverTimestamp(),
-          });
+          shouldSyncUserProfile = true;
+          userMigrationMode = 'coinsOnly';
+          syncBalanceTarget = walletBalance;
         }
         return existingWallet;
       }
@@ -712,36 +715,24 @@ export async function ensureWalletInitialized(
         description: 'Стартовый баланс игрока (+1 000 демо-очков)',
       });
 
+      activePath = `${walletPath}+transactions/${initTxId}`;
+      failedPayload = { walletPayload, txPayload };
       tx.set(walletRef, walletPayload);
       tx.set(txRef, txPayload);
 
       if (userData) {
         if (userData.initial1000Granted !== true) {
-          const userUpdatePayload: Record<string, unknown> = {
-            coinsBalance: startBalance,
-            initial1000Granted: true,
-            initial1000GrantedAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          };
-          if (typeof userData.coinsBalance !== 'number') {
-            userUpdatePayload.dailyBonusStreak = 0;
-            userUpdatePayload.lastDailyBonusClaimAt = null;
-            userUpdatePayload.lastRescueClaimAt = null;
-          }
-          tx.update(userRef, userUpdatePayload);
+          shouldSyncUserProfile = true;
+          userMigrationMode = 'initial1000';
+          syncBalanceTarget = startBalance;
         } else if (typeof userData.coinsBalance !== 'number') {
-          tx.update(userRef, {
-            coinsBalance: startBalance,
-            dailyBonusStreak: 0,
-            lastDailyBonusClaimAt: null,
-            lastRescueClaimAt: null,
-            updatedAt: serverTimestamp(),
-          });
+          shouldSyncUserProfile = true;
+          userMigrationMode = 'legacy';
+          syncBalanceTarget = startBalance;
         } else if (Math.floor(userData.coinsBalance) !== startBalance) {
-          tx.update(userRef, {
-            coinsBalance: startBalance,
-            updatedAt: serverTimestamp(),
-          });
+          shouldSyncUserProfile = true;
+          userMigrationMode = 'coinsOnly';
+          syncBalanceTarget = startBalance;
         }
       }
 
@@ -756,8 +747,62 @@ export async function ensureWalletInitialized(
       };
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, walletPath);
+    handleFirestoreError(error, OperationType.WRITE, activePath, failedPayload);
   }
+
+  if (shouldSyncUserProfile && createdWallet) {
+    const userPath = `users/${uid}`;
+    let userUpdatePayload: Record<string, unknown> | undefined;
+    try {
+      await runTransaction(db, async (tx) => {
+        const userSnap = await tx.get(userRef);
+        if (!userSnap.exists()) return;
+        const userData = userSnap.data() as Record<string, unknown>;
+        if (userMigrationMode === 'initial1000' && userData.initial1000Granted !== true) {
+          userUpdatePayload = {
+            coinsBalance: syncBalanceTarget,
+            initial1000Granted: true,
+            initial1000GrantedAt: serverTimestamp(),
+            ...(typeof userData.coinsBalance !== 'number'
+              ? {
+                  dailyBonusStreak: 0,
+                  lastDailyBonusClaimAt: null,
+                  lastRescueClaimAt: null,
+                }
+              : {}),
+            updatedAt: serverTimestamp(),
+          };
+          tx.update(userRef, userUpdatePayload);
+        } else if (
+          (userMigrationMode === 'legacy' || typeof userData.coinsBalance !== 'number') &&
+          typeof userData.coinsBalance !== 'number'
+        ) {
+          userUpdatePayload = {
+            coinsBalance: syncBalanceTarget,
+            dailyBonusStreak: 0,
+            lastDailyBonusClaimAt: null,
+            lastRescueClaimAt: null,
+            updatedAt: serverTimestamp(),
+          };
+          tx.update(userRef, userUpdatePayload);
+        } else if (
+          userMigrationMode === 'coinsOnly' &&
+          typeof userData.coinsBalance === 'number' &&
+          Math.floor(userData.coinsBalance) !== syncBalanceTarget
+        ) {
+          userUpdatePayload = {
+            coinsBalance: syncBalanceTarget,
+            updatedAt: serverTimestamp(),
+          };
+          tx.update(userRef, userUpdatePayload);
+        }
+      });
+    } catch (syncError) {
+      logFirestoreError(syncError, OperationType.UPDATE, userPath, userUpdatePayload);
+    }
+  }
+
+  return createdWallet;
 }
 
 export async function syncUserCoinsBalanceFromWallet(
@@ -1054,7 +1099,7 @@ async function ensureProfileAndWalletReadyForClaim(
         },
         {
           email: authEmail,
-          ...(isTgActor ? { authUid: activeAuthUid, provider: 'telegram', touchSeen: true } : { provider: 'google' }),
+          ...(isTgActor ? { authUid: activeAuthUid, provider: 'telegram', touchSeen: true } : {}),
           touchLogin: true,
           knownExists: false,
         }

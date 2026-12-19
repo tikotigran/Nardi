@@ -8,7 +8,13 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import { OperationType, auth, db, handleFirestoreError } from '../firebase';
+import {
+  OperationType,
+  auth,
+  db,
+  handleFirestoreError,
+  waitForAuthReadyWithToken,
+} from '../firebase';
 import {
   AppLanguage,
   GameMode,
@@ -343,6 +349,7 @@ export async function fetchCloudUserProfile(
 
   let snap;
   try {
+    await waitForAuthReadyWithToken();
     snap = await getDoc(ref);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -578,12 +585,13 @@ export async function saveCloudUserProfile(
 
   let failedPayload: Record<string, unknown> | undefined;
   try {
+    const activeAuthUser = await waitForAuthReadyWithToken();
     if (!exists) {
       const authIdentity = resolveAuthUserCreateIdentity({
         targetUid: uid,
         isTelegramProfile: isTgProfile,
         fallbackEmail: cleanEmail,
-        authCurrentUser: auth.currentUser,
+        authCurrentUser: activeAuthUser,
       });
       const createPayload = buildUserProfileCreateDoc({
         uid: authIdentity.uid,
@@ -592,7 +600,7 @@ export async function saveCloudUserProfile(
         preferredLanguage: resolvedLanguage,
         avatar: payload.avatar,
         email: authIdentity.email,
-        provider: cleanProvider,
+        provider: isTgProfile ? 'telegram' : undefined,
         isTelegramProfile: isTgProfile,
         telegramId: cleanTelegramId,
         authUid: cleanAuthUid,
@@ -655,6 +663,8 @@ export async function saveCloudUserProfile(
       if (isTgProfile) {
         updatePayload.provider = 'telegram';
       } else if (
+        rawExisting &&
+        'provider' in rawExisting &&
         cleanProvider !== undefined &&
         cleanProvider !== null &&
         cleanProvider !== 'telegram'
@@ -664,7 +674,7 @@ export async function saveCloudUserProfile(
       if (options?.touchLogin) {
         updatePayload.lastLoginAt = serverTimestamp();
       }
-      if (options?.touchSeen) {
+      if (options?.touchSeen && (isTgProfile || (rawExisting && 'lastSeenAt' in rawExisting))) {
         updatePayload.lastSeenAt = serverTimestamp();
       }
       failedPayload = updatePayload;

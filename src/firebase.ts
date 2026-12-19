@@ -129,6 +129,19 @@ export function subscribeToAuth(
   return onAuthStateChanged(auth, callback);
 }
 
+export async function waitForAuthReadyWithToken(
+  user?: User | null
+): Promise<User | null> {
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady();
+  }
+  const activeUser = user ?? auth.currentUser;
+  if (activeUser && typeof activeUser.getIdToken === 'function') {
+    await activeUser.getIdToken();
+  }
+  return activeUser ?? null;
+}
+
 export async function signInWithTelegramMiniApp(): Promise<User> {
   if (auth.currentUser) {
     return auth.currentUser;
@@ -150,6 +163,7 @@ export async function signInWithGoogle(): Promise<User> {
   }
   try {
     const result = await signInWithPopup(auth, googleProvider);
+    await waitForAuthReadyWithToken(result.user);
     return result.user;
   } catch (error) {
     const code =

@@ -341,11 +341,7 @@ export function buildUserProfileCreateDoc<TTimestamp>(
     ? params.preferredLanguage
     : undefined;
   const cleanEmail = params.email.trim().slice(0, 128);
-  const resolvedProvider = isTelegramProfile
-    ? 'telegram'
-    : params.provider && params.provider !== 'telegram'
-    ? params.provider.trim().slice(0, 32)
-    : 'google';
+  const resolvedProvider = isTelegramProfile ? 'telegram' : undefined;
 
   const doc: Record<string, unknown> = {
     uid: params.uid,
@@ -362,31 +358,31 @@ export function buildUserProfileCreateDoc<TTimestamp>(
       currentStreak: 0,
       bestStreak: 0,
     },
-    gamesPlayed: 0,
-    wins: 0,
-    losses: 0,
-    currentWinStreak: 0,
-    bestWinStreak: 0,
-    modeStats: createEmptyPlayerModeStats(),
-    lastRatedRoomCode: null,
-    lastRatedMatchKey: null,
-    coinsBalance: INITIAL_WALLET_BALANCE,
-    initial1000Granted: true,
-    initial1000GrantedAt: params.serverTimestamp(),
-    dailyBonusStreak: 0,
-    lastDailyBonusClaimAt: null,
-    lastRescueClaimAt: null,
     email: cleanEmail || (isTelegramProfile ? '' : null),
-    provider: resolvedProvider || 'google',
-    isBanned: false,
-    bannedReason: null,
-    lastLoginAt: params.serverTimestamp(),
-    ...(params.touchSeen ? { lastSeenAt: params.serverTimestamp() } : {}),
     createdAt: params.serverTimestamp(),
     updatedAt: params.serverTimestamp(),
   };
 
   if (isTelegramProfile) {
+    doc.gamesPlayed = 0;
+    doc.wins = 0;
+    doc.losses = 0;
+    doc.currentWinStreak = 0;
+    doc.bestWinStreak = 0;
+    doc.modeStats = createEmptyPlayerModeStats();
+    doc.lastRatedRoomCode = null;
+    doc.lastRatedMatchKey = null;
+    doc.coinsBalance = INITIAL_WALLET_BALANCE;
+    doc.initial1000Granted = true;
+    doc.initial1000GrantedAt = params.serverTimestamp();
+    doc.dailyBonusStreak = 0;
+    doc.lastDailyBonusClaimAt = null;
+    doc.lastRescueClaimAt = null;
+    doc.isBanned = false;
+    doc.bannedReason = null;
+    doc.lastLoginAt = params.serverTimestamp();
+    doc.provider = resolvedProvider;
+    if (params.touchSeen) doc.lastSeenAt = params.serverTimestamp();
     if (params.telegramId !== undefined) doc.telegramId = params.telegramId;
     if (params.authUid !== undefined) doc.authUid = params.authUid;
     if (params.username !== undefined) doc.username = params.username;
