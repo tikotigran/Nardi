@@ -154,7 +154,7 @@ export const DailyBonusModal: React.FC<DailyBonusModalProps> = ({
         </div>
 
         {error && (
-          <div className="mt-3 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3.5 py-2 text-xs text-rose-200">
+          <div className="mt-3 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3.5 py-2 text-xs text-rose-200 break-words [overflow-wrap:anywhere]">
             {error}
           </div>
         )}
