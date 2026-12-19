@@ -1237,6 +1237,19 @@ export async function claimDailyBonus(
   let activePath = walletPath;
   let lastDiagnostic: Record<string, unknown> | null = null;
   let lastObservedDocAuthUid: string | null = null;
+  let lastSchemaDiag = '';
+
+  const USER_ALLOWED_KEYS = new Set([
+    'uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar', 'rating', 'stats',
+    'gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak', 'modeStats',
+    'lastRatedRoomCode', 'lastRatedMatchKey',
+    'coinsBalance', 'initial1000Granted', 'initial1000GrantedAt', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt',
+    'telegramId', 'authUid', 'username', 'firstName', 'lastName', 'languageCode', 'provider', 'lastSeenAt',
+    'isBanned', 'bannedReason', 'bannedAt', 'lastLoginAt', 'createdAt', 'updatedAt',
+  ]);
+  const WALLET_ALLOWED_KEYS = new Set([
+    'uid', 'balance', 'frozen', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'createdAt', 'updatedAt',
+  ]);
 
   const formatClaimErrorWithDetails = (
     err: unknown,
@@ -1248,8 +1261,8 @@ export async function claimDailyBonus(
     );
     const activeAuth = auth.currentUser?.uid ?? 'none';
     const docAuth = lastObservedDocAuthUid ?? 'none';
-    const diagSuffix = ` [${activePath} | uid=${uid} | auth=${activeAuth} | docAuth=${docAuth} | code=${code ?? 'unknown'}]`;
-    return `${base}${diagSuffix}`;
+    const extra = lastSchemaDiag ? ` | ${lastSchemaDiag}` : '';
+    return `${base} [${activePath} | uid=${uid} | auth=${activeAuth} | docAuth=${docAuth} | code=${code ?? 'unknown'}${extra}]`;
   };
 
   const relinkTelegramIfNeeded = async (
@@ -1364,7 +1377,7 @@ export async function claimDailyBonus(
         throw mismatchErr;
       }
 
-      const wallet = walletSnap.data() as WalletDoc;
+      const wallet = walletSnap.data() as WalletDoc & Record<string, unknown>;
       const currentBalance = Math.max(0, Math.floor(Number(wallet.balance) || 0));
       const prevStreak =
         typeof userData.dailyBonusStreak === 'number' && Number.isFinite(userData.dailyBonusStreak)
@@ -1394,6 +1407,16 @@ export async function claimDailyBonus(
       const expectedReward = getDailyBonusReward(nextStreak);
       const nextBalance = currentBalance + expectedReward;
 
+      const uExtra = Object.keys(userData).filter((k) => !USER_ALLOWED_KEYS.has(k));
+      const wExtra = Object.keys(wallet).filter((k) => !WALLET_ALLOWED_KEYS.has(k));
+      lastSchemaDiag =
+        `bal=${String(wallet.balance)}(${typeof wallet.balance}) frz=${String(wallet.frozen)} ` +
+        `wAct=${String(wallet.lastAction)} wCr=${Boolean(wallet.createdAt)} wUid=${String(wallet.uid)} ` +
+        `uCr=${Boolean(userData.createdAt)} uUid=${String(userData.uid)} uCoin=${String(userData.coinsBalance)} ` +
+        `uStrk=${String(userData.dailyBonusStreak)}->${nextStreak} rwd=${expectedReward} ` +
+        `uBan=${String(userData.isBanned)} lastClm=${lastClaimMs ?? 'null'} ` +
+        `uExtra=${uExtra.join(',') || '-'} wExtra=${wExtra.join(',') || '-'}`;
+
       lastDiagnostic = {
         authUid,
         targetUserId: uid,
@@ -1406,6 +1429,7 @@ export async function claimDailyBonus(
         lastRoomCode: null,
         isTelegramActor: isTgActor,
         txIdMatchesMask: /^daily_[a-zA-Z0-9_\-]+$/.test(txId),
+        schema: lastSchemaDiag,
       };
       console.info('[dailyBonus] Executing runTransaction:', lastDiagnostic);
 
