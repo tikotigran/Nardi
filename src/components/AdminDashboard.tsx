@@ -43,11 +43,14 @@ import {
   extractAnyTimestampMs,
   filterAndSortAdminPlayers,
   isAdminRoomStale,
+  isOwnerAdminEmail,
   sanitizeEconomyConfig,
 } from '../services/adminLogic';
 import {
+  AdminDeleteUserResult,
   adminAdjustPlayerBalance,
   adminCleanupStaleRooms,
+  adminDeleteUserCompletely,
   adminForceCloseRoom,
   adminSetPlayerBan,
   fetchPlayerTransactionsAdmin,
@@ -270,6 +273,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [banReason, setBanReason] = useState<string>('');
   const [banBusy, setBanBusy] = useState(false);
   const [banError, setBanError] = useState<string | null>(null);
+
+  // Full user deletion state
+  const [deleteTarget, setDeleteTarget] = useState<AdminUserRecord | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [playersNotice, setPlayersNotice] = useState<string | null>(null);
+  const [playersError, setPlayersError] = useState<string | null>(null);
 
   // Economy settings form
   const [econRake, setEconRake] = useState<string>(String(economyConfig.rakePercent));
@@ -537,6 +547,67 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       );
     } finally {
       setBanBusy(false);
+    }
+  };
+
+  const isProtectedAdminAccount = (player: AdminUserRecord): boolean => {
+    if (player.uid === currentUid) return true;
+    return isOwnerAdminEmail(player.email ?? null, true);
+  };
+
+  const openDeleteConfirm = (player: AdminUserRecord) => {
+    if (isProtectedAdminAccount(player)) {
+      setPlayersError('Нельзя удалить собственный аккаунт или аккаунт владельца.');
+      return;
+    }
+    setDeleteError(null);
+    setDeleteTarget(player);
+  };
+
+  const formatDeleteSummary = (res: AdminDeleteUserResult): string => {
+    const parts: string[] = [];
+    if (res.deletedUserDoc) parts.push('профиль');
+    if (res.deletedWalletDoc) parts.push('кошелёк');
+    if (res.deletedDeposits > 0) parts.push(`пополнений: ${res.deletedDeposits}`);
+    if (res.deletedPayouts > 0) parts.push(`выплат: ${res.deletedPayouts}`);
+    if (res.deletedRooms > 0) parts.push(`комнат: ${res.deletedRooms}`);
+    if (res.deletedAuthUser) parts.push('аккаунт Auth');
+    const details = parts.length > 0 ? parts.join(', ') : 'связанные записи не найдены';
+    return `Аккаунт ${res.uid} полностью удалён (${details}).`;
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!deleteTarget) return;
+    if (isProtectedAdminAccount(deleteTarget)) {
+      setDeleteError('Нельзя удалить собственный аккаунт или аккаунт владельца.');
+      return;
+    }
+    const target = deleteTarget;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    setPlayersNotice(null);
+    setPlayersError(null);
+    try {
+      const res = await adminDeleteUserCompletely(target.uid);
+      setUsers((prev) => prev.filter((u) => u.uid !== target.uid));
+      setWallets((prev) => prev.filter((w) => w.uid !== target.uid));
+      setRooms((prev) =>
+        prev.filter((r) => r.hostUid !== target.uid && r.guestUid !== target.uid)
+      );
+      setDeposits((prev) => prev.filter((d) => d.uid !== target.uid));
+      setPayouts((prev) => prev.filter((p) => p.uid !== target.uid));
+      if (selectedUid === target.uid) {
+        setSelectedUid(null);
+      }
+      setDeleteTarget(null);
+      setPlayersNotice(formatDeleteSummary(res));
+      window.setTimeout(() => setPlayersNotice(null), 8000);
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Не удалось полностью удалить аккаунт.'
+      );
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -1374,6 +1445,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
+            {playersNotice && (
+              <div
+                className="rounded-xl border border-[#2d4932] bg-[#142017] px-3.5 py-2.5 text-xs text-[#86efac]"
+                data-testid="admin-players-notice"
+              >
+                {playersNotice}
+              </div>
+            )}
+            {playersError && (
+              <div
+                className="rounded-xl border border-[#6b342e] bg-[#2d1513] px-3.5 py-2.5 text-xs text-[#fca5a5]"
+                data-testid="admin-players-error"
+              >
+                {playersError}
+              </div>
+            )}
+
             {sortedPlayers.length === 0 ? (
               <div className="py-10 text-center text-xs text-[#9c8467]">
                 Игроки по заданному фильтру не найдены.
@@ -1391,12 +1479,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <th className="py-2.5 px-3 font-semibold text-right">Доступно</th>
                       <th className="py-2.5 px-3 font-semibold text-right">В ставках</th>
                       <th className="py-2.5 px-3 font-semibold">Последний вход</th>
-                      <th className="py-2.5 pl-3 font-semibold">Статус</th>
+                      <th className="py-2.5 px-3 font-semibold">Статус</th>
+                      <th className="py-2.5 pl-3 font-semibold text-right">Действия</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#2a1c12]">
                     {sortedPlayers.map((player) => {
                       const w = walletMap[player.uid];
+                      const protectedAccount = isProtectedAdminAccount(player);
                       return (
                         <tr
                           key={player.uid}
@@ -1443,7 +1533,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <td className="py-3 px-3 font-mono-tabular text-[#bfa98a] whitespace-nowrap">
                             {formatDateTime(player.lastLoginAtMs ?? player.updatedAtMs)}
                           </td>
-                          <td className="py-3 pl-3 whitespace-nowrap">
+                          <td className="py-3 px-3 whitespace-nowrap">
                             {player.isBanned ? (
                               <span className="inline-flex items-center gap-1 text-[#f87171] font-semibold">
                                 <XCircle className="w-3.5 h-3.5" />
@@ -1455,6 +1545,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 <span>Активен</span>
                               </span>
                             )}
+                          </td>
+                          <td
+                            className="py-3 pl-3 text-right whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              disabled={protectedAccount || (deleteBusy && deleteTarget?.uid === player.uid)}
+                              onClick={() => openDeleteConfirm(player)}
+                              title={
+                                protectedAccount
+                                  ? 'Защищённый аккаунт администратора'
+                                  : 'Удалить профиль, кошелёк, заявки, комнаты и Auth'
+                              }
+                              data-testid={`admin-delete-user-btn-${player.uid}`}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] text-[#fca5a5] text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Удалить полностью</span>
+                            </button>
                           </td>
                         </tr>
                       );
@@ -2133,28 +2243,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {banError && <p className="text-xs text-[#f87171]">{banError}</p>}
                 </div>
 
-                <button
-                  type="button"
-                  disabled={banBusy || selectedPlayer.uid === currentUid}
-                  onClick={() => void handleToggleBan()}
-                  data-testid="admin-ban-toggle-btn"
-                  className={`w-full inline-flex items-center justify-center gap-2 py-2 rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
-                    selectedPlayer.isBanned
-                      ? 'border-[#2d4932] bg-[#142017] hover:bg-[#1c2e20] text-[#86efac]'
-                      : 'border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] text-[#fca5a5]'
-                  }`}
-                >
-                  <Ban className="w-3.5 h-3.5" />
-                  <span>
-                    {selectedPlayer.uid === currentUid
-                      ? 'Текущий администратор'
-                      : banBusy
-                      ? 'Обновление…'
-                      : selectedPlayer.isBanned
-                      ? 'Разблокировать игрока'
-                      : 'Заблокировать игрока'}
-                  </span>
-                </button>
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled={banBusy || selectedPlayer.uid === currentUid}
+                    onClick={() => void handleToggleBan()}
+                    data-testid="admin-ban-toggle-btn"
+                    className={`w-full inline-flex items-center justify-center gap-2 py-2 rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                      selectedPlayer.isBanned
+                        ? 'border-[#2d4932] bg-[#142017] hover:bg-[#1c2e20] text-[#86efac]'
+                        : 'border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] text-[#fca5a5]'
+                    }`}
+                  >
+                    <Ban className="w-3.5 h-3.5" />
+                    <span>
+                      {selectedPlayer.uid === currentUid
+                        ? 'Текущий администратор'
+                        : banBusy
+                        ? 'Обновление…'
+                        : selectedPlayer.isBanned
+                        ? 'Разблокировать игрока'
+                        : 'Заблокировать игрока'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isProtectedAdminAccount(selectedPlayer) || deleteBusy}
+                    onClick={() => openDeleteConfirm(selectedPlayer)}
+                    data-testid="admin-modal-delete-user-btn"
+                    className="w-full inline-flex items-center justify-center gap-2 py-2 rounded-lg border border-[#7f2d26] bg-[#261110] hover:bg-[#3b1917] text-[#fecaca] text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>
+                      {isProtectedAdminAccount(selectedPlayer)
+                        ? 'Защищённый аккаунт'
+                        : 'Удалить полностью'}
+                    </span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -2289,6 +2416,104 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           adminUid={currentUid}
           onBackToAdmin={() => setSpectatingRoomCode(null)}
         />
+      )}
+
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-user-modal-title"
+          data-testid="admin-delete-user-modal"
+          onClick={() => {
+            if (!deleteBusy) {
+              setDeleteTarget(null);
+              setDeleteError(null);
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#7f2d26] bg-[#1b110c] p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3
+                  id="delete-user-modal-title"
+                  className="font-display text-lg font-bold text-[#fecaca]"
+                >
+                  Удалить аккаунт полностью?
+                </h3>
+                <p className="text-xs text-[#bfa98a] mt-1 leading-relaxed">
+                  Действие необратимо. Через серверную функцию будут удалены профиль{' '}
+                  <span className="font-mono-tabular text-[#faf2e4]">users/{deleteTarget.uid}</span>{' '}
+                  (включая матчи), кошелёк с транзакциями, заявки на пополнение/вывод и связанные комнаты
+                  {deleteTarget.uid.startsWith('tg_') ? '.' : ', а также запись в Firebase Authentication.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError(null);
+                }}
+                aria-label="Закрыть"
+                className="p-1 rounded-lg text-[#9c8467] hover:text-[#faf2e4] hover:bg-[#2a1b12] cursor-pointer disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-[#3d2618] bg-[#140d09] p-3 space-y-1 text-xs">
+              <div className="font-semibold text-[#faf2e4]">{deleteTarget.name}</div>
+              {deleteTarget.email && (
+                <div className="text-[#d8c7ae] break-all">{deleteTarget.email}</div>
+              )}
+              <div className="font-mono-tabular text-[11px] text-[#9c8467] break-all">
+                UID: {deleteTarget.uid}
+              </div>
+            </div>
+
+            {deleteError && (
+              <div
+                className="rounded-xl border border-[#6b342e] bg-[#2d1513] px-3 py-2 text-xs text-[#fca5a5]"
+                data-testid="admin-delete-user-error"
+              >
+                {deleteError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError(null);
+                }}
+                data-testid="admin-delete-user-cancel"
+                className="px-4 py-2 rounded-lg border border-[#4a311f] bg-[#241811] hover:bg-[#2f2017] text-xs font-semibold text-[#dfd1bc] cursor-pointer disabled:opacity-50"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => void handleConfirmDeleteUser()}
+                data-testid="admin-delete-user-confirm"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#9b342c] bg-[#7f1d1d] hover:bg-[#991b1b] text-xs font-bold text-[#fef2f2] cursor-pointer disabled:opacity-60"
+              >
+                {deleteBusy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>{deleteBusy ? 'Удаление…' : 'Удалить навсегда'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </main>
   );

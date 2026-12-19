@@ -24,7 +24,14 @@ import {
   WalletDoc,
   WalletTransactionDoc,
 } from '../game/types';
-import { OperationType, auth, db, handleFirestoreError } from '../firebase';
+import { httpsCallable } from 'firebase/functions';
+import {
+  OperationType,
+  auth,
+  db,
+  functions,
+  handleFirestoreError,
+} from '../firebase';
 import {
   applyAdminForcedDiceToBoard,
   assertAdminDiceAccess,
@@ -815,5 +822,71 @@ export async function adminForceRoomDice(params: {
       throw error;
     }
     handleFirestoreError(error, OperationType.UPDATE, roomPath);
+  }
+}
+
+export interface AdminDeleteUserResult {
+  uid: string;
+  deletedUserDoc: boolean;
+  deletedWalletDoc: boolean;
+  deletedDeposits: number;
+  deletedPayouts: number;
+  deletedRooms: number;
+  deletedAuthUser: boolean;
+}
+
+const VALID_DELETE_UID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export async function adminDeleteUserCompletely(
+  targetUid: string
+): Promise<AdminDeleteUserResult> {
+  const cleanUid = targetUid.trim();
+  if (!VALID_DELETE_UID_RE.test(cleanUid)) {
+    throw new Error('Некорректный UID пользователя.');
+  }
+
+  const callable = httpsCallable<{ uid: string }, AdminDeleteUserResult>(
+    functions,
+    'deleteUserCompletely'
+  );
+
+  try {
+    const res = await callable({ uid: cleanUid });
+    return res.data;
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
+    const message =
+      err instanceof Error ? err.message : 'Не удалось удалить аккаунт.';
+
+    if (code === 'functions/not-found') {
+      throw new Error(
+        'Cloud Function deleteUserCompletely ещё не задеплоена в проект inardi-df7fc (us-central1). Выполните: npm --prefix functions install && firebase deploy --only functions:deleteUserCompletely'
+      );
+    }
+    if (code === 'functions/unauthenticated') {
+      throw new Error('Требуется авторизация администратора.');
+    }
+    if (code === 'functions/permission-denied') {
+      throw new Error('Недостаточно прав: доступно только администраторам.');
+    }
+    if (code === 'functions/failed-precondition') {
+      throw new Error(message || 'Этот аккаунт защищён от удаления.');
+    }
+    if (code === 'functions/invalid-argument') {
+      throw new Error(message || 'Некорректный UID пользователя.');
+    }
+    if (code === 'functions/internal') {
+      const lower = message.trim().toLowerCase();
+      const isGeneric = !lower || /^internal(\s*\[\d+\])?$/.test(lower);
+      throw new Error(
+        isGeneric
+          ? 'Функция deleteUserCompletely ещё не задеплоена в проект inardi-df7fc (регион us-central1 возвращает 404). Выполните: npm --prefix functions install && firebase deploy --only functions:deleteUserCompletely — или удалите аккаунт скриптом scripts/cleanup-test-users.mjs.'
+          : `Ошибка функции удаления: ${message}`
+      );
+    }
+    throw new Error(message);
   }
 }
