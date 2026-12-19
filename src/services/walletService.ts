@@ -42,13 +42,17 @@ import {
   formatCoins,
   formatCountdownMs,
   formatWalletClaimErrorMessage,
+  getDailyBonusReward,
 } from './walletLogic';
 import {
   createDefaultProfile,
   loadPlayerProfile,
   savePlayerProfile,
 } from './profileService';
-import { saveCloudUserProfile } from './userProfileService';
+import {
+  fetchCloudUserProfile,
+  saveCloudUserProfile,
+} from './userProfileService';
 
 const LOCAL_ECONOMY_KEY = 'narde_economy_config_v1';
 
@@ -970,13 +974,25 @@ async function ensureProfileAndWalletReadyForClaim(
   uid: string,
   options?: BonusClaimOptions
 ): Promise<void> {
+  const userPath = `users/${uid}`;
+  const walletPath = `wallets/${uid}`;
   const userRef = doc(db, 'users', uid);
   const walletRef = doc(db, 'wallets', uid);
 
-  const [userSnap, walletSnap] = await Promise.all([
-    getDoc(userRef),
-    getDoc(walletRef),
-  ]);
+  let userSnap;
+  let walletSnap;
+  try {
+    [userSnap, walletSnap] = await Promise.all([
+      getDoc(userRef),
+      getDoc(walletRef),
+    ]);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `${userPath} | ${walletPath}`);
+  }
+
+  const userData = userSnap.exists()
+    ? (userSnap.data() as Record<string, unknown>)
+    : null;
 
   if (!userSnap.exists()) {
     const baseProfile = options?.fallbackProfile ?? createDefaultProfile();
@@ -985,9 +1001,21 @@ async function ensureProfileAndWalletReadyForClaim(
       { ...baseProfile, id: uid },
       { email: options?.email ?? baseProfile.email ?? null, touchLogin: true }
     );
+  } else if (userData && ('preferredMode' in userData || 'id' in userData)) {
+    const existingProfile = await fetchCloudUserProfile(uid);
+    if (existingProfile) {
+      await saveCloudUserProfile(uid, existingProfile, {
+        email: options?.email ?? existingProfile.email ?? null,
+      });
+    }
   }
 
-  if (!walletSnap.exists()) {
+  if (
+    !walletSnap.exists() ||
+    !userData ||
+    userData.initial1000Granted !== true ||
+    typeof userData.coinsBalance !== 'number'
+  ) {
     await ensureWalletInitialized('firebase', uid);
   }
 }
@@ -1060,8 +1088,12 @@ export async function claimDailyBonus(
   const userRef = doc(db, 'users', uid);
   const txRef = doc(db, 'wallets', uid, 'transactions', txId);
 
+  let activePath = `wallets/${uid}`;
+
   try {
+    activePath = `prepare:${uid}`;
     await ensureProfileAndWalletReadyForClaim(uid, options);
+    activePath = `${walletPath}+users/${uid}+transactions/${txId}`;
 
     return await runTransaction(db, async (tx) => {
       const [userSnap, walletSnap] = await Promise.all([
@@ -1106,7 +1138,7 @@ export async function claimDailyBonus(
         lastClaimMs !== null && nowMs - lastClaimMs > DAILY_BONUS_RESET_MS
           ? 1
           : status.nextStreakDay;
-      const reward = status.nextReward;
+      const reward = getDailyBonusReward(nextStreak);
       const nextBalance = wallet.balance + reward;
 
       tx.update(userRef, {
@@ -1165,7 +1197,7 @@ export async function claimDailyBonus(
     ) {
       throw error;
     }
-    logFirestoreError(error, OperationType.WRITE, walletPath);
+    logFirestoreError(error, OperationType.WRITE, activePath);
     throw new Error(
       formatWalletClaimErrorMessage(error, 'Не удалось получить ежедневный бонус.')
     );
@@ -1242,8 +1274,12 @@ export async function claimRescueRefill(
   const userRef = doc(db, 'users', uid);
   const txRef = doc(db, 'wallets', uid, 'transactions', txId);
 
+  let activePath = walletPath;
+
   try {
+    activePath = `prepare:${uid}`;
     await ensureProfileAndWalletReadyForClaim(uid, options);
+    activePath = `${walletPath}+users/${uid}+transactions/${txId}`;
 
     return await runTransaction(db, async (tx) => {
       const [userSnap, walletSnap] = await Promise.all([
@@ -1340,7 +1376,7 @@ export async function claimRescueRefill(
     ) {
       throw error;
     }
-    logFirestoreError(error, OperationType.WRITE, walletPath);
+    logFirestoreError(error, OperationType.WRITE, activePath);
     throw new Error(
       formatWalletClaimErrorMessage(
         error,

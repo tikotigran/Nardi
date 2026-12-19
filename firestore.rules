@@ -509,12 +509,18 @@ service cloud.firestore {
           'coinsBalance', 'initial1000Granted', 'initial1000GrantedAt',
           'dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt', 'updatedAt'
         ])
+        && 'initial1000Granted' in incoming()
+        && 'initial1000GrantedAt' in incoming()
+        && 'coinsBalance' in incoming()
         && incoming().initial1000Granted == true
         && incoming().initial1000GrantedAt == request.time
         && (
           !incoming().diff(existing()).affectedKeys().hasAny(['dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt'])
           || (
             !('coinsBalance' in existing())
+            && 'dailyBonusStreak' in incoming()
+            && 'lastDailyBonusClaimAt' in incoming()
+            && 'lastRescueClaimAt' in incoming()
             && incoming().dailyBonusStreak == 0
             && incoming().lastDailyBonusClaimAt == null
             && incoming().lastRescueClaimAt == null
@@ -553,6 +559,10 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'coinsBalance', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt', 'updatedAt'
         ])
+        && 'dailyBonusStreak' in incoming()
+        && 'lastDailyBonusClaimAt' in incoming()
+        && 'lastRescueClaimAt' in incoming()
+        && 'coinsBalance' in incoming()
         && incoming().dailyBonusStreak == 0
         && incoming().lastDailyBonusClaimAt == null
         && incoming().lastRescueClaimAt == null
@@ -692,8 +702,8 @@ service cloud.firestore {
     }
 
     function isValidUserOnlineMatchResultUpdate(userId) {
-      let roomCode = incoming().lastRatedRoomCode;
-      let matchKey = incoming().lastRatedMatchKey;
+      let roomCode = ('lastRatedRoomCode' in incoming() && incoming().lastRatedRoomCode is string) ? incoming().lastRatedRoomCode : '';
+      let matchKey = ('lastRatedMatchKey' in incoming() && incoming().lastRatedMatchKey is string) ? incoming().lastRatedMatchKey : '';
       let room = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
       let won = didUserWinOnlineMatch(room, userId);
       return request.auth.uid == userId
