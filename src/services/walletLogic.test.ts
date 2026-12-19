@@ -31,6 +31,7 @@ import {
   computeInitial1000Migration,
   extractFirestoreErrorCode,
   formatWalletClaimErrorMessage,
+  planProfilePreparationForClaim,
   validateTableStake,
 } from './walletLogic';
 import { quoteDepositConversion } from './cashierLogic';
@@ -488,5 +489,120 @@ test('extractFirestoreErrorCode and formatWalletClaimErrorMessage handle JSON, c
   assert.equal(
     formatWalletClaimErrorMessage(new Error('unknown error'), 'Fallback'),
     'Fallback'
+  );
+});
+
+test('planProfilePreparationForClaim handles missing Telegram profile, stale authUid, legacy phone field, and ready state', () => {
+  // Missing profile -> create + init wallet
+  assert.deepEqual(
+    planProfilePreparationForClaim({
+      isTelegramActor: true,
+      authUid: 'anon_new',
+      userExists: false,
+      userData: null,
+      walletExists: false,
+    }),
+    {
+      needsCreate: true,
+      needsAuthRelink: false,
+      needsLegacyCleanup: false,
+      needsProfileRepair: false,
+      needsWalletInit: true,
+    }
+  );
+
+  // Existing Telegram profile with stale authUid -> relink BEFORE wallet read/init
+  assert.deepEqual(
+    planProfilePreparationForClaim({
+      isTelegramActor: true,
+      authUid: 'anon_new',
+      userExists: true,
+      userData: {
+        uid: 'tg_12345',
+        authUid: 'anon_old',
+        createdAt: { toMillis: () => 1 },
+        initial1000Granted: true,
+        coinsBalance: 1000,
+      },
+      walletExists: true,
+    }),
+    {
+      needsCreate: false,
+      needsAuthRelink: true,
+      needsLegacyCleanup: false,
+      needsProfileRepair: true,
+      needsWalletInit: false,
+    }
+  );
+
+  // Existing Telegram profile missing authUid and containing deprecated phone field
+  assert.deepEqual(
+    planProfilePreparationForClaim({
+      isTelegramActor: true,
+      authUid: 'anon_new',
+      userExists: true,
+      userData: {
+        uid: 'tg_12345',
+        phone: '+70000000000',
+        createdAt: { toMillis: () => 1 },
+        initial1000Granted: true,
+        coinsBalance: 1000,
+      },
+      walletExists: true,
+    }),
+    {
+      needsCreate: false,
+      needsAuthRelink: true,
+      needsLegacyCleanup: true,
+      needsProfileRepair: true,
+      needsWalletInit: false,
+    }
+  );
+
+  // Healthy Telegram profile & wallet -> no repair or init needed
+  assert.deepEqual(
+    planProfilePreparationForClaim({
+      isTelegramActor: true,
+      authUid: 'anon_new',
+      userExists: true,
+      userData: {
+        uid: 'tg_12345',
+        authUid: 'anon_new',
+        createdAt: { toMillis: () => 1 },
+        initial1000Granted: true,
+        coinsBalance: 1000,
+      },
+      walletExists: true,
+    }),
+    {
+      needsCreate: false,
+      needsAuthRelink: false,
+      needsLegacyCleanup: false,
+      needsProfileRepair: false,
+      needsWalletInit: false,
+    }
+  );
+
+  // Google user profile -> never requests Telegram auth relink
+  assert.deepEqual(
+    planProfilePreparationForClaim({
+      isTelegramActor: false,
+      authUid: 'google_uid_1',
+      userExists: true,
+      userData: {
+        uid: 'google_uid_1',
+        createdAt: { toMillis: () => 1 },
+        initial1000Granted: true,
+        coinsBalance: 1000,
+      },
+      walletExists: false,
+    }),
+    {
+      needsCreate: false,
+      needsAuthRelink: false,
+      needsLegacyCleanup: false,
+      needsProfileRepair: false,
+      needsWalletInit: true,
+    }
   );
 });

@@ -331,6 +331,65 @@ export function formatWalletClaimErrorMessage(
   return fallbackMessage;
 }
 
+export interface ProfileClaimReadinessPlan {
+  needsCreate: boolean;
+  needsAuthRelink: boolean;
+  needsLegacyCleanup: boolean;
+  needsProfileRepair: boolean;
+  needsWalletInit: boolean;
+}
+
+/**
+ * Pure helper determining what preparation steps are required on `users/{uid}`
+ * and `wallets/{uid}` before executing a daily bonus or rescue refill transaction.
+ */
+export function planProfilePreparationForClaim(params: {
+  isTelegramActor: boolean;
+  authUid: string | null;
+  userExists: boolean;
+  userData: Record<string, unknown> | null;
+  walletExists: boolean;
+}): ProfileClaimReadinessPlan {
+  const { isTelegramActor, authUid, userExists, userData, walletExists } = params;
+  if (!userExists || !userData) {
+    return {
+      needsCreate: true,
+      needsAuthRelink: false,
+      needsLegacyCleanup: false,
+      needsProfileRepair: false,
+      needsWalletInit: true,
+    };
+  }
+
+  const existingAuthUid =
+    typeof userData.authUid === 'string' && userData.authUid.trim()
+      ? userData.authUid.trim()
+      : null;
+  const needsAuthRelink =
+    isTelegramActor && Boolean(authUid) && existingAuthUid !== authUid;
+
+  const needsLegacyCleanup =
+    'preferredMode' in userData ||
+    'id' in userData ||
+    'phone' in userData ||
+    typeof userData.uid !== 'string' ||
+    !userData.uid.trim() ||
+    !userData.createdAt;
+
+  const needsWalletInit =
+    !walletExists ||
+    userData.initial1000Granted !== true ||
+    typeof userData.coinsBalance !== 'number';
+
+  return {
+    needsCreate: false,
+    needsAuthRelink,
+    needsLegacyCleanup,
+    needsProfileRepair: needsAuthRelink || needsLegacyCleanup,
+    needsWalletInit,
+  };
+}
+
 export function formatCoins(amount: number): string {
   const safe = Math.round(Number.isFinite(amount) ? amount : 0);
   const absFormatted = Math.abs(safe)

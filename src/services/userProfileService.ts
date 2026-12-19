@@ -384,6 +384,9 @@ export async function linkTelegramCloudSession(params: {
     if ('id' in rawExisting) {
       updatePayload.id = deleteField();
     }
+    if ('phone' in rawExisting) {
+      updatePayload.phone = deleteField();
+    }
 
     try {
       await setDoc(ref, updatePayload, { merge: true });
@@ -590,6 +593,9 @@ export async function saveCloudUserProfile(
       }
       if (rawExisting && 'id' in rawExisting) {
         updatePayload.id = deleteField();
+      }
+      if (rawExisting && 'phone' in rawExisting) {
+        updatePayload.phone = deleteField();
       }
       if (cleanEmail) {
         updatePayload.email = cleanEmail;

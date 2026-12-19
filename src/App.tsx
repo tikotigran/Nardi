@@ -1661,7 +1661,10 @@ export default function App() {
     try {
       const tgUser = getTelegramUserContext();
       const fallbackProfile = isTelegramMiniApp()
-        ? buildTelegramProfileSeed(tgUser, profileRef.current)
+        ? {
+            ...buildTelegramProfileSeed(tgUser, profileRef.current),
+            authUid: authUser?.uid ?? profileRef.current.authUid ?? null,
+          }
         : profileRef.current;
       const result = await claimDailyBonus(lobbyTransport, currentActorId, {
         fallbackProfile,
@@ -1695,7 +1698,7 @@ export default function App() {
     } finally {
       setDailyBonusBusy(false);
     }
-  }, [authUser?.email, currentActorId, lobbyTransport]);
+  }, [authUser?.email, authUser?.uid, currentActorId, lobbyTransport]);
 
   const handleClaimRescueRefill = useCallback(async () => {
     setRescueBusy(true);
@@ -1704,7 +1707,10 @@ export default function App() {
     try {
       const tgUser = getTelegramUserContext();
       const fallbackProfile = isTelegramMiniApp()
-        ? buildTelegramProfileSeed(tgUser, profileRef.current)
+        ? {
+            ...buildTelegramProfileSeed(tgUser, profileRef.current),
+            authUid: authUser?.uid ?? profileRef.current.authUid ?? null,
+          }
         : profileRef.current;
       const result = await claimRescueRefill(lobbyTransport, currentActorId, {
         fallbackProfile,
@@ -1737,7 +1743,7 @@ export default function App() {
     } finally {
       setRescueBusy(false);
     }
-  }, [authUser?.email, currentActorId, lobbyTransport]);
+  }, [authUser?.email, authUser?.uid, currentActorId, lobbyTransport]);
 
   const handleRequestCoinPack = useCallback(
     async (pack: CoinPack, paymentMethod: CoinPackPaymentMethod) => {

@@ -632,6 +632,7 @@ service cloud.firestore {
       let reward = dailyBonusRewardForStreak(expectedStreak);
       return isUserDocOwnedByCaller(existing(), userId)
         && (!('isBanned' in existing()) || existing().isBanned != true)
+        && exists(/databases/$(database)/documents/wallets/$(userId))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'coinsBalance', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'updatedAt'
         ])
@@ -651,6 +652,7 @@ service cloud.firestore {
       let lastClaim = existingLastRescueClaim(existing());
       return isUserDocOwnedByCaller(existing(), userId)
         && (!('isBanned' in existing()) || existing().isBanned != true)
+        && exists(/databases/$(database)/documents/wallets/$(userId))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'coinsBalance', 'lastRescueClaimAt', 'updatedAt'
         ])
@@ -1314,7 +1316,8 @@ service cloud.firestore {
           request.auth.uid == userId
           || (
             isTelegramUserId(userId)
-            && (!('authUid' in incoming()) || incoming().authUid == request.auth.uid)
+            && ('authUid' in incoming())
+            && incoming().authUid == request.auth.uid
           )
         )
         && isValidUserProfileDoc(incoming(), userId)
@@ -1354,17 +1357,18 @@ service cloud.firestore {
         && (
           (
             (request.auth.uid == userId || isTelegramUserId(userId))
-            && (!isTelegramUserId(userId) || !('authUid' in incoming()) || incoming().authUid == request.auth.uid)
+            && (!isTelegramUserId(userId) || (('authUid' in incoming()) && incoming().authUid == request.auth.uid))
             && incoming().rating == existing().rating
             && incoming().stats == existing().stats
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar',
               'telegramId', 'authUid', 'username', 'firstName', 'lastName',
               'languageCode', 'provider', 'lastSeenAt',
-              'lastLoginAt', 'createdAt', 'updatedAt', 'preferredMode', 'id'
+              'lastLoginAt', 'createdAt', 'updatedAt', 'preferredMode', 'id', 'phone'
             ])
             && !('preferredMode' in incoming())
             && !('id' in incoming())
+            && !('phone' in incoming())
           )
           || isValidUserLegacyEconomyInit(userId)
           || isValidUserInitial1000Migration(userId)

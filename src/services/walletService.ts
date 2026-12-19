@@ -19,9 +19,11 @@ import {
 } from '../game/types';
 import {
   OperationType,
+  auth,
   db,
   handleFirestoreError,
   logFirestoreError,
+  signInWithTelegramMiniApp,
 } from '../firebase';
 import {
   DAILY_BONUS_COOLDOWN_MS,
@@ -43,6 +45,7 @@ import {
   formatCountdownMs,
   formatWalletClaimErrorMessage,
   getDailyBonusReward,
+  planProfilePreparationForClaim,
 } from './walletLogic';
 import {
   createDefaultProfile,
@@ -50,7 +53,13 @@ import {
   savePlayerProfile,
 } from './profileService';
 import {
+  getTelegramUserContext,
+  isTelegramActorId,
+  isTelegramMiniApp,
+} from './telegramAuth';
+import {
   fetchCloudUserProfile,
+  linkTelegramCloudSession,
   saveCloudUserProfile,
 } from './userProfileService';
 
@@ -979,43 +988,114 @@ async function ensureProfileAndWalletReadyForClaim(
   const userRef = doc(db, 'users', uid);
   const walletRef = doc(db, 'wallets', uid);
 
-  let userSnap;
-  let walletSnap;
-  try {
-    [userSnap, walletSnap] = await Promise.all([
-      getDoc(userRef),
-      getDoc(walletRef),
-    ]);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `${userPath} | ${walletPath}`);
+  let currentAuthUser = auth.currentUser;
+  if (!currentAuthUser && isTelegramMiniApp()) {
+    try {
+      currentAuthUser = await signInWithTelegramMiniApp();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, userPath);
+    }
+  }
+  const activeAuthUid = currentAuthUser?.uid ?? null;
+  if (!activeAuthUid) {
+    const authErr = new Error('User is not authenticated');
+    (authErr as Error & { code?: string }).code = 'unauthenticated';
+    throw authErr;
   }
 
-  const userData = userSnap.exists()
+  const isTgActor = isTelegramActorId(uid);
+  const tgUser = isTgActor ? getTelegramUserContext() : null;
+
+  // Read user profile FIRST so a stale/missing authUid on users/tg_${id}
+  // can be repaired before reading wallets/tg_${id} (which checks isActorOwner).
+  let userSnap;
+  try {
+    userSnap = await getDoc(userRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
+
+  let userData = userSnap.exists()
     ? (userSnap.data() as Record<string, unknown>)
     : null;
 
-  if (!userSnap.exists()) {
-    const baseProfile = options?.fallbackProfile ?? createDefaultProfile();
-    await saveCloudUserProfile(
-      uid,
-      { ...baseProfile, id: uid },
-      { email: options?.email ?? baseProfile.email ?? null, touchLogin: true }
-    );
-  } else if (userData && ('preferredMode' in userData || 'id' in userData)) {
-    const existingProfile = await fetchCloudUserProfile(uid);
-    if (existingProfile) {
-      await saveCloudUserProfile(uid, existingProfile, {
-        email: options?.email ?? existingProfile.email ?? null,
+  const initialPlan = planProfilePreparationForClaim({
+    isTelegramActor: isTgActor,
+    authUid: activeAuthUid,
+    userExists: userSnap.exists(),
+    userData,
+    walletExists: true,
+  });
+
+  if (initialPlan.needsCreate || initialPlan.needsProfileRepair) {
+    if (isTgActor && tgUser) {
+      await linkTelegramCloudSession({
+        profileId: uid,
+        authUid: activeAuthUid,
+        tgUser,
+        fallbackProfile: options?.fallbackProfile,
+        email: options?.email ?? null,
       });
+    } else if (initialPlan.needsCreate) {
+      const baseProfile = options?.fallbackProfile ?? createDefaultProfile();
+      await saveCloudUserProfile(
+        uid,
+        {
+          ...baseProfile,
+          id: uid,
+          ...(isTgActor ? { authUid: activeAuthUid, provider: 'telegram' } : {}),
+        },
+        {
+          email: options?.email ?? baseProfile.email ?? null,
+          ...(isTgActor ? { authUid: activeAuthUid, provider: 'telegram', touchSeen: true } : {}),
+          touchLogin: true,
+          knownExists: false,
+        }
+      );
+    } else {
+      const existingProfile = await fetchCloudUserProfile(uid);
+      if (existingProfile) {
+        await saveCloudUserProfile(
+          uid,
+          {
+            ...existingProfile,
+            id: uid,
+            ...(isTgActor ? { authUid: activeAuthUid, provider: 'telegram' } : {}),
+          },
+          {
+            email: options?.email ?? existingProfile.email ?? null,
+            ...(isTgActor ? { authUid: activeAuthUid, provider: 'telegram', touchSeen: true } : {}),
+          }
+        );
+      }
+    }
+
+    try {
+      const refreshedUserSnap = await getDoc(userRef);
+      userData = refreshedUserSnap.exists()
+        ? (refreshedUserSnap.data() as Record<string, unknown>)
+        : null;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, userPath);
     }
   }
 
-  if (
-    !walletSnap.exists() ||
-    !userData ||
-    userData.initial1000Granted !== true ||
-    typeof userData.coinsBalance !== 'number'
-  ) {
+  let walletSnap;
+  try {
+    walletSnap = await getDoc(walletRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, walletPath);
+  }
+
+  const walletPlan = planProfilePreparationForClaim({
+    isTelegramActor: isTgActor,
+    authUid: activeAuthUid,
+    userExists: Boolean(userData),
+    userData,
+    walletExists: walletSnap.exists(),
+  });
+
+  if (walletPlan.needsWalletInit) {
     await ensureWalletInitialized('firebase', uid);
   }
 }
