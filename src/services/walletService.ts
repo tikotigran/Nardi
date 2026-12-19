@@ -1028,13 +1028,15 @@ export interface BonusClaimOptions {
 
 async function ensureProfileAndWalletReadyForClaim(
   uid: string,
-  options?: BonusClaimOptions
+  options?: BonusClaimOptions,
+  onStep?: (stepPath: string) => void
 ): Promise<void> {
   const userPath = `users/${uid}`;
   const walletPath = `wallets/${uid}`;
   const userRef = doc(db, 'users', uid);
   const walletRef = doc(db, 'wallets', uid);
 
+  onStep?.(`auth:${uid}`);
   let currentAuthUser = await waitForAuthReadyWithToken(auth.currentUser);
   if (!currentAuthUser && isTelegramMiniApp()) {
     try {
@@ -1055,6 +1057,7 @@ async function ensureProfileAndWalletReadyForClaim(
 
   // Read user profile FIRST so a stale/missing authUid on users/tg_${id}
   // can be repaired before reading wallets/tg_${id} (which checks isActorOwner).
+  onStep?.(`get:${userPath}`);
   let userSnap;
   try {
     userSnap = await getDoc(userRef);
@@ -1076,6 +1079,7 @@ async function ensureProfileAndWalletReadyForClaim(
 
   if (initialPlan.needsCreate || initialPlan.needsProfileRepair) {
     if (isTgActor && tgUser) {
+      onStep?.(`link:${userPath}`);
       await linkTelegramCloudSession({
         profileId: uid,
         authUid: activeAuthUid,
@@ -1084,6 +1088,7 @@ async function ensureProfileAndWalletReadyForClaim(
         email: options?.email ?? null,
       });
     } else if (initialPlan.needsCreate) {
+      onStep?.(`create:${userPath}`);
       const candidateFallback =
         options?.fallbackProfile && options.fallbackProfile.id === uid
           ? options.fallbackProfile
@@ -1107,6 +1112,7 @@ async function ensureProfileAndWalletReadyForClaim(
         }
       );
     } else {
+      onStep?.(`repair:${userPath}`);
       const existingProfile = await fetchCloudUserProfile(uid);
       if (existingProfile) {
         await saveCloudUserProfile(
@@ -1124,6 +1130,7 @@ async function ensureProfileAndWalletReadyForClaim(
       }
     }
 
+    onStep?.(`refresh:${userPath}`);
     try {
       const refreshedUserSnap = await getDoc(userRef);
       userData = refreshedUserSnap.exists()
@@ -1134,6 +1141,7 @@ async function ensureProfileAndWalletReadyForClaim(
     }
   }
 
+  onStep?.(`get:${walletPath}`);
   let walletSnap;
   try {
     walletSnap = await getDoc(walletRef);
@@ -1150,6 +1158,7 @@ async function ensureProfileAndWalletReadyForClaim(
   });
 
   if (walletPlan.needsWalletInit) {
+    onStep?.(`init:${walletPath}`);
     await ensureWalletInitialized('firebase', uid);
   }
 }
@@ -1227,11 +1236,27 @@ export async function claimDailyBonus(
 
   let activePath = walletPath;
   let lastDiagnostic: Record<string, unknown> | null = null;
+  let lastObservedDocAuthUid: string | null = null;
+
+  const formatClaimErrorWithDetails = (
+    err: unknown,
+    code: string | null
+  ): string => {
+    const base = formatWalletClaimErrorMessage(
+      err,
+      'Не удалось получить ежедневный бонус.'
+    );
+    const activeAuth = auth.currentUser?.uid ?? 'none';
+    const docAuth = lastObservedDocAuthUid ?? 'none';
+    const diagSuffix = ` [${activePath} | uid=${uid} | auth=${activeAuth} | docAuth=${docAuth} | code=${code ?? 'unknown'}]`;
+    return `${base}${diagSuffix}`;
+  };
 
   const relinkTelegramIfNeeded = async (
     reason: string,
     force = false
   ): Promise<{ activeAuthUid: string | null; docAuthUid: string | null }> => {
+    activePath = `relink:${userPath}`;
     const activeUser = await waitForAuthReadyWithToken(auth.currentUser);
     const activeAuthUid = activeUser?.uid ?? null;
     if (!isTgActor || !activeAuthUid) {
@@ -1244,6 +1269,7 @@ export async function claimDailyBonus(
       typeof data?.authUid === 'string' && data.authUid.trim()
         ? data.authUid.trim()
         : null;
+    lastObservedDocAuthUid = docAuthUid;
 
     if (force || !snap.exists() || docAuthUid !== activeAuthUid) {
       const tgUser = getTelegramUserContext();
@@ -1297,6 +1323,7 @@ export async function claimDailyBonus(
         typeof refreshedData?.authUid === 'string' && refreshedData.authUid.trim()
           ? refreshedData.authUid.trim()
           : null;
+      lastObservedDocAuthUid = refreshedAuthUid;
       return { activeAuthUid, docAuthUid: refreshedAuthUid };
     }
 
@@ -1304,7 +1331,7 @@ export async function claimDailyBonus(
   };
 
   const executeClaimTransaction = async (): Promise<DailyBonusClaimResult> => {
-    activePath = `${walletPath}+${userPath}+${txPath}`;
+    activePath = `tx:${walletPath}+${userPath}+${txPath}`;
     return runTransaction(db, async (tx) => {
       const [userSnap, walletSnap] = await Promise.all([
         tx.get(userRef),
@@ -1327,6 +1354,7 @@ export async function claimDailyBonus(
         typeof userData.authUid === 'string' && userData.authUid.trim()
           ? userData.authUid.trim()
           : null;
+      lastObservedDocAuthUid = docAuthUid;
 
       if (isTgActor && (!authUid || docAuthUid !== authUid)) {
         const mismatchErr = new Error(
@@ -1431,7 +1459,9 @@ export async function claimDailyBonus(
 
   try {
     activePath = `prepare:${uid}`;
-    await ensureProfileAndWalletReadyForClaim(uid, options);
+    await ensureProfileAndWalletReadyForClaim(uid, options, (stepPath) => {
+      activePath = stepPath;
+    });
     if (isTgActor) {
       await relinkTelegramIfNeeded('pre_claim');
     }
@@ -1473,9 +1503,7 @@ export async function claimDailyBonus(
           message: retryError instanceof Error ? retryError.message : String(retryError),
         });
         logFirestoreError(retryError, OperationType.WRITE, activePath);
-        throw new Error(
-          formatWalletClaimErrorMessage(retryError, 'Не удалось получить ежедневный бонус.')
-        );
+        throw new Error(formatClaimErrorWithDetails(retryError, retryCode));
       }
     }
 
@@ -1496,9 +1524,7 @@ export async function claimDailyBonus(
       message: error instanceof Error ? error.message : String(error),
     });
     logFirestoreError(error, OperationType.WRITE, activePath);
-    throw new Error(
-      formatWalletClaimErrorMessage(error, 'Не удалось получить ежедневный бонус.')
-    );
+    throw new Error(formatClaimErrorWithDetails(error, errCode));
   }
 }
 
