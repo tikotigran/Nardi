@@ -143,6 +143,8 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     setCountry(profile.country);
   }, [profile]);
 
+  const tgUser = getTelegramUserContext();
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedName = name.trim().slice(0, 24) || t('playerDefaultName');
@@ -159,11 +161,9 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   };
 
   const accountIdentifier = authUser
-    ? authUser.email ||
-      (() => {
-        const tgUser = getTelegramUserContext();
-        return tgUser ? `Telegram ID: ${tgUser.id}` : null;
-      })()
+    ? authUser.email || (tgUser ? `Telegram ID: ${tgUser.id}` : null)
+    : tgUser
+    ? `Telegram ID: ${tgUser.id}`
     : null;
 
   const winRate =

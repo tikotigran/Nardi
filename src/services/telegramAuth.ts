@@ -56,9 +56,12 @@ export interface TelegramEnvironmentSource {
 export interface TelegramUserContext {
   id: number;
   displayName: string;
+  firstName?: string;
+  lastName?: string;
   username?: string;
   photoUrl?: string;
   languageCode?: AppLanguage;
+  rawLanguageCode?: string;
 }
 
 export interface TelegramEnvironmentDetection {
@@ -198,14 +201,30 @@ export function getTelegramUserContext(
       : '';
   const languageCode = isSupportedLanguage(rawLang) ? rawLang : undefined;
 
+  const firstName =
+    typeof u.first_name === 'string' && u.first_name.trim()
+      ? u.first_name.trim().slice(0, 64)
+      : undefined;
+  const lastName =
+    typeof u.last_name === 'string' && u.last_name.trim()
+      ? u.last_name.trim().slice(0, 64)
+      : undefined;
+  const rawLanguageCode =
+    typeof u.language_code === 'string' && u.language_code.trim()
+      ? u.language_code.trim().slice(0, 16)
+      : undefined;
+
   return {
     id: u.id,
     displayName,
+    ...(firstName ? { firstName } : {}),
+    ...(lastName ? { lastName } : {}),
     ...(typeof u.username === 'string' && u.username.trim()
-      ? { username: u.username.trim() }
+      ? { username: u.username.trim().slice(0, 64) }
       : {}),
     ...(photoUrl ? { photoUrl } : {}),
     ...(languageCode ? { languageCode } : {}),
+    ...(rawLanguageCode ? { rawLanguageCode } : {}),
   };
 }
 
@@ -445,6 +464,49 @@ export function getTelegramActorId(tgUserId: number): string {
   return `tg_${Math.max(1, Math.trunc(tgUserId))}`;
 }
 
+export function isTelegramActorId(id?: string | null): boolean {
+  return typeof id === 'string' && /^tg_[0-9]+$/.test(id);
+}
+
+/**
+ * Resolves the canonical Firestore document/actor ID for the active session:
+ * - In Telegram Mini App with an anonymous Firebase session (or no Firebase user),
+ *   returns the stable `tg_${telegramId}` key so profile, balance, rating, and stats
+ *   persist across anonymous Auth UID rotations.
+ * - For Google (non-anonymous) or regular browser sessions, returns `authUid`.
+ */
+export function resolveCanonicalPlayerId(params: {
+  authUid?: string | null;
+  isAnonymous?: boolean;
+  isMiniApp?: boolean;
+  telegramUserId?: number | null;
+}): string | null {
+  const tgId =
+    typeof params.telegramUserId === 'number' &&
+    Number.isFinite(params.telegramUserId) &&
+    params.telegramUserId > 0
+      ? Math.trunc(params.telegramUserId)
+      : null;
+
+  if (params.isMiniApp && tgId !== null && params.isAnonymous !== false) {
+    return getTelegramActorId(tgId);
+  }
+  return params.authUid || null;
+}
+
+export function resolveCurrentCanonicalActorId(
+  authUser: { uid: string; isAnonymous?: boolean } | null | undefined
+): string | null {
+  const miniApp = isTelegramMiniApp();
+  const tgUser = miniApp ? getTelegramUserContext() : null;
+  return resolveCanonicalPlayerId({
+    authUid: authUser?.uid ?? null,
+    isAnonymous: authUser?.isAnonymous,
+    isMiniApp: miniApp,
+    telegramUserId: tgUser?.id ?? null,
+  });
+}
+
 export function buildTelegramProfileSeed(
   tgUser: TelegramUserContext | null,
   fallback?: PlayerProfile
@@ -463,6 +525,12 @@ export function buildTelegramProfileSeed(
   return {
     ...base,
     id: getTelegramActorId(tgUser.id),
+    telegramId: tgUser.id,
+    username: tgUser.username ?? base.username ?? '',
+    firstName: tgUser.firstName ?? base.firstName ?? '',
+    lastName: tgUser.lastName ?? base.lastName ?? '',
+    languageCode: tgUser.rawLanguageCode ?? tgUser.languageCode ?? base.languageCode ?? '',
+    provider: 'telegram',
     name: resolvedName,
     avatar: resolvedAvatar,
     preferredLanguage: base.preferredLanguage ?? tgUser.languageCode,

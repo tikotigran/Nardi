@@ -218,7 +218,11 @@ export function filterAndSortAdminPlayers(
           p.name.toLowerCase().includes(q) ||
           p.email.toLowerCase().includes(q) ||
           p.uid.toLowerCase().includes(q) ||
-          p.country.toLowerCase().includes(q)
+          p.country.toLowerCase().includes(q) ||
+          (p.username ?? '').toLowerCase().includes(q) ||
+          (p.firstName ?? '').toLowerCase().includes(q) ||
+          (p.lastName ?? '').toLowerCase().includes(q) ||
+          String(p.telegramId ?? '').toLowerCase().includes(q)
       )
     : [...players];
 

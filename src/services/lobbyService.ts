@@ -58,6 +58,7 @@ import {
   getTelegramActorId,
   getTelegramUserContext,
   isTelegramMiniApp,
+  resolveCanonicalPlayerId,
 } from './telegramAuth';
 
 export type OnlineTableDoc = FirestoreRoomDoc;
@@ -104,14 +105,21 @@ export function getLobbyTransportKind(
 }
 
 export function getSessionActorId(authUser: User | null): string {
-  if (authUser?.uid) {
-    return authUser.uid;
+  const miniApp = typeof window !== 'undefined' && isTelegramMiniApp();
+  const tgUser = miniApp ? getTelegramUserContext() : null;
+  const canonical = resolveCanonicalPlayerId({
+    authUid: authUser?.uid ?? null,
+    isAnonymous: authUser?.isAnonymous,
+    isMiniApp: miniApp,
+    telegramUserId: tgUser?.id ?? null,
+  });
+  if (canonical) {
+    return canonical;
   }
   if (typeof window === 'undefined') {
     return 'guest_ssr';
   }
-  if (isTelegramMiniApp()) {
-    const tgUser = getTelegramUserContext();
+  if (miniApp) {
     if (tgUser?.id) {
       return getTelegramActorId(tgUser.id);
     }

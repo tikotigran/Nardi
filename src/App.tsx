@@ -125,6 +125,7 @@ import {
   buildDefaultProfileFromGoogleUser,
   buildDefaultProfileFromTelegramUser,
   fetchCloudUserProfile,
+  linkTelegramCloudSession,
   recordOnlineMatchOutcomeInFirestore,
   saveCloudUserProfile,
 } from './services/userProfileService';
@@ -165,6 +166,7 @@ import {
 import {
   applyTelegramThemeColors,
   buildTelegramProfileSeed,
+  getTelegramActorId,
   getTelegramUserContext,
   isTelegramMiniApp,
   loadTelegramLocalProfile,
@@ -541,36 +543,42 @@ export default function App() {
 
       const user = await signInWithTelegramMiniApp();
       signedInUser = user;
-      const [existingCloud, adminFlag] = await Promise.all([
-        fetchCloudUserProfile(user.uid),
+      const stableId = tgUser ? getTelegramActorId(tgUser.id) : user.uid;
+      const [linkedProfile, adminFlag] = await Promise.all([
+        tgUser
+          ? linkTelegramCloudSession({
+              profileId: stableId,
+              authUid: user.uid,
+              tgUser,
+              fallbackProfile: profileRef.current,
+              email: user.email,
+            })
+          : (async () => {
+              const existingCloud = await fetchCloudUserProfile(user.uid);
+              if (existingCloud) {
+                void saveCloudUserProfile(user.uid, existingCloud, {
+                  email: user.email,
+                  touchLogin: true,
+                }).catch(() => {});
+                return existingCloud;
+              }
+              const autoProfile = buildDefaultProfileFromTelegramUser(
+                user,
+                tgUser,
+                profileRef.current
+              );
+              return saveCloudUserProfile(user.uid, autoProfile, {
+                email: user.email,
+                touchLogin: true,
+              });
+            })(),
         checkUserIsAdmin(user).catch(() => false),
       ]);
       setIsAdmin(adminFlag);
-
-      if (existingCloud) {
-        savePlayerProfile(existingCloud);
-        if (tgUser) saveTelegramLocalProfile(tgUser.id, existingCloud);
-        setProfile(existingCloud);
-        syncProfileLanguage(existingCloud.preferredLanguage);
-        void saveCloudUserProfile(user.uid, existingCloud, {
-          email: user.email,
-          touchLogin: true,
-        }).catch(() => {});
-      } else {
-        const autoProfile = buildDefaultProfileFromTelegramUser(
-          user,
-          tgUser,
-          profileRef.current
-        );
-        const saved = await saveCloudUserProfile(user.uid, autoProfile, {
-          email: user.email,
-          touchLogin: true,
-        });
-        savePlayerProfile(saved);
-        if (tgUser) saveTelegramLocalProfile(tgUser.id, saved);
-        setProfile(saved);
-        syncProfileLanguage(saved.preferredLanguage);
-      }
+      savePlayerProfile(linkedProfile);
+      if (tgUser) saveTelegramLocalProfile(tgUser.id, linkedProfile);
+      setProfile(linkedProfile);
+      syncProfileLanguage(linkedProfile.preferredLanguage);
       setCloudProfileSynced(true);
       setCloudProfileLoaded(true);
       setGuestEntered(false);
@@ -582,7 +590,8 @@ export default function App() {
           err
         );
         const localTgProfile = loadTelegramLocalProfile(tgUser, profileRef.current);
-        setProfile({ ...localTgProfile, id: signedInUser.uid });
+        const stableId = tgUser ? getTelegramActorId(tgUser.id) : signedInUser.uid;
+        setProfile({ ...localTgProfile, id: stableId, authUid: signedInUser.uid });
         syncProfileLanguage(localTgProfile.preferredLanguage);
         setCloudProfileLoaded(true);
         setGuestEntered(false);
@@ -653,34 +662,41 @@ export default function App() {
 
       setCloudProfileLoaded(false);
       setCloudProfileSynced(false);
-      void fetchCloudUserProfile(user.uid)
-        .then(async (cloudProfile) => {
-          if (!active) return;
-          const tgUser = getTelegramUserContext();
-          if (cloudProfile) {
-            savePlayerProfile(cloudProfile);
-            if (tgUser) saveTelegramLocalProfile(tgUser.id, cloudProfile);
-            setProfile(cloudProfile);
-            syncProfileLanguage(cloudProfile.preferredLanguage);
-            void saveCloudUserProfile(user.uid, cloudProfile, {
-              email: user.email,
-              touchLogin: true,
-            }).catch(() => {});
-          } else {
+      const tgUserOnAuth = isTelegramMiniApp() ? getTelegramUserContext() : null;
+      const shouldUseStableTgId = Boolean(user.isAnonymous && tgUserOnAuth);
+      const profileSyncPromise = shouldUseStableTgId && tgUserOnAuth
+        ? linkTelegramCloudSession({
+            profileId: getTelegramActorId(tgUserOnAuth.id),
+            authUid: user.uid,
+            tgUser: tgUserOnAuth,
+            fallbackProfile: profileRef.current,
+            email: user.email,
+          })
+        : fetchCloudUserProfile(user.uid).then(async (cloudProfile) => {
+            if (cloudProfile) {
+              void saveCloudUserProfile(user.uid, cloudProfile, {
+                email: user.email,
+                touchLogin: true,
+              }).catch(() => {});
+              return cloudProfile;
+            }
             const autoProfile = isTelegramMiniApp()
-              ? buildDefaultProfileFromTelegramUser(user, tgUser, profileRef.current)
+              ? buildDefaultProfileFromTelegramUser(user, tgUserOnAuth, profileRef.current)
               : buildDefaultProfileFromGoogleUser(user, profileRef.current);
-            const saved = await saveCloudUserProfile(user.uid, autoProfile, {
+            return saveCloudUserProfile(user.uid, autoProfile, {
               email: user.email,
               touchLogin: true,
             });
-            if (!active) return;
-            savePlayerProfile(saved);
-            if (tgUser) saveTelegramLocalProfile(tgUser.id, saved);
-            setProfile(saved);
-            syncProfileLanguage(saved.preferredLanguage);
-          }
-          if (active) setCloudProfileSynced(true);
+          });
+
+      void profileSyncPromise
+        .then((syncedProfile) => {
+          if (!active) return;
+          savePlayerProfile(syncedProfile);
+          if (tgUserOnAuth) saveTelegramLocalProfile(tgUserOnAuth.id, syncedProfile);
+          setProfile(syncedProfile);
+          syncProfileLanguage(syncedProfile.preferredLanguage);
+          setCloudProfileSynced(true);
         })
         .catch((err) => {
           if (!active) return;
@@ -1221,7 +1237,7 @@ export default function App() {
       const code = room.roomCode;
       let cancelled = false;
       const attemptRecord = (attempt: number) => {
-        void recordOnlineMatchOutcomeInFirestore(authUser.uid, code)
+        void recordOnlineMatchOutcomeInFirestore(currentActorId, code)
           .then((res) => {
             if (cancelled) return;
             if (!res) {
@@ -2161,14 +2177,16 @@ export default function App() {
       setProfile(updated);
       setRoom((prev) => syncProfileToRoom(prev, updated));
       if (authUser) {
-        void saveCloudUserProfile(authUser.uid, updated, {
+        void saveCloudUserProfile(currentActorId, updated, {
           email: authUser.email,
+          authUid: authUser.uid,
+          touchSeen: true,
         }).catch((err) => {
           console.error('Failed to update cloud profile:', err);
         });
       }
     },
-    [authUser]
+    [authUser, currentActorId]
   );
 
   const handleLanguageChange = useCallback(
@@ -2182,14 +2200,16 @@ export default function App() {
       if (tgUser) saveTelegramLocalProfile(tgUser.id, nextProfile);
       setProfile(nextProfile);
       if (authUser) {
-        void saveCloudUserProfile(authUser.uid, nextProfile, {
+        void saveCloudUserProfile(currentActorId, nextProfile, {
           email: authUser.email,
+          authUid: authUser.uid,
+          touchSeen: true,
         }).catch((err) => {
           console.error('Failed to sync preferred language:', err);
         });
       }
     },
-    [authUser]
+    [authUser, currentActorId]
   );
 
   const handleCheckerLanded = useCallback(

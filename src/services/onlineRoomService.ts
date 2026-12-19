@@ -57,6 +57,10 @@ import {
   normalizeStake,
   validateTableStake,
 } from './walletLogic';
+import {
+  isTelegramActorId,
+  resolveCurrentCanonicalActorId,
+} from './telegramAuth';
 import { ensureWalletInitialized } from './walletService';
 
 export const HOST_ONLINE_TIMEOUT_MS = 90_000;
@@ -300,7 +304,18 @@ export function buildSanitizedPlayer(
   side: Player,
   uid: string
 ): MatchPlayer {
-  const cleanName = (profile.name || 'Игрок').trim().slice(0, 32) || 'Игрок';
+  const isTelegramPlayer =
+    isTelegramActorId(uid) || profile.provider === 'telegram';
+  const cleanName = isTelegramPlayer
+    ? (isTelegramActorId(uid)
+        ? `TG #${uid.slice(3)}`
+        : profile.telegramId !== undefined &&
+          profile.telegramId !== null &&
+          String(profile.telegramId).trim()
+        ? `TG #${String(profile.telegramId).trim()}`
+        : `ID ${uid.slice(0, 8)}`
+      ).slice(0, 32)
+    : (profile.name || 'Игрок').trim().slice(0, 32) || 'Игрок';
   const entry: MatchPlayer = {
     id: uid,
     side,
@@ -1283,7 +1298,7 @@ export async function pushOnlineRoundResolution(
     status: room.status,
   });
 
-  const myUid = auth.currentUser?.uid ?? null;
+  const myUid = resolveCurrentCanonicalActorId(auth.currentUser);
   const myWalletRef = myUid ? doc(db, 'wallets', myUid) : null;
 
   try {
@@ -1349,7 +1364,7 @@ export async function claimOnlineTimeoutVictory(
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
-  const myUid = auth.currentUser?.uid ?? null;
+  const myUid = resolveCurrentCanonicalActorId(auth.currentUser);
   const myWalletRef = myUid ? doc(db, 'wallets', myUid) : null;
 
   try {
@@ -1506,7 +1521,7 @@ async function deleteWaitingRoomWithOptionalRefund(
 ): Promise<void> {
   const roomPath = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
-  const myUid = auth.currentUser?.uid ?? null;
+  const myUid = resolveCurrentCanonicalActorId(auth.currentUser);
 
   try {
     await runTransaction(db, async (tx) => {

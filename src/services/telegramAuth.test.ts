@@ -6,9 +6,11 @@ import {
   getTelegramActorId,
   getTelegramUserContext,
   initializeTelegramWebApp,
+  isTelegramActorId,
   loadTelegramLocalProfile,
   normalizeTelegramHexColor,
   parseTelegramUserFromInitData,
+  resolveCanonicalPlayerId,
   saveTelegramLocalProfile,
   type TelegramWebAppLike,
 } from './telegramAuth';
@@ -210,3 +212,62 @@ test('loadTelegramLocalProfile preserves daily bonus, rescue, balance, and mode 
     }
   }
 });
+
+test('isTelegramActorId and resolveCanonicalPlayerId keep stable tg_ key for Telegram anonymous sessions only', () => {
+  assert.equal(isTelegramActorId('tg_123456'), true);
+  assert.equal(isTelegramActorId('tg_0'), true);
+  assert.equal(isTelegramActorId('tg_abc'), false);
+  assert.equal(isTelegramActorId('anonUid123'), false);
+  assert.equal(isTelegramActorId(null), false);
+
+  // Telegram Mini App + anonymous Firebase user -> stable tg_<id>
+  assert.equal(
+    resolveCanonicalPlayerId({
+      authUid: 'anon_uid_1',
+      isAnonymous: true,
+      isMiniApp: true,
+      telegramUserId: 99887766,
+    }),
+    'tg_99887766'
+  );
+  // Different anonymous UID rotation -> same stable tg_<id>
+  assert.equal(
+    resolveCanonicalPlayerId({
+      authUid: 'anon_uid_2',
+      isAnonymous: true,
+      isMiniApp: true,
+      telegramUserId: 99887766,
+    }),
+    'tg_99887766'
+  );
+  // Telegram Mini App before Firebase Auth completes -> stable tg_<id>
+  assert.equal(
+    resolveCanonicalPlayerId({
+      authUid: null,
+      isMiniApp: true,
+      telegramUserId: 99887766,
+    }),
+    'tg_99887766'
+  );
+  // Google (non-anonymous) inside Telegram WebApp -> keep authUid
+  assert.equal(
+    resolveCanonicalPlayerId({
+      authUid: 'google_uid_abc',
+      isAnonymous: false,
+      isMiniApp: true,
+      telegramUserId: 99887766,
+    }),
+    'google_uid_abc'
+  );
+  // Regular browser -> keep authUid
+  assert.equal(
+    resolveCanonicalPlayerId({
+      authUid: 'browser_uid_xyz',
+      isAnonymous: true,
+      isMiniApp: false,
+      telegramUserId: null,
+    }),
+    'browser_uid_xyz'
+  );
+});
+

@@ -71,8 +71,16 @@ export interface PlayerProfile {
   lastRescueClaimAtMs?: number | null;
   isBanned?: boolean;
   bannedReason?: string | null;
+  telegramId?: number | string | null;
+  authUid?: string | null;
+  username?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  languageCode?: string | null;
+  provider?: string | null;
   createdAtMs?: number;
   lastLoginAtMs?: number;
+  lastSeenAtMs?: number | null;
 }
 
 export interface PointData {
@@ -435,8 +443,16 @@ export interface AdminUserRecord {
   stats: PlayerStats;
   isBanned: boolean;
   bannedReason: string | null;
+  telegramId?: number | string | null;
+  authUid?: string | null;
+  username?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  languageCode?: string | null;
+  provider?: string | null;
   createdAtMs: number | null;
   lastLoginAtMs: number | null;
+  lastSeenAtMs?: number | null;
   updatedAtMs: number | null;
 }
 

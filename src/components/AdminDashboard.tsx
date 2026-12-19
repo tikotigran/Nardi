@@ -1415,14 +1415,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 <div className="font-semibold text-[#faf2e4] truncate max-w-[160px]">
                                   {player.name}
                                 </div>
-                                <div className="font-mono-tabular text-[10px] text-[#8d7458] truncate max-w-[140px]">
+                                <div className="font-mono-tabular text-[10px] text-[#8d7458] truncate max-w-[160px]">
+                                  {player.username ? `@${player.username} · ` : ''}
                                   {player.uid}
                                 </div>
                               </div>
                             </div>
                           </td>
                           <td className="py-3 px-3 text-[#d8c7ae] max-w-[180px] truncate">
-                            {player.email || '—'}
+                            {player.email || (player.telegramId ? `TG ${player.telegramId}` : '—')}
                           </td>
                           <td className="py-3 px-3 text-[#bfa98a] whitespace-nowrap">
                             {player.country || '—'}
@@ -1957,14 +1958,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     )}
                   </div>
                   <div className="text-xs text-[#bfa98a] truncate mt-0.5">
-                    {selectedPlayer.email || 'Email не указан'}
+                    {selectedPlayer.email ||
+                      (selectedPlayer.telegramId
+                        ? `Telegram ID: ${selectedPlayer.telegramId}${
+                            selectedPlayer.username ? ` (@${selectedPlayer.username})` : ''
+                          }${
+                            selectedPlayer.firstName || selectedPlayer.lastName
+                              ? ` · ${[selectedPlayer.firstName, selectedPlayer.lastName]
+                                  .filter(Boolean)
+                                  .join(' ')}`
+                              : ''
+                          }`
+                        : 'Email не указан')}
                     {selectedPlayer.country ? ` · ${selectedPlayer.country}` : ''}
                   </div>
                   <div className="font-mono-tabular text-[11px] text-[#8d7458] mt-0.5">
-                    UID: {selectedPlayer.uid} · Регистрация:{' '}
+                    UID: {selectedPlayer.uid}
+                    {selectedPlayer.authUid ? ` · Auth: ${selectedPlayer.authUid}` : ''} · Регистрация:{' '}
                     {formatDateTime(selectedPlayer.createdAtMs)} · Вход:{' '}
                     {formatDateTime(
-                      selectedPlayer.lastLoginAtMs ?? selectedPlayer.updatedAtMs
+                      selectedPlayer.lastSeenAtMs ??
+                        selectedPlayer.lastLoginAtMs ??
+                        selectedPlayer.updatedAtMs
                     )}
                   </div>
                 </div>

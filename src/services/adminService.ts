@@ -277,8 +277,20 @@ export function subscribeToAllUsersAdmin(
           isBanned: data.isBanned === true,
           bannedReason:
             typeof data.bannedReason === 'string' ? data.bannedReason : null,
+          telegramId:
+            typeof data.telegramId === 'number' || typeof data.telegramId === 'string'
+              ? data.telegramId
+              : null,
+          authUid: typeof data.authUid === 'string' ? data.authUid : null,
+          username: typeof data.username === 'string' ? data.username : null,
+          firstName: typeof data.firstName === 'string' ? data.firstName : null,
+          lastName: typeof data.lastName === 'string' ? data.lastName : null,
+          languageCode:
+            typeof data.languageCode === 'string' ? data.languageCode : null,
+          provider: typeof data.provider === 'string' ? data.provider : null,
           createdAtMs: extractAnyTimestampMs(data.createdAt) || null,
           lastLoginAtMs: extractAnyTimestampMs(data.lastLoginAt) || null,
+          lastSeenAtMs: extractAnyTimestampMs(data.lastSeenAt) || null,
           updatedAtMs: extractAnyTimestampMs(data.updatedAt) || null,
         };
       });

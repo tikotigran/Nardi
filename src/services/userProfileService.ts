@@ -29,6 +29,7 @@ import {
 import {
   TelegramUserContext,
   buildTelegramProfileSeed,
+  getTelegramActorId,
 } from './telegramAuth';
 import { REAL_INITIAL_WALLET_BALANCE } from './walletLogic';
 
@@ -57,8 +58,16 @@ interface FirestoreUserDoc {
   dailyBonusStreak?: number;
   lastDailyBonusClaimAt?: { toMillis?: () => number } | null;
   lastRescueClaimAt?: { toMillis?: () => number } | null;
+  telegramId?: number | string | null;
+  authUid?: string | null;
+  username?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  languageCode?: string | null;
+  provider?: string | null;
   createdAt?: { toMillis?: () => number } | null;
   lastLoginAt?: { toMillis?: () => number } | null;
+  lastSeenAt?: { toMillis?: () => number } | null;
 }
 
 function sanitizeAvatar(avatar: PlayerAvatar): PlayerAvatar {
@@ -148,30 +157,24 @@ export function buildDefaultProfileFromTelegramUser(
   fallback?: PlayerProfile
 ): PlayerProfile {
   const seeded = buildTelegramProfileSeed(tgUser, fallback);
+  const stableId = tgUser ? getTelegramActorId(tgUser.id) : user.uid;
   return {
     ...buildDefaultProfileFromGoogleUser(user, seeded),
-    id: user.uid,
+    id: stableId,
+    telegramId: tgUser?.id ?? seeded.telegramId ?? null,
+    authUid: user.uid,
+    username: tgUser?.username ?? seeded.username ?? '',
+    firstName: tgUser?.firstName ?? seeded.firstName ?? '',
+    lastName: tgUser?.lastName ?? seeded.lastName ?? '',
+    languageCode: tgUser?.rawLanguageCode ?? tgUser?.languageCode ?? seeded.languageCode ?? '',
+    provider: 'telegram',
   };
 }
 
-export async function fetchCloudUserProfile(
-  uid: string
-): Promise<PlayerProfile | null> {
-  const path = `users/${uid}`;
-  const ref = doc(db, 'users', uid);
-
-  let snap;
-  try {
-    snap = await getDoc(ref);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
-  }
-
-  if (!snap.exists()) {
-    return null;
-  }
-
-  const data = snap.data() as FirestoreUserDoc;
+function mapFirestoreUserDocToProfile(
+  uid: string,
+  data: FirestoreUserDoc
+): PlayerProfile {
   const stats = sanitizeStats(
     data.stats ?? {
       matchesPlayed: 0,
@@ -226,20 +229,278 @@ export async function fetchCloudUserProfile(
     lastRescueClaimAtMs: data.lastRescueClaimAt?.toMillis
       ? data.lastRescueClaimAt.toMillis()
       : null,
+    telegramId:
+      typeof data.telegramId === 'number' && Number.isFinite(data.telegramId)
+        ? data.telegramId
+        : typeof data.telegramId === 'string' && data.telegramId.trim()
+        ? data.telegramId.trim()
+        : null,
+    authUid:
+      typeof data.authUid === 'string' && data.authUid.trim()
+        ? data.authUid.trim()
+        : null,
+    username:
+      typeof data.username === 'string' && data.username.trim()
+        ? data.username.trim().slice(0, 64)
+        : null,
+    firstName:
+      typeof data.firstName === 'string'
+        ? data.firstName.trim().slice(0, 64)
+        : null,
+    lastName:
+      typeof data.lastName === 'string'
+        ? data.lastName.trim().slice(0, 64)
+        : null,
+    languageCode:
+      typeof data.languageCode === 'string'
+        ? data.languageCode.trim().slice(0, 16)
+        : null,
+    provider:
+      typeof data.provider === 'string'
+        ? data.provider.trim().slice(0, 32)
+        : null,
     createdAtMs: data.createdAt?.toMillis ? data.createdAt.toMillis() : undefined,
     lastLoginAtMs: data.lastLoginAt?.toMillis ? data.lastLoginAt.toMillis() : undefined,
+    lastSeenAtMs: data.lastSeenAt?.toMillis ? data.lastSeenAt.toMillis() : null,
   };
+}
+
+function sanitizeOptionalShortText(
+  value: string | null | undefined,
+  maxLen: number
+): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const trimmed = value.trim().slice(0, maxLen);
+  return trimmed || null;
+}
+
+function sanitizeTelegramIdValue(
+  value: number | string | null | undefined
+): number | string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return Math.trunc(value);
+  }
+  if (typeof value === 'string') {
+    const cleaned = value.trim().slice(0, 32);
+    if (/^[0-9]+$/.test(cleaned)) {
+      return cleaned;
+    }
+  }
+  return null;
+}
+
+export async function fetchCloudUserProfile(
+  uid: string
+): Promise<PlayerProfile | null> {
+  const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
+
+  let snap;
+  try {
+    snap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (!snap.exists()) {
+    return null;
+  }
+
+  return mapFirestoreUserDocToProfile(uid, snap.data() as FirestoreUserDoc);
+}
+
+/**
+ * Links an anonymous Firebase Auth session to a stable Telegram profile document
+ * at `users/tg_${telegramId}`.
+ * - If the document already exists: preserves balance, rating, stats, initial1000Granted,
+ *   and daily bonus state, and updates only `authUid`, `lastSeenAt`, `lastLoginAt`,
+ *   and Telegram metadata (`telegramId`, `username`, `firstName`).
+ * - If the document does not exist: creates it with 1000 coins, 1000 rating,
+ *   and `initial1000Granted: true`.
+ */
+export async function linkTelegramCloudSession(params: {
+  profileId: string;
+  authUid: string;
+  tgUser: TelegramUserContext;
+  fallbackProfile?: PlayerProfile;
+  email?: string | null;
+}): Promise<PlayerProfile> {
+  const { profileId, authUid, tgUser } = params;
+  const path = `users/${profileId}`;
+  const ref = doc(db, 'users', profileId);
+
+  let snap;
+  try {
+    snap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  const cleanTelegramId = Math.trunc(tgUser.id);
+  const cleanFirstName = (tgUser.firstName ?? '').trim().slice(0, 64);
+  const cleanLastName = (tgUser.lastName ?? '').trim().slice(0, 64);
+  const cleanUsername = (tgUser.username ?? '').trim().slice(0, 64);
+  const cleanLanguageCode = (
+    tgUser.rawLanguageCode ??
+    tgUser.languageCode ??
+    ''
+  )
+    .trim()
+    .slice(0, 16);
+  const cleanAuthUid = authUid.trim().slice(0, 128);
+
+  if (snap.exists()) {
+    const rawExisting = snap.data() as Record<string, unknown>;
+    const existingEmail =
+      typeof rawExisting.email === 'string' ? rawExisting.email.trim() : '';
+    const updatePayload: Record<string, unknown> = {
+      telegramId: cleanTelegramId,
+      firstName: cleanFirstName,
+      lastName: cleanLastName,
+      username: cleanUsername,
+      languageCode: cleanLanguageCode,
+      authUid: cleanAuthUid,
+      provider: 'telegram',
+      lastSeenAt: serverTimestamp(),
+      lastLoginAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    // Preserve user-entered email; initialize to "" only when empty/missing
+    if (!existingEmail) {
+      updatePayload.email = '';
+    }
+    if (!rawExisting.uid) {
+      updatePayload.uid = profileId;
+    }
+    if (!rawExisting.createdAt) {
+      updatePayload.createdAt = serverTimestamp();
+    }
+    if ('preferredMode' in rawExisting) {
+      updatePayload.preferredMode = deleteField();
+    }
+    if ('id' in rawExisting) {
+      updatePayload.id = deleteField();
+    }
+
+    try {
+      await setDoc(ref, updatePayload, { merge: true });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+
+    const mapped = mapFirestoreUserDocToProfile(
+      profileId,
+      rawExisting as unknown as FirestoreUserDoc
+    );
+    const nowMs = Date.now();
+    return {
+      ...mapped,
+      id: profileId,
+      email: existingEmail ? mapped.email : '',
+      telegramId: cleanTelegramId,
+      firstName: cleanFirstName,
+      lastName: cleanLastName,
+      username: cleanUsername,
+      languageCode: cleanLanguageCode,
+      authUid: cleanAuthUid,
+      provider: 'telegram',
+      lastLoginAtMs: nowMs,
+      lastSeenAtMs: nowMs,
+    };
+  }
+
+  const seeded = buildTelegramProfileSeed(tgUser, params.fallbackProfile);
+  return saveCloudUserProfile(
+    profileId,
+    {
+      ...seeded,
+      id: profileId,
+      email: '',
+      telegramId: cleanTelegramId,
+      firstName: cleanFirstName,
+      lastName: cleanLastName,
+      username: cleanUsername,
+      languageCode: cleanLanguageCode,
+      authUid: cleanAuthUid,
+      provider: 'telegram',
+    },
+    {
+      email: '',
+      touchLogin: true,
+      touchSeen: true,
+      knownExists: false,
+      authUid: cleanAuthUid,
+      telegramId: cleanTelegramId,
+      firstName: cleanFirstName,
+      lastName: cleanLastName,
+      username: cleanUsername,
+      languageCode: cleanLanguageCode,
+      provider: 'telegram',
+    }
+  );
 }
 
 export async function saveCloudUserProfile(
   uid: string,
   profile: PlayerProfile,
-  options?: { email?: string | null; touchLogin?: boolean; knownExists?: boolean }
+  options?: {
+    email?: string | null;
+    touchLogin?: boolean;
+    touchSeen?: boolean;
+    knownExists?: boolean;
+    authUid?: string | null;
+    telegramId?: number | string | null;
+    username?: string | null;
+    firstName?: string | null;
+    lastName?: string | null;
+    languageCode?: string | null;
+    provider?: string | null;
+  }
 ): Promise<PlayerProfile> {
   const path = `users/${uid}`;
   const ref = doc(db, 'users', uid);
   const payload = sanitizeUserPayload(uid, profile);
-  const cleanEmail = (options?.email ?? profile.email ?? '').trim().slice(0, 128) || null;
+  const hasExplicitEmail = options?.email !== undefined;
+  const rawEmail = (hasExplicitEmail ? options?.email : profile.email) ?? '';
+  const cleanEmail = rawEmail.trim().slice(0, 128);
+  const cleanAuthUid = sanitizeOptionalShortText(
+    options?.authUid !== undefined ? options.authUid : profile.authUid,
+    128
+  );
+  const cleanTelegramId = sanitizeTelegramIdValue(
+    options?.telegramId !== undefined ? options.telegramId : profile.telegramId
+  );
+  const cleanUsername =
+    options?.username !== undefined
+      ? (options.username ?? '').trim().slice(0, 64)
+      : profile.username !== undefined && profile.username !== null
+      ? profile.username.trim().slice(0, 64)
+      : undefined;
+  const cleanFirstName =
+    options?.firstName !== undefined
+      ? (options.firstName ?? '').trim().slice(0, 64)
+      : profile.firstName !== undefined && profile.firstName !== null
+      ? profile.firstName.trim().slice(0, 64)
+      : undefined;
+  const cleanLastName =
+    options?.lastName !== undefined
+      ? (options.lastName ?? '').trim().slice(0, 64)
+      : profile.lastName !== undefined && profile.lastName !== null
+      ? profile.lastName.trim().slice(0, 64)
+      : undefined;
+  const cleanLanguageCode =
+    options?.languageCode !== undefined
+      ? (options.languageCode ?? '').trim().slice(0, 16)
+      : profile.languageCode !== undefined && profile.languageCode !== null
+      ? profile.languageCode.trim().slice(0, 16)
+      : undefined;
+  const cleanProvider = sanitizeOptionalShortText(
+    options?.provider !== undefined ? options.provider : profile.provider,
+    32
+  );
 
   let exists = false;
   let existingData: FirestoreUserDoc | null = null;
@@ -292,10 +553,18 @@ export async function saveCloudUserProfile(
         dailyBonusStreak: 0,
         lastDailyBonusClaimAt: null,
         lastRescueClaimAt: null,
-        email: cleanEmail,
+        email: cleanEmail || (cleanProvider === 'telegram' ? '' : null),
+        ...(cleanTelegramId !== undefined ? { telegramId: cleanTelegramId } : {}),
+        ...(cleanAuthUid !== undefined ? { authUid: cleanAuthUid } : {}),
+        ...(cleanUsername !== undefined ? { username: cleanUsername } : {}),
+        ...(cleanFirstName !== undefined ? { firstName: cleanFirstName } : {}),
+        ...(cleanLastName !== undefined ? { lastName: cleanLastName } : {}),
+        ...(cleanLanguageCode !== undefined ? { languageCode: cleanLanguageCode } : {}),
+        ...(cleanProvider !== undefined ? { provider: cleanProvider } : {}),
         isBanned: false,
         bannedReason: null,
         lastLoginAt: serverTimestamp(),
+        ...(options?.touchSeen ? { lastSeenAt: serverTimestamp() } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -325,8 +594,32 @@ export async function saveCloudUserProfile(
       if (cleanEmail) {
         updatePayload.email = cleanEmail;
       }
+      if (cleanTelegramId !== undefined && cleanTelegramId !== null) {
+        updatePayload.telegramId = cleanTelegramId;
+      }
+      if (cleanAuthUid !== undefined && cleanAuthUid !== null) {
+        updatePayload.authUid = cleanAuthUid;
+      }
+      if (cleanUsername !== undefined) {
+        updatePayload.username = cleanUsername;
+      }
+      if (cleanFirstName !== undefined) {
+        updatePayload.firstName = cleanFirstName;
+      }
+      if (cleanLastName !== undefined) {
+        updatePayload.lastName = cleanLastName;
+      }
+      if (cleanLanguageCode !== undefined) {
+        updatePayload.languageCode = cleanLanguageCode;
+      }
+      if (cleanProvider !== undefined && cleanProvider !== null) {
+        updatePayload.provider = cleanProvider;
+      }
       if (options?.touchLogin) {
         updatePayload.lastLoginAt = serverTimestamp();
+      }
+      if (options?.touchSeen) {
+        updatePayload.lastSeenAt = serverTimestamp();
       }
       await updateDoc(ref, updatePayload);
     }
@@ -350,7 +643,9 @@ export async function saveCloudUserProfile(
   return {
     ...profile,
     id: uid,
-    email: cleanEmail ?? (typeof existingData?.email === 'string' ? existingData.email : undefined),
+    email:
+      cleanEmail ||
+      (typeof existingData?.email === 'string' ? existingData.email : cleanProvider === 'telegram' ? '' : undefined),
     name: payload.name,
     country: payload.country,
     preferredLanguage: resolvedLanguage,
@@ -405,6 +700,51 @@ export async function saveCloudUserProfile(
       : null,
     lastRescueClaimAtMs: existingData?.lastRescueClaimAt?.toMillis
       ? existingData.lastRescueClaimAt.toMillis()
+      : null,
+    telegramId:
+      cleanTelegramId !== undefined
+        ? cleanTelegramId
+        : existingData?.telegramId ?? null,
+    authUid:
+      cleanAuthUid !== undefined
+        ? cleanAuthUid
+        : typeof existingData?.authUid === 'string'
+        ? existingData.authUid
+        : null,
+    username:
+      cleanUsername !== undefined
+        ? cleanUsername
+        : typeof existingData?.username === 'string'
+        ? existingData.username
+        : null,
+    firstName:
+      cleanFirstName !== undefined
+        ? cleanFirstName
+        : typeof existingData?.firstName === 'string'
+        ? existingData.firstName
+        : null,
+    lastName:
+      cleanLastName !== undefined
+        ? cleanLastName
+        : typeof existingData?.lastName === 'string'
+        ? existingData.lastName
+        : null,
+    languageCode:
+      cleanLanguageCode !== undefined
+        ? cleanLanguageCode
+        : typeof existingData?.languageCode === 'string'
+        ? existingData.languageCode
+        : null,
+    provider:
+      cleanProvider !== undefined
+        ? cleanProvider
+        : typeof existingData?.provider === 'string'
+        ? existingData.provider
+        : null,
+    lastSeenAtMs: options?.touchSeen
+      ? Date.now()
+      : existingData?.lastSeenAt?.toMillis
+      ? existingData.lastSeenAt.toMillis()
       : null,
   };
 }

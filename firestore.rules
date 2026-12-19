@@ -10,6 +10,50 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isTelegramUserId(userId) {
+      return userId is string && userId.matches('^tg_[0-9]+$');
+    }
+
+    function isUserDocOwnedByCaller(userData, userId) {
+      return isSignedIn()
+        && (
+          request.auth.uid == userId
+          || (
+            isTelegramUserId(userId)
+            && ('authUid' in userData)
+            && userData.authUid == request.auth.uid
+          )
+        );
+    }
+
+    function isActorOwner(userId) {
+      return isSignedIn()
+        && isValidId(userId)
+        && (
+          request.auth.uid == userId
+          || (
+            isTelegramUserId(userId)
+            && exists(/databases/$(database)/documents/users/$(userId))
+            && ('authUid' in get(/databases/$(database)/documents/users/$(userId)).data)
+            && get(/databases/$(database)/documents/users/$(userId)).data.authUid == request.auth.uid
+          )
+        );
+    }
+
+    function isActorOwnerAfter(userId) {
+      return isSignedIn()
+        && isValidId(userId)
+        && (
+          request.auth.uid == userId
+          || (
+            isTelegramUserId(userId)
+            && existsAfter(/databases/$(database)/documents/users/$(userId))
+            && ('authUid' in getAfter(/databases/$(database)/documents/users/$(userId)).data)
+            && getAfter(/databases/$(database)/documents/users/$(userId)).data.authUid == request.auth.uid
+          )
+        );
+    }
+
     function isOwnerAdmin() {
       return isSignedIn()
         && request.auth.token.email_verified == true
@@ -52,10 +96,10 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isCallerNotBanned() {
-      return !exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        || !('isBanned' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
-        || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBanned != true;
+    function isActorNotBanned(actorId) {
+      return !exists(/databases/$(database)/documents/users/$(actorId))
+        || !('isBanned' in get(/databases/$(database)/documents/users/$(actorId)).data)
+        || get(/databases/$(database)/documents/users/$(actorId)).data.isBanned != true;
     }
 
     function dailyBonusRewardForStreak(streak) {
@@ -249,6 +293,7 @@ service cloud.firestore {
           'gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak', 'modeStats',
           'lastRatedRoomCode', 'lastRatedMatchKey',
           'coinsBalance', 'initial1000Granted', 'initial1000GrantedAt', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt',
+          'telegramId', 'authUid', 'username', 'firstName', 'lastName', 'languageCode', 'provider', 'lastSeenAt',
           'isBanned', 'bannedReason', 'bannedAt', 'lastLoginAt', 'createdAt', 'updatedAt'
         ])
         && data.uid == userId
@@ -256,6 +301,14 @@ service cloud.firestore {
         && data.country is string && data.country.size() <= 24
         && (!('preferredLanguage' in data) || data.preferredLanguage == null || data.preferredLanguage in ['hy', 'ru', 'fr', 'en'])
         && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 128))
+        && (!('telegramId' in data) || data.telegramId == null || (data.telegramId is int && data.telegramId > 0) || (data.telegramId is string && data.telegramId.size() <= 32 && data.telegramId.matches('^[0-9]+$')))
+        && (!('authUid' in data) || data.authUid == null || isValidId(data.authUid))
+        && (!('username' in data) || data.username == null || (data.username is string && data.username.size() <= 64))
+        && (!('firstName' in data) || data.firstName == null || (data.firstName is string && data.firstName.size() <= 64))
+        && (!('lastName' in data) || data.lastName == null || (data.lastName is string && data.lastName.size() <= 64))
+        && (!('languageCode' in data) || data.languageCode == null || (data.languageCode is string && data.languageCode.size() <= 16))
+        && (!('provider' in data) || data.provider == null || (data.provider is string && data.provider.size() <= 32))
+        && (!('lastSeenAt' in data) || data.lastSeenAt == null || data.lastSeenAt is timestamp)
         && data.avatar is map
         && data.rating is int && data.rating >= 0 && data.rating <= 10000
         && data.stats is map
@@ -445,8 +498,8 @@ service cloud.firestore {
       let prevStreak = existingDailyStreak(userBefore);
       let expectedStreak = expectedNextDailyStreak(prevStreak, lastClaim);
       let reward = dailyBonusRewardForStreak(expectedStreak);
-      return request.auth.uid == userId
-        && exists(/databases/$(database)/documents/users/$(userId))
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && isUserDocOwnedByCaller(userBefore, userId)
         && (!('isBanned' in userBefore) || userBefore.isBanned != true)
         && incoming().lastAction == 'daily_bonus'
         && incoming().lastRoomCode == null
@@ -466,8 +519,8 @@ service cloud.firestore {
       let userBefore = get(/databases/$(database)/documents/users/$(userId)).data;
       let userAfter = getAfter(/databases/$(database)/documents/users/$(userId)).data;
       let lastClaim = existingLastRescueClaim(userBefore);
-      return request.auth.uid == userId
-        && exists(/databases/$(database)/documents/users/$(userId))
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && isUserDocOwnedByCaller(userBefore, userId)
         && (!('isBanned' in userBefore) || userBefore.isBanned != true)
         && incoming().lastAction == 'rescue_refill'
         && incoming().lastRoomCode == null
@@ -486,8 +539,8 @@ service cloud.firestore {
     function isValidWalletInitial1000MigrationUpdate(userId) {
       let userBefore = get(/databases/$(database)/documents/users/$(userId)).data;
       let userAfter = getAfter(/databases/$(database)/documents/users/$(userId)).data;
-      return request.auth.uid == userId
-        && exists(/databases/$(database)/documents/users/$(userId))
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && isUserDocOwnedByCaller(userBefore, userId)
         && (!('initial1000Granted' in userBefore) || userBefore.initial1000Granted != true)
         && incoming().lastAction == 'initial_1000_migration'
         && incoming().lastRoomCode == null
@@ -503,7 +556,7 @@ service cloud.firestore {
 
     function isValidUserInitial1000Migration(userId) {
       let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
-      return request.auth.uid == userId
+      return isUserDocOwnedByCaller(existing(), userId)
         && (!('initial1000Granted' in existing()) || existing().initial1000Granted != true)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'coinsBalance', 'initial1000Granted', 'initial1000GrantedAt',
@@ -554,7 +607,7 @@ service cloud.firestore {
 
     function isValidUserLegacyEconomyInit(userId) {
       let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
-      return request.auth.uid == userId
+      return isUserDocOwnedByCaller(existing(), userId)
         && !('coinsBalance' in existing())
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'coinsBalance', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt', 'updatedAt'
@@ -577,7 +630,7 @@ service cloud.firestore {
       let prevStreak = existingDailyStreak(existing());
       let expectedStreak = expectedNextDailyStreak(prevStreak, lastClaim);
       let reward = dailyBonusRewardForStreak(expectedStreak);
-      return request.auth.uid == userId
+      return isUserDocOwnedByCaller(existing(), userId)
         && (!('isBanned' in existing()) || existing().isBanned != true)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'coinsBalance', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'updatedAt'
@@ -596,7 +649,7 @@ service cloud.firestore {
       let walletBefore = get(/databases/$(database)/documents/wallets/$(userId)).data;
       let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
       let lastClaim = existingLastRescueClaim(existing());
-      return request.auth.uid == userId
+      return isUserDocOwnedByCaller(existing(), userId)
         && (!('isBanned' in existing()) || existing().isBanned != true)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'coinsBalance', 'lastRescueClaimAt', 'updatedAt'
@@ -622,7 +675,7 @@ service cloud.firestore {
             && incoming().coinsBalance == walletAfter.balance
             && (
               (
-                request.auth.uid == userId
+                isUserDocOwnedByCaller(existing(), userId)
                 && walletAfter.lastAction in ['stake_lock_host', 'stake_lock_guest', 'stake_refund', 'withdraw_hold']
               )
               || (
@@ -632,7 +685,7 @@ service cloud.firestore {
             )
           )
           || (
-            request.auth.uid == userId
+            isUserDocOwnedByCaller(existing(), userId)
             && exists(/databases/$(database)/documents/wallets/$(userId))
             && incoming().coinsBalance == get(/databases/$(database)/documents/wallets/$(userId)).data.balance
           )
@@ -706,7 +759,7 @@ service cloud.firestore {
       let matchKey = ('lastRatedMatchKey' in incoming() && incoming().lastRatedMatchKey is string) ? incoming().lastRatedMatchKey : '';
       let room = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
       let won = didUserWinOnlineMatch(room, userId);
-      return request.auth.uid == userId
+      return isUserDocOwnedByCaller(existing(), userId)
         && isValidRoomCode(roomCode)
         && isValidId(matchKey)
         && exists(/databases/$(database)/documents/rooms/$(roomCode))
@@ -746,7 +799,7 @@ service cloud.firestore {
     function isValidWalletWithdrawHoldUpdate(userId) {
       let reqId = incoming().lastRequestId;
       let reqAfter = getAfter(/databases/$(database)/documents/payoutRequests/$(reqId)).data;
-      return request.auth.uid == userId
+      return isActorOwner(userId)
         && isValidId(reqId)
         && incoming().lastAction == 'withdraw_hold'
         && incoming().lastRoomCode == null
@@ -798,7 +851,7 @@ service cloud.firestore {
     function isValidWalletHostLockUpdate(userId) {
       let roomCode = incoming().lastRoomCode;
       let roomAfter = getAfter(/databases/$(database)/documents/rooms/$(roomCode)).data;
-      return request.auth.uid == userId
+      return isActorOwner(userId)
         && isValidRoomCode(roomCode)
         && incoming().lastAction == 'stake_lock_host'
         && incoming().lastTxId == (roomCode + '_lock_host')
@@ -817,7 +870,7 @@ service cloud.firestore {
       let roomCode = incoming().lastRoomCode;
       let roomBefore = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
       let roomAfter = getAfter(/databases/$(database)/documents/rooms/$(roomCode)).data;
-      return request.auth.uid == userId
+      return isActorOwner(userId)
         && isValidRoomCode(roomCode)
         && incoming().lastAction == 'stake_lock_guest'
         && incoming().lastTxId == (roomCode + '_lock_guest')
@@ -853,7 +906,7 @@ service cloud.firestore {
             && roomBefore.guestUid == null
             && roomBefore.hostUid == userId
             && (
-              request.auth.uid == userId
+              isActorOwner(userId)
               || request.time > roomBefore.updatedAt + duration.value(90, 's')
             )
             && !existsAfter(/databases/$(database)/documents/rooms/$(roomCode))
@@ -878,7 +931,7 @@ service cloud.firestore {
       return isValidRoomCode(roomCode)
         && incoming().lastAction == 'settle_win'
         && incoming().lastTxId == (roomCode + '_win')
-        && (request.auth.uid == roomBefore.hostUid || request.auth.uid == roomBefore.guestUid)
+        && (isActorOwner(roomBefore.hostUid) || isActorOwner(roomBefore.guestUid))
         && (userId == roomBefore.hostUid || userId == roomBefore.guestUid)
         && roomBefore.status in ['playing', 'round_over']
         && roomBefore.payoutSettled == false
@@ -910,7 +963,7 @@ service cloud.firestore {
       return isValidRoomCode(roomCode)
         && incoming().lastAction == 'settle_loss'
         && incoming().lastTxId == (roomCode + '_loss')
-        && (request.auth.uid == roomBefore.hostUid || request.auth.uid == roomBefore.guestUid)
+        && (isActorOwner(roomBefore.hostUid) || isActorOwner(roomBefore.guestUid))
         && (userId == roomBefore.hostUid || userId == roomBefore.guestUid)
         && roomBefore.status in ['playing', 'round_over']
         && roomBefore.payoutSettled == false
@@ -931,7 +984,7 @@ service cloud.firestore {
       let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
       return roomCode is string
         && isValidRoomCode(roomCode)
-        && (request.auth.uid == roomBefore.hostUid || request.auth.uid == roomBefore.guestUid)
+        && (isActorOwner(roomBefore.hostUid) || isActorOwner(roomBefore.guestUid))
         && (userId == roomBefore.hostUid || userId == roomBefore.guestUid)
         && roomBefore.status in ['playing', 'round_over']
         && roomBefore.payoutSettled == false
@@ -997,7 +1050,7 @@ service cloud.firestore {
             && roomBefore.guestUid == null
             && roomBefore.hostUid == userId
             && (
-              request.auth.uid == userId
+              isActorOwner(userId)
               || request.time > roomBefore.updatedAt + duration.value(90, 's')
             )
             && !existsAfter(/databases/$(database)/documents/rooms/$(roomCode))
@@ -1024,7 +1077,7 @@ service cloud.firestore {
         && incoming().balanceAfter == walletAfter.balance
         && (
           (
-            request.auth.uid == userId
+            isActorOwner(userId)
             && incoming().type == 'withdraw_hold'
             && txId == (reqId + '_hold')
             && walletAfter.lastAction == 'withdraw_hold'
@@ -1071,7 +1124,7 @@ service cloud.firestore {
         && walletAfter.updatedAt == request.time
         && (
           (
-            request.auth.uid == userId
+            isActorOwner(userId)
             && incoming().type == 'initial_bonus'
             && txId == ('init_' + userId)
             && !exists(/databases/$(database)/documents/wallets/$(userId))
@@ -1086,7 +1139,7 @@ service cloud.firestore {
             && incoming().rakeAmount == 0
           )
           || (
-            request.auth.uid == userId
+            isActorOwner(userId)
             && incoming().type == 'initial_1000_migration'
             && txId == ('migrate_1000_' + userId)
             && exists(/databases/$(database)/documents/wallets/$(userId))
@@ -1105,7 +1158,7 @@ service cloud.firestore {
             && incoming().rakeAmount == 0
           )
           || (
-            request.auth.uid == userId
+            isActorOwner(userId)
             && incoming().type == 'daily_bonus'
             && txId.matches('^daily_[a-zA-Z0-9_\\-]+$')
             && walletAfter.lastAction == 'daily_bonus'
@@ -1120,7 +1173,7 @@ service cloud.firestore {
             && incoming().rakeAmount == 0
           )
           || (
-            request.auth.uid == userId
+            isActorOwner(userId)
             && incoming().type == 'rescue_refill'
             && txId.matches('^rescue_[a-zA-Z0-9_\\-]+$')
             && walletAfter.lastAction == 'rescue_refill'
@@ -1135,7 +1188,7 @@ service cloud.firestore {
             && incoming().rakeAmount == 0
           )
           || (
-            request.auth.uid == userId
+            isActorOwner(userId)
             && incoming().type == 'stake_lock'
             && incoming().roomCode is string
             && isValidRoomCode(incoming().roomCode)
@@ -1195,7 +1248,7 @@ service cloud.firestore {
       return existing().status in ['playing', 'round_over']
         && existing().payoutSettled == false
         && existing().guestUid != null
-        && (existing().hostUid == request.auth.uid || existing().guestUid == request.auth.uid)
+        && (isActorOwner(existing().hostUid) || isActorOwner(existing().guestUid))
         && incoming().status == 'match_over'
         && incoming().payoutSettled == true
         && incoming().pot == existing().pot
@@ -1251,13 +1304,19 @@ service cloud.firestore {
     match /users/{userId} {
       allow get: if isSignedIn()
         && isValidId(userId)
-        && (request.auth.uid == userId || isAdmin());
+        && (request.auth.uid == userId || isTelegramUserId(userId) || isAdmin());
 
       allow list: if isAdmin();
 
       allow create: if isSignedIn()
         && isValidId(userId)
-        && request.auth.uid == userId
+        && (
+          request.auth.uid == userId
+          || (
+            isTelegramUserId(userId)
+            && (!('authUid' in incoming()) || incoming().authUid == request.auth.uid)
+          )
+        )
         && isValidUserProfileDoc(incoming(), userId)
         && incoming().rating == 1000
         && isValidInitialStats(incoming().stats)
@@ -1275,6 +1334,7 @@ service cloud.firestore {
         && (!('dailyBonusStreak' in incoming()) || incoming().dailyBonusStreak == 0)
         && (!('lastDailyBonusClaimAt' in incoming()) || incoming().lastDailyBonusClaimAt == null)
         && (!('lastRescueClaimAt' in incoming()) || incoming().lastRescueClaimAt == null)
+        && (!('lastSeenAt' in incoming()) || incoming().lastSeenAt == null || incoming().lastSeenAt == request.time)
         && (!('isBanned' in incoming()) || incoming().isBanned == false)
         && (!('bannedReason' in incoming()) || incoming().bannedReason == null)
         && (!('bannedAt' in incoming()) || incoming().bannedAt == null)
@@ -1293,10 +1353,16 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            request.auth.uid == userId
+            (request.auth.uid == userId || isTelegramUserId(userId))
+            && (!isTelegramUserId(userId) || !('authUid' in incoming()) || incoming().authUid == request.auth.uid)
             && incoming().rating == existing().rating
             && incoming().stats == existing().stats
-            && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar', 'lastLoginAt', 'createdAt', 'updatedAt', 'preferredMode', 'id'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar',
+              'telegramId', 'authUid', 'username', 'firstName', 'lastName',
+              'languageCode', 'provider', 'lastSeenAt',
+              'lastLoginAt', 'createdAt', 'updatedAt', 'preferredMode', 'id'
+            ])
             && !('preferredMode' in incoming())
             && !('id' in incoming())
           )
@@ -1317,12 +1383,12 @@ service cloud.firestore {
       match /ratedMatches/{matchKey} {
         allow get, list: if isSignedIn()
           && isValidId(userId)
-          && (request.auth.uid == userId || isAdmin());
+          && (isActorOwner(userId) || isAdmin());
 
         allow create: if isSignedIn()
           && isValidId(userId)
           && isValidId(matchKey)
-          && request.auth.uid == userId
+          && isActorOwnerAfter(userId)
           && incoming().keys().hasAll(['matchKey', 'roomCode', 'mode', 'roundNumber', 'won', 'ratingBefore', 'ratingAfter', 'ratingDelta', 'createdAt'])
           && incoming().keys().hasOnly(['matchKey', 'roomCode', 'mode', 'roundNumber', 'won', 'ratingBefore', 'ratingAfter', 'ratingDelta', 'createdAt'])
           && incoming().matchKey == matchKey
@@ -1345,13 +1411,13 @@ service cloud.firestore {
     match /wallets/{userId} {
       allow get: if isSignedIn()
         && isValidId(userId)
-        && (request.auth.uid == userId || isAdmin());
+        && (isActorOwner(userId) || isAdmin());
 
       allow list: if isAdmin();
 
       allow create: if isSignedIn()
         && isValidId(userId)
-        && request.auth.uid == userId
+        && isActorOwner(userId)
         && isValidWalletDoc(incoming(), userId)
         && incoming().balance == 1000
         && incoming().frozen == 0
@@ -1391,11 +1457,11 @@ service cloud.firestore {
         allow get: if isSignedIn()
           && isValidId(userId)
           && isValidId(txId)
-          && (request.auth.uid == userId || isAdmin());
+          && (isActorOwner(userId) || isAdmin());
 
         allow list: if isSignedIn()
           && isValidId(userId)
-          && (request.auth.uid == userId || isAdmin());
+          && (isActorOwner(userId) || isAdmin());
 
         allow create: if isValidWalletTxCreate(userId, txId);
 
@@ -1406,16 +1472,16 @@ service cloud.firestore {
     match /depositRequests/{requestId} {
       allow get: if isSignedIn()
         && isValidId(requestId)
-        && (isAdmin() || (resource != null && resource.data.uid == request.auth.uid));
+        && (isAdmin() || (resource != null && isActorOwner(resource.data.uid)));
 
       allow list: if isSignedIn()
-        && (isAdmin() || resource.data.uid == request.auth.uid);
+        && (isAdmin() || isActorOwner(resource.data.uid));
 
       allow create: if isSignedIn()
         && isValidId(requestId)
-        && isCallerNotBanned()
         && isValidDepositRequestDoc(incoming(), requestId)
-        && incoming().uid == request.auth.uid
+        && isActorOwner(incoming().uid)
+        && isActorNotBanned(incoming().uid)
         && incoming().status == 'pending'
         && incoming().mode == 'preparatory'
         && (!('adminNote' in incoming()) || incoming().adminNote == null)
@@ -1451,25 +1517,25 @@ service cloud.firestore {
     match /payoutRequests/{requestId} {
       allow get: if isSignedIn()
         && isValidId(requestId)
-        && (isAdmin() || (resource != null && resource.data.uid == request.auth.uid));
+        && (isAdmin() || (resource != null && isActorOwner(resource.data.uid)));
 
       allow list: if isSignedIn()
-        && (isAdmin() || resource.data.uid == request.auth.uid);
+        && (isAdmin() || isActorOwner(resource.data.uid));
 
       allow create: if isSignedIn()
         && isValidId(requestId)
-        && isCallerNotBanned()
         && isValidPayoutRequestDoc(incoming(), requestId)
-        && incoming().uid == request.auth.uid
+        && isActorOwner(incoming().uid)
+        && isActorNotBanned(incoming().uid)
         && incoming().status == 'pending'
         && incoming().mode == 'preparatory'
         && (!('adminNote' in incoming()) || incoming().adminNote == null)
         && (!('processedByUid' in incoming()) || incoming().processedByUid == null)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastAction == 'withdraw_hold'
-        && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastRequestId == requestId
-        && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastTxId == (requestId + '_hold');
+        && getAfter(/databases/$(database)/documents/wallets/$(incoming().uid)).data.lastAction == 'withdraw_hold'
+        && getAfter(/databases/$(database)/documents/wallets/$(incoming().uid)).data.lastRequestId == requestId
+        && getAfter(/databases/$(database)/documents/wallets/$(incoming().uid)).data.lastTxId == (requestId + '_hold');
 
       allow update: if isAdmin()
         && isValidId(requestId)
@@ -1515,7 +1581,7 @@ service cloud.firestore {
         && isValidRoomCode(entryId)
         && isValidPlatformLedgerEntry(incoming(), entryId)
         && incoming().createdAt == request.time
-        && (request.auth.uid == incoming().hostUid || request.auth.uid == incoming().guestUid)
+        && (isActorOwner(incoming().hostUid) || isActorOwner(incoming().guestUid))
         && getAfter(/databases/$(database)/documents/rooms/$(entryId)).data.status == 'match_over'
         && getAfter(/databases/$(database)/documents/rooms/$(entryId)).data.payoutSettled == true
         && getAfter(/databases/$(database)/documents/rooms/$(entryId)).data.rakeAmount == incoming().rakeAmount
@@ -1532,8 +1598,8 @@ service cloud.firestore {
             resource != null
             && (
               resource.data.isPublic == true
-              || resource.data.hostUid == request.auth.uid
-              || resource.data.guestUid == request.auth.uid
+              || isActorOwner(resource.data.hostUid)
+              || (resource.data.guestUid != null && isActorOwner(resource.data.guestUid))
             )
           )
         );
@@ -1548,8 +1614,8 @@ service cloud.firestore {
 
       allow create: if isSignedIn()
         && isValidRoomCode(roomCode)
-        && isCallerNotBanned()
-        && incoming().hostUid == request.auth.uid
+        && isActorOwner(incoming().hostUid)
+        && isActorNotBanned(incoming().hostUid)
         && incoming().guestUid == null
         && incoming().status == 'waiting'
         && incoming().payoutSettled == false
@@ -1562,8 +1628,8 @@ service cloud.firestore {
         && incoming().stake >= 50
         && (incoming().rakePercent == 0 || incoming().rakePercent == expectedRakePercent())
         && incoming().turnDurationSec == 45
-        && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastAction == 'stake_lock_host'
-        && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastRoomCode == roomCode;
+        && getAfter(/databases/$(database)/documents/wallets/$(incoming().hostUid)).data.lastAction == 'stake_lock_host'
+        && getAfter(/databases/$(database)/documents/wallets/$(incoming().hostUid)).data.lastRoomCode == roomCode;
 
       allow update: if isSignedIn()
         && isValidRoomCode(roomCode)
@@ -1581,26 +1647,26 @@ service cloud.firestore {
             && (!('rakePercent' in existing()) || incoming().rakePercent == existing().rakePercent)
             && (
               (
-                existing().hostUid == request.auth.uid
+                isActorOwner(existing().hostUid)
                 && existing().status == 'waiting'
                 && incoming().status == 'waiting'
                 && incoming().guestUid == null
                 && incoming().pot == existing().pot
               )
               || (
-                isCallerNotBanned()
-                && existing().status == 'waiting'
+                existing().status == 'waiting'
                 && existing().isPublic == true
                 && existing().guestUid == null
-                && incoming().guestUid == request.auth.uid
-                && request.auth.uid != existing().hostUid
+                && isActorOwner(incoming().guestUid)
+                && isActorNotBanned(incoming().guestUid)
+                && incoming().guestUid != existing().hostUid
                 && incoming().status == 'playing'
                 && incoming().pot == existing().stake * 2
                 && (
                   existing().stake == 0
                   || (
-                    getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastAction == 'stake_lock_guest'
-                    && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastRoomCode == roomCode
+                    getAfter(/databases/$(database)/documents/wallets/$(incoming().guestUid)).data.lastAction == 'stake_lock_guest'
+                    && getAfter(/databases/$(database)/documents/wallets/$(incoming().guestUid)).data.lastRoomCode == roomCode
                   )
                 )
               )
@@ -1611,7 +1677,7 @@ service cloud.firestore {
                 && isValidPaidMatchSettlementRoomUpdate(roomCode)
               )
               || (
-                (existing().hostUid == request.auth.uid || existing().guestUid == request.auth.uid)
+                (isActorOwner(existing().hostUid) || (existing().guestUid != null && isActorOwner(existing().guestUid)))
                 && incoming().pot == existing().pot
                 && (!('stake' in existing()) || existing().stake == 0 || incoming().status != 'match_over')
               )
@@ -1658,7 +1724,7 @@ service cloud.firestore {
           || (
             (
               (
-                existing().hostUid == request.auth.uid
+                isActorOwner(existing().hostUid)
                 && existing().status in ['waiting', 'abandoned', 'cancelled']
               )
               || (
