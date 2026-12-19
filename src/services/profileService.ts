@@ -364,23 +364,6 @@ export function buildUserProfileCreateDoc<TTimestamp>(
   };
 
   if (isTelegramProfile) {
-    doc.gamesPlayed = 0;
-    doc.wins = 0;
-    doc.losses = 0;
-    doc.currentWinStreak = 0;
-    doc.bestWinStreak = 0;
-    doc.modeStats = createEmptyPlayerModeStats();
-    doc.lastRatedRoomCode = null;
-    doc.lastRatedMatchKey = null;
-    doc.coinsBalance = INITIAL_WALLET_BALANCE;
-    doc.initial1000Granted = true;
-    doc.initial1000GrantedAt = params.serverTimestamp();
-    doc.dailyBonusStreak = 0;
-    doc.lastDailyBonusClaimAt = null;
-    doc.lastRescueClaimAt = null;
-    doc.isBanned = false;
-    doc.bannedReason = null;
-    doc.lastLoginAt = params.serverTimestamp();
     doc.provider = resolvedProvider;
     if (params.touchSeen) doc.lastSeenAt = params.serverTimestamp();
     if (params.telegramId !== undefined) doc.telegramId = params.telegramId;

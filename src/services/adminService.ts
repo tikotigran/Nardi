@@ -24,14 +24,7 @@ import {
   WalletDoc,
   WalletTransactionDoc,
 } from '../game/types';
-import { httpsCallable } from 'firebase/functions';
-import {
-  OperationType,
-  auth,
-  db,
-  functions,
-  handleFirestoreError,
-} from '../firebase';
+import { OperationType, auth, db, handleFirestoreError } from '../firebase';
 import {
   applyAdminForcedDiceToBoard,
   assertAdminDiceAccess,
@@ -256,51 +249,58 @@ export function subscribeToAllUsersAdmin(
   onError?: (err: Error) => void
 ): () => void {
   const path = 'users';
-  const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(300));
+  // Query without orderBy('updatedAt') so docs missing updatedAt are still included
+  const q = query(collection(db, path), limit(300));
   return onSnapshot(
     q,
     (snap) => {
-      const rows: AdminUserRecord[] = snap.docs.map((d) => {
-        const data = d.data() as Record<string, unknown>;
-        const stats = (data.stats ?? {}) as Partial<AdminUserRecord['stats']>;
-        return {
-          uid: (data.uid as string) || d.id,
-          name: (data.name as string) || 'Игрок',
-          email: (data.email as string) || '',
-          country: (data.country as string) || '',
-          avatar: (data.avatar as AdminUserRecord['avatar']) ?? {
-            type: 'preset',
-            id: 'crown',
-          },
-          rating: typeof data.rating === 'number' ? data.rating : 1200,
-          stats: {
-            matchesPlayed: stats.matchesPlayed ?? 0,
-            wins: stats.wins ?? 0,
-            losses: stats.losses ?? 0,
-            marsWins: stats.marsWins ?? 0,
-            currentStreak: stats.currentStreak ?? 0,
-            bestStreak: stats.bestStreak ?? 0,
-          },
-          isBanned: data.isBanned === true,
-          bannedReason:
-            typeof data.bannedReason === 'string' ? data.bannedReason : null,
-          telegramId:
-            typeof data.telegramId === 'number' || typeof data.telegramId === 'string'
-              ? data.telegramId
-              : null,
-          authUid: typeof data.authUid === 'string' ? data.authUid : null,
-          username: typeof data.username === 'string' ? data.username : null,
-          firstName: typeof data.firstName === 'string' ? data.firstName : null,
-          lastName: typeof data.lastName === 'string' ? data.lastName : null,
-          languageCode:
-            typeof data.languageCode === 'string' ? data.languageCode : null,
-          provider: typeof data.provider === 'string' ? data.provider : null,
-          createdAtMs: extractAnyTimestampMs(data.createdAt) || null,
-          lastLoginAtMs: extractAnyTimestampMs(data.lastLoginAt) || null,
-          lastSeenAtMs: extractAnyTimestampMs(data.lastSeenAt) || null,
-          updatedAtMs: extractAnyTimestampMs(data.updatedAt) || null,
-        };
-      });
+      const rows: AdminUserRecord[] = snap.docs
+        .map((d) => {
+          const data = d.data() as Record<string, unknown>;
+          const stats = (data.stats ?? {}) as Partial<AdminUserRecord['stats']>;
+          return {
+            uid: (data.uid as string) || d.id,
+            name: (data.name as string) || 'Игрок',
+            email: (data.email as string) || '',
+            country: (data.country as string) || '',
+            avatar: (data.avatar as AdminUserRecord['avatar']) ?? {
+              type: 'preset',
+              id: 'crown',
+            },
+            rating: typeof data.rating === 'number' ? data.rating : 1200,
+            stats: {
+              matchesPlayed: stats.matchesPlayed ?? 0,
+              wins: stats.wins ?? 0,
+              losses: stats.losses ?? 0,
+              marsWins: stats.marsWins ?? 0,
+              currentStreak: stats.currentStreak ?? 0,
+              bestStreak: stats.bestStreak ?? 0,
+            },
+            isBanned: data.isBanned === true,
+            bannedReason:
+              typeof data.bannedReason === 'string' ? data.bannedReason : null,
+            telegramId:
+              typeof data.telegramId === 'number' || typeof data.telegramId === 'string'
+                ? data.telegramId
+                : null,
+            authUid: typeof data.authUid === 'string' ? data.authUid : null,
+            username: typeof data.username === 'string' ? data.username : null,
+            firstName: typeof data.firstName === 'string' ? data.firstName : null,
+            lastName: typeof data.lastName === 'string' ? data.lastName : null,
+            languageCode:
+              typeof data.languageCode === 'string' ? data.languageCode : null,
+            provider: typeof data.provider === 'string' ? data.provider : null,
+            createdAtMs: extractAnyTimestampMs(data.createdAt) || null,
+            lastLoginAtMs: extractAnyTimestampMs(data.lastLoginAt) || null,
+            lastSeenAtMs: extractAnyTimestampMs(data.lastSeenAt) || null,
+            updatedAtMs: extractAnyTimestampMs(data.updatedAt) || null,
+          };
+        })
+        .sort(
+          (a, b) =>
+            (b.updatedAtMs ?? b.lastLoginAtMs ?? b.createdAtMs ?? 0) -
+            (a.updatedAtMs ?? a.lastLoginAtMs ?? a.createdAtMs ?? 0)
+        );
       onUpdate(rows);
     },
     (error) => {
@@ -318,11 +318,24 @@ export function subscribeToAllWalletsAdmin(
   onError?: (err: Error) => void
 ): () => void {
   const path = 'wallets';
-  const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(300));
+  // Query without orderBy('updatedAt') so docs missing updatedAt are still included
+  const q = query(collection(db, path), limit(300));
   return onSnapshot(
     q,
     (snap) => {
-      const rows = snap.docs.map((d) => d.data() as WalletDoc);
+      const rows = snap.docs
+        .map((d) => {
+          const data = d.data() as WalletDoc;
+          return {
+            ...data,
+            uid: data.uid || d.id,
+          };
+        })
+        .sort(
+          (a, b) =>
+            extractAnyTimestampMs(b.updatedAt, b.updatedAtMs) -
+            extractAnyTimestampMs(a.updatedAt, a.updatedAtMs)
+        );
       onUpdate(rows);
     },
     (error) => {
@@ -822,71 +835,5 @@ export async function adminForceRoomDice(params: {
       throw error;
     }
     handleFirestoreError(error, OperationType.UPDATE, roomPath);
-  }
-}
-
-export interface AdminDeleteUserResult {
-  uid: string;
-  deletedUserDoc: boolean;
-  deletedWalletDoc: boolean;
-  deletedDeposits: number;
-  deletedPayouts: number;
-  deletedRooms: number;
-  deletedAuthUser: boolean;
-}
-
-const VALID_DELETE_UID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
-
-export async function adminDeleteUserCompletely(
-  targetUid: string
-): Promise<AdminDeleteUserResult> {
-  const cleanUid = targetUid.trim();
-  if (!VALID_DELETE_UID_RE.test(cleanUid)) {
-    throw new Error('Некорректный UID пользователя.');
-  }
-
-  const callable = httpsCallable<{ uid: string }, AdminDeleteUserResult>(
-    functions,
-    'deleteUserCompletely'
-  );
-
-  try {
-    const res = await callable({ uid: cleanUid });
-    return res.data;
-  } catch (err) {
-    const code =
-      typeof err === 'object' && err !== null && 'code' in err
-        ? String((err as { code?: unknown }).code ?? '')
-        : '';
-    const message =
-      err instanceof Error ? err.message : 'Не удалось удалить аккаунт.';
-
-    if (code === 'functions/not-found') {
-      throw new Error(
-        'Cloud Function deleteUserCompletely ещё не задеплоена в проект inardi-df7fc (us-central1). Выполните: npm --prefix functions install && firebase deploy --only functions:deleteUserCompletely'
-      );
-    }
-    if (code === 'functions/unauthenticated') {
-      throw new Error('Требуется авторизация администратора.');
-    }
-    if (code === 'functions/permission-denied') {
-      throw new Error('Недостаточно прав: доступно только администраторам.');
-    }
-    if (code === 'functions/failed-precondition') {
-      throw new Error(message || 'Этот аккаунт защищён от удаления.');
-    }
-    if (code === 'functions/invalid-argument') {
-      throw new Error(message || 'Некорректный UID пользователя.');
-    }
-    if (code === 'functions/internal') {
-      const lower = message.trim().toLowerCase();
-      const isGeneric = !lower || /^internal(\s*\[\d+\])?$/.test(lower);
-      throw new Error(
-        isGeneric
-          ? 'Функция deleteUserCompletely ещё не задеплоена в проект inardi-df7fc (регион us-central1 возвращает 404). Выполните: npm --prefix functions install && firebase deploy --only functions:deleteUserCompletely — или удалите аккаунт скриптом scripts/cleanup-test-users.mjs.'
-          : `Ошибка функции удаления: ${message}`
-      );
-    }
-    throw new Error(message);
   }
 }

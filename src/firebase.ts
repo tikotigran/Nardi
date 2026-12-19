@@ -14,7 +14,6 @@ import {
   getDocFromServer,
   getFirestore,
 } from 'firebase/firestore';
-import { getFunctions } from 'firebase/functions';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
   getTelegramUserContext,
@@ -24,7 +23,6 @@ import {
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
-export const functions = getFunctions(app, 'us-central1');
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -146,6 +144,7 @@ export async function waitForAuthReadyWithToken(
 
 export async function signInWithTelegramMiniApp(): Promise<User> {
   if (auth.currentUser) {
+    await waitForAuthReadyWithToken(auth.currentUser);
     return auth.currentUser;
   }
   const credential = await signInAnonymously(auth);
@@ -156,6 +155,7 @@ export async function signInWithTelegramMiniApp(): Promise<User> {
       ...(tgUser.photoUrl ? { photoURL: tgUser.photoUrl } : {}),
     }).catch(() => {});
   }
+  await waitForAuthReadyWithToken(credential.user);
   return credential.user;
 }
 

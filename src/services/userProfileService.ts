@@ -382,6 +382,8 @@ export async function linkTelegramCloudSession(params: {
   const path = `users/${profileId}`;
   const ref = doc(db, 'users', profileId);
 
+  await waitForAuthReadyWithToken();
+
   let snap;
   try {
     snap = await getDoc(ref);

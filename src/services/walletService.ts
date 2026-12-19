@@ -24,6 +24,7 @@ import {
   handleFirestoreError,
   logFirestoreError,
   signInWithTelegramMiniApp,
+  waitForAuthReadyWithToken,
 } from '../firebase';
 import {
   DAILY_BONUS_COOLDOWN_MS,
@@ -41,6 +42,7 @@ import {
   computeDailyBonusStatus,
   computeInitial1000Migration,
   computeRescueStatus,
+  extractFirestoreErrorCode,
   formatCoins,
   formatCountdownMs,
   formatWalletClaimErrorMessage,
@@ -1033,7 +1035,7 @@ async function ensureProfileAndWalletReadyForClaim(
   const userRef = doc(db, 'users', uid);
   const walletRef = doc(db, 'wallets', uid);
 
-  let currentAuthUser = auth.currentUser;
+  let currentAuthUser = await waitForAuthReadyWithToken(auth.currentUser);
   if (!currentAuthUser && isTelegramMiniApp()) {
     try {
       currentAuthUser = await signInWithTelegramMiniApp();
@@ -1216,18 +1218,94 @@ export async function claimDailyBonus(
   }
 
   const walletPath = `wallets/${uid}`;
+  const userPath = `users/${uid}`;
+  const txPath = `wallets/${uid}/transactions/${txId}`;
   const walletRef = doc(db, 'wallets', uid);
   const userRef = doc(db, 'users', uid);
   const txRef = doc(db, 'wallets', uid, 'transactions', txId);
+  const isTgActor = isTelegramActorId(uid);
 
-  let activePath = `wallets/${uid}`;
+  let activePath = walletPath;
+  let lastDiagnostic: Record<string, unknown> | null = null;
 
-  try {
-    activePath = `prepare:${uid}`;
-    await ensureProfileAndWalletReadyForClaim(uid, options);
-    activePath = `${walletPath}+users/${uid}+transactions/${txId}`;
+  const relinkTelegramIfNeeded = async (
+    reason: string,
+    force = false
+  ): Promise<{ activeAuthUid: string | null; docAuthUid: string | null }> => {
+    const activeUser = await waitForAuthReadyWithToken(auth.currentUser);
+    const activeAuthUid = activeUser?.uid ?? null;
+    if (!isTgActor || !activeAuthUid) {
+      return { activeAuthUid, docAuthUid: null };
+    }
 
-    return await runTransaction(db, async (tx) => {
+    const snap = await getDoc(userRef);
+    const data = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+    const docAuthUid =
+      typeof data?.authUid === 'string' && data.authUid.trim()
+        ? data.authUid.trim()
+        : null;
+
+    if (force || !snap.exists() || docAuthUid !== activeAuthUid) {
+      const tgUser = getTelegramUserContext();
+      console.warn('[dailyBonus] Telegram authUid relink triggered:', {
+        reason,
+        targetUserId: uid,
+        authUid: activeAuthUid,
+        docAuthUid,
+        hasTgUser: Boolean(tgUser),
+      });
+      if (tgUser) {
+        await linkTelegramCloudSession({
+          profileId: uid,
+          authUid: activeAuthUid,
+          tgUser,
+          fallbackProfile: options?.fallbackProfile,
+          email: options?.email ?? null,
+        });
+      } else {
+        const existingProfile = snap.exists()
+          ? await fetchCloudUserProfile(uid)
+          : null;
+        const baseProfile =
+          existingProfile ??
+          (options?.fallbackProfile?.id === uid
+            ? options.fallbackProfile
+            : createDefaultProfile());
+        await saveCloudUserProfile(
+          uid,
+          {
+            ...baseProfile,
+            id: uid,
+            authUid: activeAuthUid,
+            provider: 'telegram',
+          },
+          {
+            email: options?.email ?? baseProfile.email ?? '',
+            authUid: activeAuthUid,
+            provider: 'telegram',
+            touchSeen: true,
+            ...(snap.exists() ? {} : { knownExists: false }),
+          }
+        );
+      }
+
+      const refreshedSnap = await getDoc(userRef);
+      const refreshedData = refreshedSnap.exists()
+        ? (refreshedSnap.data() as Record<string, unknown>)
+        : null;
+      const refreshedAuthUid =
+        typeof refreshedData?.authUid === 'string' && refreshedData.authUid.trim()
+          ? refreshedData.authUid.trim()
+          : null;
+      return { activeAuthUid, docAuthUid: refreshedAuthUid };
+    }
+
+    return { activeAuthUid, docAuthUid };
+  };
+
+  const executeClaimTransaction = async (): Promise<DailyBonusClaimResult> => {
+    activePath = `${walletPath}+${userPath}+${txPath}`;
+    return runTransaction(db, async (tx) => {
       const [userSnap, walletSnap] = await Promise.all([
         tx.get(userRef),
         tx.get(walletRef),
@@ -1244,7 +1322,22 @@ export async function claimDailyBonus(
         throw new Error('Аккаунт заблокирован — получение бонусов недоступно.');
       }
 
+      const authUid = auth.currentUser?.uid ?? null;
+      const docAuthUid =
+        typeof userData.authUid === 'string' && userData.authUid.trim()
+          ? userData.authUid.trim()
+          : null;
+
+      if (isTgActor && (!authUid || docAuthUid !== authUid)) {
+        const mismatchErr = new Error(
+          `Telegram authUid mismatch: doc.authUid=${docAuthUid ?? 'null'}, auth.uid=${authUid ?? 'null'}`
+        );
+        (mismatchErr as Error & { code?: string }).code = 'tg-auth-mismatch';
+        throw mismatchErr;
+      }
+
       const wallet = walletSnap.data() as WalletDoc;
+      const currentBalance = Math.max(0, Math.floor(Number(wallet.balance) || 0));
       const prevStreak =
         typeof userData.dailyBonusStreak === 'number' && Number.isFinite(userData.dailyBonusStreak)
           ? Math.max(0, Math.min(7, Math.floor(userData.dailyBonusStreak)))
@@ -1270,8 +1363,23 @@ export async function claimDailyBonus(
         lastClaimMs !== null && nowMs - lastClaimMs > DAILY_BONUS_RESET_MS
           ? 1
           : status.nextStreakDay;
-      const reward = getDailyBonusReward(nextStreak);
-      const nextBalance = wallet.balance + reward;
+      const expectedReward = getDailyBonusReward(nextStreak);
+      const nextBalance = currentBalance + expectedReward;
+
+      lastDiagnostic = {
+        authUid,
+        targetUserId: uid,
+        docAuthUid,
+        txId,
+        currentBalance,
+        expectedReward,
+        nextStreak,
+        lastAction: 'daily_bonus',
+        lastRoomCode: null,
+        isTelegramActor: isTgActor,
+        txIdMatchesMask: /^daily_[a-zA-Z0-9_\-]+$/.test(txId),
+      };
+      console.info('[dailyBonus] Executing runTransaction:', lastDiagnostic);
 
       tx.update(userRef, {
         coinsBalance: nextBalance,
@@ -1294,14 +1402,14 @@ export async function claimDailyBonus(
           txId,
           uid,
           type: 'daily_bonus',
-          amount: reward,
-          signedDelta: reward,
+          amount: expectedReward,
+          signedDelta: expectedReward,
           roomCode: null,
           stake: 0,
           pot: 0,
           rakeAmount: 0,
           balanceAfter: nextBalance,
-          description: `Ежедневный бонус (День ${nextStreak}): +${reward}`,
+          description: `Ежедневный бонус (День ${nextStreak}): +${expectedReward}`,
         })
       );
 
@@ -1315,11 +1423,62 @@ export async function claimDailyBonus(
           updatedAtMs: nowMs,
         },
         streak: nextStreak,
-        reward,
+        reward: expectedReward,
         claimedAtMs: nowMs,
       };
     });
+  };
+
+  try {
+    activePath = `prepare:${uid}`;
+    await ensureProfileAndWalletReadyForClaim(uid, options);
+    if (isTgActor) {
+      await relinkTelegramIfNeeded('pre_claim');
+    }
+    return await executeClaimTransaction();
   } catch (error) {
+    const errCode = extractFirestoreErrorCode(error) ?? (
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code ?? '')
+        : null
+    );
+
+    if (isTgActor && (errCode === 'tg-auth-mismatch' || errCode === 'permission-denied')) {
+      console.error('[dailyBonus] First attempt failed, attempting Telegram relink & retry:', {
+        code: errCode,
+        operationType: OperationType.WRITE,
+        path: activePath,
+        diagnostic: lastDiagnostic,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      try {
+        const relinkResult = await relinkTelegramIfNeeded(`retry_after_${errCode}`, true);
+        if (relinkResult.activeAuthUid && relinkResult.docAuthUid === relinkResult.activeAuthUid) {
+          const retryResult = await executeClaimTransaction();
+          console.info('[dailyBonus] Retry after Telegram relink succeeded:', {
+            targetUserId: uid,
+            authUid: relinkResult.activeAuthUid,
+            docAuthUid: relinkResult.docAuthUid,
+            txId,
+          });
+          return retryResult;
+        }
+      } catch (retryError) {
+        const retryCode = extractFirestoreErrorCode(retryError);
+        console.error('[dailyBonus] Retry after Telegram relink failed:', {
+          code: retryCode,
+          operationType: OperationType.WRITE,
+          path: activePath,
+          diagnostic: lastDiagnostic,
+          message: retryError instanceof Error ? retryError.message : String(retryError),
+        });
+        logFirestoreError(retryError, OperationType.WRITE, activePath);
+        throw new Error(
+          formatWalletClaimErrorMessage(retryError, 'Не удалось получить ежедневный бонус.')
+        );
+      }
+    }
+
     if (
       error instanceof Error &&
       (error.message.includes('уже получен') ||
@@ -1329,6 +1488,13 @@ export async function claimDailyBonus(
     ) {
       throw error;
     }
+    console.error('[dailyBonus] Transaction failed:', {
+      code: errCode,
+      operationType: OperationType.WRITE,
+      path: activePath,
+      diagnostic: lastDiagnostic,
+      message: error instanceof Error ? error.message : String(error),
+    });
     logFirestoreError(error, OperationType.WRITE, activePath);
     throw new Error(
       formatWalletClaimErrorMessage(error, 'Не удалось получить ежедневный бонус.')

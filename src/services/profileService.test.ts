@@ -130,10 +130,11 @@ test('Telegram create payload keeps required authUid and telegram metadata', () 
   assert.equal(doc.authUid, 'anonUid999');
   assert.equal(doc.username, 'armen');
   assert.equal(doc.lastSeenAt, SERVER_TS);
-  assert.equal(doc.lastLoginAt, SERVER_TS);
-  assert.equal(doc.initial1000GrantedAt, SERVER_TS);
   assert.equal(doc.createdAt, SERVER_TS);
   assert.equal(doc.updatedAt, SERVER_TS);
+  assert.equal('initial1000GrantedAt' in doc, false);
+  assert.equal('coinsBalance' in doc, false);
+  assert.equal('lastLoginAt' in doc, false);
 });
 
 test('shouldDiscardCachedProfileForAuthUid discards stale profile when Google auth uid changes', () => {
