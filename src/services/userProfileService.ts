@@ -30,6 +30,7 @@ import {
   TelegramUserContext,
   buildTelegramProfileSeed,
   getTelegramActorId,
+  isTelegramActorId,
 } from './telegramAuth';
 import { REAL_INITIAL_WALLET_BALANCE } from './walletLogic';
 
@@ -148,6 +149,13 @@ export function buildDefaultProfileFromGoogleUser(
     email: user.email?.trim() || base.email,
     name: resolvedName,
     avatar: resolvedAvatar,
+    telegramId: null,
+    authUid: null,
+    username: null,
+    firstName: null,
+    lastName: null,
+    languageCode: null,
+    provider: 'google',
   };
 }
 
@@ -465,6 +473,7 @@ export async function saveCloudUserProfile(
 ): Promise<PlayerProfile> {
   const path = `users/${uid}`;
   const ref = doc(db, 'users', uid);
+  const isTgProfile = isTelegramActorId(uid);
   const payload = sanitizeUserPayload(uid, profile);
   const hasExplicitEmail = options?.email !== undefined;
   const rawEmail = (hasExplicitEmail ? options?.email : profile.email) ?? '';
@@ -556,14 +565,16 @@ export async function saveCloudUserProfile(
         dailyBonusStreak: 0,
         lastDailyBonusClaimAt: null,
         lastRescueClaimAt: null,
-        email: cleanEmail || (cleanProvider === 'telegram' ? '' : null),
-        ...(cleanTelegramId !== undefined ? { telegramId: cleanTelegramId } : {}),
-        ...(cleanAuthUid !== undefined ? { authUid: cleanAuthUid } : {}),
-        ...(cleanUsername !== undefined ? { username: cleanUsername } : {}),
-        ...(cleanFirstName !== undefined ? { firstName: cleanFirstName } : {}),
-        ...(cleanLastName !== undefined ? { lastName: cleanLastName } : {}),
-        ...(cleanLanguageCode !== undefined ? { languageCode: cleanLanguageCode } : {}),
-        ...(cleanProvider !== undefined ? { provider: cleanProvider } : {}),
+        email: cleanEmail || (isTgProfile ? '' : null),
+        ...(isTgProfile && cleanTelegramId !== undefined ? { telegramId: cleanTelegramId } : {}),
+        ...(isTgProfile && cleanAuthUid !== undefined ? { authUid: cleanAuthUid } : {}),
+        ...(isTgProfile && cleanUsername !== undefined ? { username: cleanUsername } : {}),
+        ...(isTgProfile && cleanFirstName !== undefined ? { firstName: cleanFirstName } : {}),
+        ...(isTgProfile && cleanLastName !== undefined ? { lastName: cleanLastName } : {}),
+        ...(isTgProfile && cleanLanguageCode !== undefined ? { languageCode: cleanLanguageCode } : {}),
+        ...(isTgProfile
+          ? { provider: 'telegram' }
+          : { provider: cleanProvider && cleanProvider !== 'telegram' ? cleanProvider : 'google' }),
         isBanned: false,
         bannedReason: null,
         lastLoginAt: serverTimestamp(),
@@ -600,25 +611,31 @@ export async function saveCloudUserProfile(
       if (cleanEmail) {
         updatePayload.email = cleanEmail;
       }
-      if (cleanTelegramId !== undefined && cleanTelegramId !== null) {
+      if (isTgProfile && cleanTelegramId !== undefined && cleanTelegramId !== null) {
         updatePayload.telegramId = cleanTelegramId;
       }
-      if (cleanAuthUid !== undefined && cleanAuthUid !== null) {
+      if (isTgProfile && cleanAuthUid !== undefined && cleanAuthUid !== null) {
         updatePayload.authUid = cleanAuthUid;
       }
-      if (cleanUsername !== undefined) {
+      if (isTgProfile && cleanUsername !== undefined) {
         updatePayload.username = cleanUsername;
       }
-      if (cleanFirstName !== undefined) {
+      if (isTgProfile && cleanFirstName !== undefined) {
         updatePayload.firstName = cleanFirstName;
       }
-      if (cleanLastName !== undefined) {
+      if (isTgProfile && cleanLastName !== undefined) {
         updatePayload.lastName = cleanLastName;
       }
-      if (cleanLanguageCode !== undefined) {
+      if (isTgProfile && cleanLanguageCode !== undefined) {
         updatePayload.languageCode = cleanLanguageCode;
       }
-      if (cleanProvider !== undefined && cleanProvider !== null) {
+      if (isTgProfile) {
+        updatePayload.provider = 'telegram';
+      } else if (
+        cleanProvider !== undefined &&
+        cleanProvider !== null &&
+        cleanProvider !== 'telegram'
+      ) {
         updatePayload.provider = cleanProvider;
       }
       if (options?.touchLogin) {
@@ -651,7 +668,11 @@ export async function saveCloudUserProfile(
     id: uid,
     email:
       cleanEmail ||
-      (typeof existingData?.email === 'string' ? existingData.email : cleanProvider === 'telegram' ? '' : undefined),
+      (typeof existingData?.email === 'string'
+        ? existingData.email
+        : isTgProfile
+        ? ''
+        : undefined),
     name: payload.name,
     country: payload.country,
     preferredLanguage: resolvedLanguage,
@@ -707,46 +728,53 @@ export async function saveCloudUserProfile(
     lastRescueClaimAtMs: existingData?.lastRescueClaimAt?.toMillis
       ? existingData.lastRescueClaimAt.toMillis()
       : null,
-    telegramId:
-      cleanTelegramId !== undefined
+    telegramId: isTgProfile
+      ? cleanTelegramId !== undefined
         ? cleanTelegramId
-        : existingData?.telegramId ?? null,
-    authUid:
-      cleanAuthUid !== undefined
+        : existingData?.telegramId ?? null
+      : null,
+    authUid: isTgProfile
+      ? cleanAuthUid !== undefined
         ? cleanAuthUid
         : typeof existingData?.authUid === 'string'
         ? existingData.authUid
-        : null,
-    username:
-      cleanUsername !== undefined
+        : null
+      : null,
+    username: isTgProfile
+      ? cleanUsername !== undefined
         ? cleanUsername
         : typeof existingData?.username === 'string'
         ? existingData.username
-        : null,
-    firstName:
-      cleanFirstName !== undefined
+        : null
+      : null,
+    firstName: isTgProfile
+      ? cleanFirstName !== undefined
         ? cleanFirstName
         : typeof existingData?.firstName === 'string'
         ? existingData.firstName
-        : null,
-    lastName:
-      cleanLastName !== undefined
+        : null
+      : null,
+    lastName: isTgProfile
+      ? cleanLastName !== undefined
         ? cleanLastName
         : typeof existingData?.lastName === 'string'
         ? existingData.lastName
-        : null,
-    languageCode:
-      cleanLanguageCode !== undefined
+        : null
+      : null,
+    languageCode: isTgProfile
+      ? cleanLanguageCode !== undefined
         ? cleanLanguageCode
         : typeof existingData?.languageCode === 'string'
         ? existingData.languageCode
-        : null,
-    provider:
-      cleanProvider !== undefined
-        ? cleanProvider
-        : typeof existingData?.provider === 'string'
-        ? existingData.provider
-        : null,
+        : null
+      : null,
+    provider: isTgProfile
+      ? 'telegram'
+      : cleanProvider && cleanProvider !== 'telegram'
+      ? cleanProvider
+      : typeof existingData?.provider === 'string' && existingData.provider !== 'telegram'
+      ? existingData.provider
+      : 'google',
     lastSeenAtMs: options?.touchSeen
       ? Date.now()
       : existingData?.lastSeenAt?.toMillis

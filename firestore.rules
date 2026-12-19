@@ -309,6 +309,7 @@ service cloud.firestore {
         && (!('languageCode' in data) || data.languageCode == null || (data.languageCode is string && data.languageCode.size() <= 16))
         && (!('provider' in data) || data.provider == null || (data.provider is string && data.provider.size() <= 32))
         && (!('lastSeenAt' in data) || data.lastSeenAt == null || data.lastSeenAt is timestamp)
+        && (!('lastLoginAt' in data) || data.lastLoginAt == null || data.lastLoginAt is timestamp)
         && data.avatar is map
         && data.rating is int && data.rating >= 0 && data.rating <= 10000
         && data.stats is map
@@ -1306,14 +1307,18 @@ service cloud.firestore {
     match /users/{userId} {
       allow get: if isSignedIn()
         && isValidId(userId)
-        && (request.auth.uid == userId || isTelegramUserId(userId) || isAdmin());
+        && (
+          (!isTelegramUserId(userId) && request.auth.uid == userId)
+          || isTelegramUserId(userId)
+          || isAdmin()
+        );
 
       allow list: if isAdmin();
 
       allow create: if isSignedIn()
         && isValidId(userId)
         && (
-          request.auth.uid == userId
+          (!isTelegramUserId(userId) && request.auth.uid == userId)
           || (
             isTelegramUserId(userId)
             && ('authUid' in incoming())
@@ -1338,6 +1343,7 @@ service cloud.firestore {
         && (!('lastDailyBonusClaimAt' in incoming()) || incoming().lastDailyBonusClaimAt == null)
         && (!('lastRescueClaimAt' in incoming()) || incoming().lastRescueClaimAt == null)
         && (!('lastSeenAt' in incoming()) || incoming().lastSeenAt == null || incoming().lastSeenAt == request.time)
+        && (!('lastLoginAt' in incoming()) || incoming().lastLoginAt == null || incoming().lastLoginAt == request.time)
         && (!('isBanned' in incoming()) || incoming().isBanned == false)
         && (!('bannedReason' in incoming()) || incoming().bannedReason == null)
         && (!('bannedAt' in incoming()) || incoming().bannedAt == null)
@@ -1356,8 +1362,14 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            (request.auth.uid == userId || isTelegramUserId(userId))
-            && (!isTelegramUserId(userId) || (('authUid' in incoming()) && incoming().authUid == request.auth.uid))
+            (
+              (!isTelegramUserId(userId) && request.auth.uid == userId)
+              || (
+                isTelegramUserId(userId)
+                && ('authUid' in incoming())
+                && incoming().authUid == request.auth.uid
+              )
+            )
             && incoming().rating == existing().rating
             && incoming().stats == existing().stats
             && incoming().diff(existing()).affectedKeys().hasOnly([

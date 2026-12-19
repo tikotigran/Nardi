@@ -168,6 +168,7 @@ import {
   buildTelegramProfileSeed,
   getTelegramActorId,
   getTelegramUserContext,
+  isTelegramActorId,
   isTelegramMiniApp,
   loadTelegramLocalProfile,
   notifyTelegramWebAppReady,
@@ -685,7 +686,9 @@ export default function App() {
               : buildDefaultProfileFromGoogleUser(user, profileRef.current);
             return saveCloudUserProfile(user.uid, autoProfile, {
               email: user.email,
+              provider: isTelegramMiniApp() ? 'telegram' : 'google',
               touchLogin: true,
+              knownExists: false,
             });
           });
 
@@ -1470,7 +1473,9 @@ export default function App() {
         );
         const saved = await saveCloudUserProfile(user.uid, autoProfile, {
           email: user.email,
+          provider: 'google',
           touchLogin: true,
+          knownExists: false,
         });
         savePlayerProfile(saved);
         setProfile(saved);
@@ -2185,7 +2190,7 @@ export default function App() {
       if (authUser) {
         void saveCloudUserProfile(currentActorId, updated, {
           email: authUser.email,
-          authUid: authUser.uid,
+          ...(isTelegramActorId(currentActorId) ? { authUid: authUser.uid } : {}),
           touchSeen: true,
         }).catch((err) => {
           console.error('Failed to update cloud profile:', err);
@@ -2208,7 +2213,7 @@ export default function App() {
       if (authUser) {
         void saveCloudUserProfile(currentActorId, nextProfile, {
           email: authUser.email,
-          authUid: authUser.uid,
+          ...(isTelegramActorId(currentActorId) ? { authUid: authUser.uid } : {}),
           touchSeen: true,
         }).catch((err) => {
           console.error('Failed to sync preferred language:', err);
