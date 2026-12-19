@@ -543,6 +543,7 @@ export default function App() {
     };
 
     let signedInUser: User | null = null;
+    let tgStage: 'auth' | 'sync' = 'auth';
     try {
       if (!firebaseEnabled) {
         setCloudProfileSynced(false);
@@ -551,7 +552,11 @@ export default function App() {
       }
 
       const user = await signInWithTelegramMiniApp();
+      await waitForAuthReadyWithToken(user);
       signedInUser = user;
+      lastAuthUidRef.current = user.uid;
+      setAuthUser(user);
+      tgStage = 'sync';
       const stableId = tgUser ? getTelegramActorId(tgUser.id) : user.uid;
       const [linkedProfile, adminFlag] = await Promise.all([
         tgUser
@@ -588,28 +593,52 @@ export default function App() {
       if (tgUser) saveTelegramLocalProfile(tgUser.id, linkedProfile);
       setProfile(linkedProfile);
       syncProfileLanguage(linkedProfile.preferredLanguage);
+      setCloudProfileError(null);
       setCloudProfileSynced(true);
       setCloudProfileLoaded(true);
       setGuestEntered(false);
     } catch (err) {
+      const errCode =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : 'unknown';
+      const tgTargetPath = tgUser
+        ? `users/${getTelegramActorId(tgUser.id)}`
+        : signedInUser
+        ? `users/${signedInUser.uid}`
+        : 'auth/signInAnonymously';
+      console.error('[telegramAuth] authenticateInTelegramMiniApp failed:', {
+        stage: tgStage,
+        path: tgTargetPath,
+        code: errCode,
+        authUid: signedInUser?.uid ?? auth.currentUser?.uid ?? null,
+        isTelegramMiniApp: isTelegramMiniApp(),
+        hasTelegramUser: Boolean(tgUser),
+        message: err instanceof Error ? err.message : String(err),
+      });
       setCloudProfileSynced(false);
+      setCloudProfileError(
+        isPermissionDeniedError(err) ? 'permission-denied' : 'sync-error'
+      );
       if (signedInUser) {
-        console.error(
-          'Telegram Mini App signed in, but failed to sync cloud user profile:',
-          err
-        );
         const localTgProfile = loadTelegramLocalProfile(tgUser, profileRef.current);
         const stableId = tgUser ? getTelegramActorId(tgUser.id) : signedInUser.uid;
         setProfile({ ...localTgProfile, id: stableId, authUid: signedInUser.uid });
         syncProfileLanguage(localTgProfile.preferredLanguage);
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : 'Не удалось синхронизировать профиль Telegram.'
+        );
         setCloudProfileLoaded(true);
         setGuestEntered(false);
       } else {
-        console.warn(
-          'Telegram Mini App Firebase anonymous auth unavailable, falling back to Telegram ID session:',
-          err
-        );
         activateTelegramLocalFallback();
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : 'Не удалось выполнить вход через Telegram WebView.'
+        );
       }
     } finally {
       isSigningInRef.current = false;

@@ -143,20 +143,49 @@ export async function waitForAuthReadyWithToken(
 }
 
 export async function signInWithTelegramMiniApp(): Promise<User> {
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady();
+  }
   if (auth.currentUser) {
     await waitForAuthReadyWithToken(auth.currentUser);
     return auth.currentUser;
   }
-  const credential = await signInAnonymously(auth);
-  const tgUser = getTelegramUserContext();
-  if (tgUser) {
-    await updateProfile(credential.user, {
-      displayName: tgUser.displayName,
-      ...(tgUser.photoUrl ? { photoURL: tgUser.photoUrl } : {}),
-    }).catch(() => {});
+  try {
+    const credential = await signInAnonymously(auth);
+    const tgUser = getTelegramUserContext();
+    if (tgUser) {
+      await updateProfile(credential.user, {
+        displayName: tgUser.displayName,
+        ...(tgUser.photoUrl ? { photoURL: tgUser.photoUrl } : {}),
+      }).catch(() => {});
+    }
+    await waitForAuthReadyWithToken(credential.user);
+    return credential.user;
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : 'unknown';
+    console.error('[telegramAuth] stage=auth signInAnonymously failed:', {
+      code,
+      isTelegramMiniApp: isTelegramMiniApp(),
+      hostname: typeof window !== 'undefined' ? window.location.hostname : '',
+      message: error instanceof Error ? error.message : String(error),
+    });
+    const wrapped = new Error(
+      `[${code}] ${
+        code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation'
+          ? 'В Firebase Authentication не включён Anonymous Sign-In для входа через Telegram WebView.'
+          : code === 'auth/unauthorized-domain'
+          ? `Домен ${typeof window !== 'undefined' ? window.location.hostname : ''} не добавлен в Firebase Authorized Domains.`
+          : error instanceof Error
+          ? error.message
+          : 'Не удалось выполнить анонимный вход Firebase для Telegram WebView.'
+      }`
+    );
+    (wrapped as Error & { code?: string }).code = code;
+    throw wrapped;
   }
-  await waitForAuthReadyWithToken(credential.user);
-  return credential.user;
 }
 
 export async function signInWithGoogle(): Promise<User> {

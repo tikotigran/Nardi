@@ -38,10 +38,13 @@ import {
   sanitizePlayerModeStats,
 } from './playerStatsLogic';
 import {
+  TelegramEnvironmentSource,
   TelegramUserContext,
   buildTelegramProfileSeed,
+  detectTelegramEnvironment,
   getTelegramActorId,
   isTelegramActorId,
+  isTelegramMiniApp,
 } from './telegramAuth';
 import { REAL_INITIAL_WALLET_BALANCE } from './walletLogic';
 
@@ -382,12 +385,56 @@ export async function linkTelegramCloudSession(params: {
   const path = `users/${profileId}`;
   const ref = doc(db, 'users', profileId);
 
-  await waitForAuthReadyWithToken();
+  const tgEnv =
+    typeof window !== 'undefined'
+      ? detectTelegramEnvironment(window as unknown as TelegramEnvironmentSource)
+      : { isMiniApp: false, initData: '' };
+  const logTgStageError = (
+    stage: 'auth' | 'get' | 'update' | 'create',
+    operationType: OperationType,
+    error: unknown,
+    docAuthUid: string | null,
+    activeAuthUid: string | null
+  ) => {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : 'unknown';
+    console.error('[telegramAuth] linkTelegramCloudSession failed:', {
+      stage,
+      operationType,
+      path,
+      code,
+      authUid: activeAuthUid ?? auth.currentUser?.uid ?? null,
+      passedAuthUid: authUid,
+      docAuthUid,
+      isTelegramMiniApp: isTelegramMiniApp(),
+      hasInitData: tgEnv.initData.length > 0,
+      initDataLength: tgEnv.initData.length,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  };
+
+  let activeAuthUser;
+  try {
+    activeAuthUser = await waitForAuthReadyWithToken();
+  } catch (error) {
+    logTgStageError('auth', OperationType.GET, error, null, null);
+    throw error;
+  }
+  const activeAuthUid = activeAuthUser?.uid?.trim() || '';
+  if (!activeAuthUid) {
+    const authErr = new Error('[unauthenticated] Firebase Auth currentUser is null before Telegram Firestore access');
+    (authErr as Error & { code?: string }).code = 'unauthenticated';
+    logTgStageError('auth', OperationType.GET, authErr, null, null);
+    throw authErr;
+  }
 
   let snap;
   try {
     snap = await getDoc(ref);
   } catch (error) {
+    logTgStageError('get', OperationType.GET, error, null, activeAuthUid);
     handleFirestoreError(error, OperationType.GET, path);
   }
 
@@ -402,10 +449,14 @@ export async function linkTelegramCloudSession(params: {
   )
     .trim()
     .slice(0, 16);
-  const cleanAuthUid = authUid.trim().slice(0, 128);
+  const cleanAuthUid = activeAuthUid.slice(0, 128);
 
   if (snap.exists()) {
     const rawExisting = snap.data() as Record<string, unknown>;
+    const existingDocAuthUid =
+      typeof rawExisting.authUid === 'string' && rawExisting.authUid.trim()
+        ? rawExisting.authUid.trim()
+        : null;
     const existingEmail =
       typeof rawExisting.email === 'string' ? rawExisting.email.trim() : '';
     const updatePayload: Record<string, unknown> = {
@@ -443,7 +494,8 @@ export async function linkTelegramCloudSession(params: {
     try {
       await setDoc(ref, updatePayload, { merge: true });
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, path);
+      logTgStageError('update', OperationType.UPDATE, error, existingDocAuthUid, activeAuthUid);
+      handleFirestoreError(error, OperationType.UPDATE, path, updatePayload);
     }
 
     const mapped = mapFirestoreUserDocToProfile(
@@ -588,6 +640,13 @@ export async function saveCloudUserProfile(
   let failedPayload: Record<string, unknown> | undefined;
   try {
     const activeAuthUser = await waitForAuthReadyWithToken();
+    const activeAuthUid = activeAuthUser?.uid?.trim() || null;
+    if (!activeAuthUid) {
+      const authErr = new Error('[unauthenticated] Firebase Auth currentUser is null before saving profile');
+      (authErr as Error & { code?: string }).code = 'unauthenticated';
+      throw authErr;
+    }
+    const effectiveTgAuthUid = isTgProfile ? activeAuthUid.slice(0, 128) : cleanAuthUid;
     if (!exists) {
       const authIdentity = resolveAuthUserCreateIdentity({
         targetUid: uid,
@@ -605,7 +664,7 @@ export async function saveCloudUserProfile(
         provider: isTgProfile ? 'telegram' : undefined,
         isTelegramProfile: isTgProfile,
         telegramId: cleanTelegramId,
-        authUid: cleanAuthUid,
+        authUid: effectiveTgAuthUid,
         username: cleanUsername,
         firstName: cleanFirstName,
         lastName: cleanLastName,
@@ -647,8 +706,8 @@ export async function saveCloudUserProfile(
       if (isTgProfile && cleanTelegramId !== undefined && cleanTelegramId !== null) {
         updatePayload.telegramId = cleanTelegramId;
       }
-      if (isTgProfile && cleanAuthUid !== undefined && cleanAuthUid !== null) {
-        updatePayload.authUid = cleanAuthUid;
+      if (isTgProfile && effectiveTgAuthUid !== undefined && effectiveTgAuthUid !== null) {
+        updatePayload.authUid = effectiveTgAuthUid;
       }
       if (isTgProfile && cleanUsername !== undefined) {
         updatePayload.username = cleanUsername;
@@ -683,6 +742,29 @@ export async function saveCloudUserProfile(
       await updateDoc(ref, updatePayload);
     }
   } catch (error) {
+    if (isTgProfile) {
+      const tgEnv =
+        typeof window !== 'undefined'
+          ? detectTelegramEnvironment(window as unknown as TelegramEnvironmentSource)
+          : { isMiniApp: false, initData: '' };
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : 'unknown';
+      console.error('[telegramAuth] saveCloudUserProfile failed:', {
+        stage: exists ? 'update' : 'create',
+        operationType: exists ? OperationType.UPDATE : OperationType.CREATE,
+        path,
+        code,
+        authUid: auth.currentUser?.uid ?? null,
+        docAuthUid:
+          typeof existingData?.authUid === 'string' ? existingData.authUid : null,
+        isTelegramMiniApp: isTelegramMiniApp(),
+        hasInitData: tgEnv.initData.length > 0,
+        initDataLength: tgEnv.initData.length,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
     handleFirestoreError(
       error,
       exists ? OperationType.UPDATE : OperationType.CREATE,
