@@ -597,7 +597,7 @@ const Dice3DStage: React.FC<Dice3DStageProps> = ({
       {/* Compact doubles indicator tucked below the central scatter zone */}
       {doubleSlots && doubleSlots.length === 4 && (
         <div
-          className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[23%] inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-[#1c1008]/75 border border-[#6e4829]/75 shadow-md"
+          className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[23%] inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-[var(--color-surface)]/80 border border-[var(--color-border-strong)]/80 shadow-md"
           aria-label="Ходы дубля"
           data-testid="dice-doubles-indicator"
         >
@@ -606,8 +606,8 @@ const Dice3DStage: React.FC<Dice3DStageProps> = ({
               key={i}
               className={`w-2 h-2 rounded-full transition-opacity ${
                 slot.used
-                  ? 'bg-[#6e5640]/45'
-                  : 'bg-[#e5b869] shadow-[0_0_4px_rgba(229,184,105,0.78)]'
+                  ? 'bg-[var(--color-text-dim)]/45'
+                  : 'bg-[var(--color-accent)] shadow-[0_0_4px_var(--color-accent-soft)]'
               }`}
             />
           ))}
@@ -617,7 +617,7 @@ const Dice3DStage: React.FC<Dice3DStageProps> = ({
       {/* Optional opening-roll side caption */}
       {caption && (
         <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[25%]">
-          <span className="px-2 py-0.5 rounded bg-[#1b1008]/82 text-[10px] font-semibold text-[#ecdcc4] shadow">
+          <span className="px-2 py-0.5 rounded bg-[var(--color-surface)]/85 border border-[var(--color-border-subtle)] text-[10px] font-semibold text-[var(--color-text)] shadow">
             {caption}
           </span>
         </div>

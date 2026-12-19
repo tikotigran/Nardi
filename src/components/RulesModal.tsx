@@ -30,30 +30,30 @@ export const RulesModal: React.FC<RulesModalProps> = ({
       aria-modal="true"
       aria-labelledby="rules-modal-title"
     >
-      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-xl border border-[#5c3c24] bg-[#1e140e] text-[#f3ead8] shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#3f2919]">
-          <h2 id="rules-modal-title" className="font-display text-2xl font-bold tracking-tight text-[#f7eedc]">
+      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--color-border-subtle)]">
+          <h2 id="rules-modal-title" className="font-display text-2xl font-bold tracking-tight text-[var(--color-text)]">
             {t('rulesTitle')}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label={t('close')}
-            className="p-2 rounded-lg text-[#bfa98a] hover:text-[#f7eedc] hover:bg-[#2d1e15] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5b869] cursor-pointer"
+            className="p-2 rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="px-6 pt-4">
-          <div className="inline-flex p-1 rounded-lg bg-[#140d09] border border-[#3a2617]">
+          <div className="inline-flex p-1 rounded-lg bg-[var(--color-surface-subtle)] border border-[var(--color-border-subtle)]">
             <button
               type="button"
               onClick={() => setTab('short')}
               className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'short'
-                  ? 'bg-[#d4a359] text-[#1a1008]'
-                  : 'text-[#c9b496] hover:text-[#f3ead8]'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)]'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
               }`}
             >
               {t('backgammonShort')}
@@ -63,8 +63,8 @@ export const RulesModal: React.FC<RulesModalProps> = ({
               onClick={() => setTab('long')}
               className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'long'
-                  ? 'bg-[#d4a359] text-[#1a1008]'
-                  : 'text-[#c9b496] hover:text-[#f3ead8]'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)]'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
               }`}
             >
               {t('backgammonLong')}
@@ -72,29 +72,29 @@ export const RulesModal: React.FC<RulesModalProps> = ({
           </div>
         </div>
 
-        <div className="p-6 overflow-y-auto overscroll-contain touch-pan-y space-y-5 text-sm leading-relaxed text-[#dfd1bc]">
+        <div className="p-6 overflow-y-auto overscroll-contain touch-pan-y theme-scrollbar space-y-5 text-sm leading-relaxed text-[var(--color-text-secondary)]">
           {tab === 'short' ? (
             <>
               <div>
-                <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
+                <h3 className="text-base font-semibold text-[var(--color-text)] mb-1.5">
                   {t('rulesShort1Title')}
                 </h3>
                 <p>{t('rulesShort1Body')}</p>
               </div>
               <div>
-                <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
+                <h3 className="text-base font-semibold text-[var(--color-text)] mb-1.5">
                   {t('rulesShort2Title')}
                 </h3>
                 <p>{t('rulesShort2Body')}</p>
               </div>
               <div>
-                <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
+                <h3 className="text-base font-semibold text-[var(--color-text)] mb-1.5">
                   {t('rulesShort3Title')}
                 </h3>
                 <p>{t('rulesShort3Body')}</p>
               </div>
               <div>
-                <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
+                <h3 className="text-base font-semibold text-[var(--color-text)] mb-1.5">
                   {t('rulesShort4Title')}
                 </h3>
                 <p>{t('rulesShort4Body')}</p>
@@ -103,25 +103,25 @@ export const RulesModal: React.FC<RulesModalProps> = ({
           ) : (
             <>
               <div>
-                <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
+                <h3 className="text-base font-semibold text-[var(--color-text)] mb-1.5">
                   {t('rulesLong1Title')}
                 </h3>
                 <p>{t('rulesLong1Body')}</p>
               </div>
               <div>
-                <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
+                <h3 className="text-base font-semibold text-[var(--color-text)] mb-1.5">
                   {t('rulesLong2Title')}
                 </h3>
                 <p>{t('rulesLong2Body')}</p>
               </div>
               <div>
-                <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
+                <h3 className="text-base font-semibold text-[var(--color-text)] mb-1.5">
                   {t('rulesLong3Title')}
                 </h3>
                 <p>{t('rulesLong3Body')}</p>
               </div>
               <div>
-                <h3 className="text-base font-semibold text-[#f3ead8] mb-1.5">
+                <h3 className="text-base font-semibold text-[var(--color-text)] mb-1.5">
                   {t('rulesLong4Title')}
                 </h3>
                 <p>{t('rulesLong4Body')}</p>
@@ -130,11 +130,11 @@ export const RulesModal: React.FC<RulesModalProps> = ({
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-[#3f2919] flex justify-end">
+        <div className="px-6 py-4 border-t border-[var(--color-border-subtle)] flex justify-end">
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] text-[#1a1008] font-semibold text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="px-5 py-2 rounded-lg bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] text-[var(--color-accent-text)] font-semibold text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {t('rulesUnderstand')}
           </button>

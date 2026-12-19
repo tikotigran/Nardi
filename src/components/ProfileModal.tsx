@@ -91,14 +91,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       aria-modal="true"
       aria-labelledby="profile-modal-title"
     >
-      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto overscroll-contain touch-pan-y rounded-2xl border border-[#6e4b2d] bg-[#1b120c] text-[#f3ead8] shadow-2xl">
+      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto overscroll-contain touch-pan-y theme-scrollbar rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#3a2618]">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--color-border-subtle)]">
           <div className="flex items-center gap-2.5">
-            <User className="w-5 h-5 text-[#e5b869]" />
+            <User className="w-5 h-5 text-[var(--color-accent)]" />
             <h2
               id="profile-modal-title"
-              className="font-display text-2xl font-bold text-[#faf2e4]"
+              className="font-display text-2xl font-bold text-[var(--color-text)]"
             >
               {t('profileModalTitle')}
             </h2>
@@ -107,7 +107,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label={t('close')}
-            className="p-1.5 rounded-lg text-[#bfa98a] hover:text-[#faf2e4] hover:bg-[#2d1e13] transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -115,13 +115,13 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
         <form onSubmit={handleSubmit} className="p-5 space-y-5">
           {/* Avatar Preview & Upload */}
-          <div className="flex items-center gap-4 p-3.5 rounded-xl bg-[#241810] border border-[#3d291a]">
+          <div className="flex items-center gap-4 p-3.5 rounded-xl bg-[var(--color-surface-elevated)] border border-[var(--color-border)]">
             <AvatarDisplay avatar={avatar} name={name} size="xl" activeRing />
             <div className="flex-1 min-w-0">
-              <div className="text-sm font-semibold text-[#faf2e4] truncate">
+              <div className="text-sm font-semibold text-[var(--color-text)] truncate">
                 {name.trim() || t('playerDefaultName')}
               </div>
-              <div className="text-xs text-[#bfa98a] mt-0.5 tabular-nums">
+              <div className="text-xs text-[var(--color-text-muted)] mt-0.5 tabular-nums">
                 {t('accountRatingBadge', {
                   rating: cloudProfileSynced ? profile.rating : '—',
                 })}
@@ -139,9 +139,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={uploading}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#593c26] bg-[#302015] hover:bg-[#3c281b] text-xs font-semibold text-[#f3ead8] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-active)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text)] transition-colors cursor-pointer"
                 >
-                  <Upload className="w-3.5 h-3.5 text-[#e5b869]" />
+                  <Upload className="w-3.5 h-3.5 text-[var(--color-accent)]" />
                   <span>
                     {uploading ? t('accountUploading') : t('accountUploadPhoto')}
                   </span>
@@ -150,21 +150,21 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setAvatar({ type: 'preset', id: 'crown' })}
-                    className="px-2.5 py-1.5 rounded-lg text-xs text-[#cbb699] hover:text-[#faf2e4] hover:bg-[#2d1e13] transition-colors cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg text-xs text-[var(--color-text-secondary)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] transition-colors cursor-pointer"
                   >
                     {t('accountResetAvatar')}
                   </button>
                 )}
               </div>
               {uploadError && (
-                <p className="text-xs text-[#f87171] mt-1.5">{uploadError}</p>
+                <p className="text-xs text-rose-400 mt-1.5">{uploadError}</p>
               )}
             </div>
           </div>
 
           {/* Preset Avatars Grid */}
           <div>
-            <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-2">
+            <div className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)] mb-2">
               {t('accountAvatarCollection')}
             </div>
             <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
@@ -181,8 +181,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     data-preset-avatar={item.id}
                     className={`relative flex flex-col items-center p-1 rounded-xl border transition-all cursor-pointer ${
                       isSelected
-                        ? 'border-[#e5b869] bg-[#362315] ring-1 ring-[#e5b869]'
-                        : 'border-[#3a2618] bg-[#21160f] hover:border-[#6a482d]'
+                        ? 'border-[var(--color-accent)] bg-[var(--color-surface-active)] ring-1 ring-[var(--color-accent)]'
+                        : 'border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] hover:border-[var(--color-border-strong)]'
                     }`}
                   >
                     <AvatarDisplay
@@ -201,7 +201,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             <div>
               <label
                 htmlFor="profile-name-input"
-                className="block text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5"
+                className="block text-xs font-semibold tracking-wider text-[var(--color-text-muted)] mb-1.5"
               >
                 {t('accountNameLabel')}
               </label>
@@ -213,14 +213,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t('accountNamePlaceholder')}
                 data-testid="profile-name-input"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] text-sm text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)]"
               />
             </div>
 
             <div>
               <label
                 htmlFor="profile-country-input"
-                className="block text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5"
+                className="block text-xs font-semibold tracking-wider text-[var(--color-text-muted)] mb-1.5"
               >
                 {t('profileModalCountryOptional')}
               </label>
@@ -232,14 +232,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 onChange={(e) => setCountry(e.target.value)}
                 placeholder={t('accountCountryPlaceholder')}
                 data-testid="profile-country-input"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] text-sm text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)]"
               />
             </div>
           </div>
 
           {/* Language Switcher */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#3d291a] bg-[#241810] px-3.5 py-2.5">
-            <span className="text-xs font-semibold tracking-wider text-[#b99f7d]">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5">
+            <span className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)]">
               {t('accountLanguageLabel')}
             </span>
             <LanguageSwitcher
@@ -249,13 +249,13 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </div>
 
           {/* Player Statistics */}
-          <div className="rounded-xl border border-[#3a2618] bg-[#160f0a] p-3.5">
+          <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-3.5">
             <div className="flex items-center justify-between gap-2 mb-2.5">
-              <div className="text-xs font-semibold tracking-wider text-[#b99f7d]">
+              <div className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)]">
                 {t('profileModalStatsTitle')}
               </div>
               {!cloudProfileSynced && (
-                <span className="text-[11px] font-medium text-[#fca5a5]">
+                <span className="text-[11px] font-medium text-rose-300">
                   {cloudProfileError === 'permission-denied'
                     ? t('accountProfileAccessDeniedShort')
                     : t('accountProfileSyncingShort')}
@@ -264,30 +264,30 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </div>
             <div className="grid grid-cols-4 gap-2 text-center">
               <div>
-                <div className="font-mono-tabular text-lg font-bold text-[#faf2e4]">
+                <div className="font-mono-tabular text-lg font-bold text-[var(--color-text)]">
                   {cloudProfileSynced ? profile.stats.matchesPlayed : '—'}
                 </div>
-                <div className="text-[11px] text-[#9f8669]">
+                <div className="text-[11px] text-[var(--color-text-dim)]">
                   {t('statMatches')}
                 </div>
               </div>
               <div>
-                <div className="font-mono-tabular text-lg font-bold text-[#4ade80]">
+                <div className="font-mono-tabular text-lg font-bold text-emerald-400">
                   {cloudProfileSynced ? profile.stats.wins : '—'}
                 </div>
-                <div className="text-[11px] text-[#9f8669]">{t('statWins')}</div>
+                <div className="text-[11px] text-[var(--color-text-dim)]">{t('statWins')}</div>
               </div>
               <div>
-                <div className="font-mono-tabular text-lg font-bold text-[#e5b869]">
+                <div className="font-mono-tabular text-lg font-bold text-[var(--color-accent)]">
                   {cloudProfileSynced ? profile.stats.marsWins : '—'}
                 </div>
-                <div className="text-[11px] text-[#9f8669]">{t('statMars')}</div>
+                <div className="text-[11px] text-[var(--color-text-dim)]">{t('statMars')}</div>
               </div>
               <div>
-                <div className="font-mono-tabular text-lg font-bold text-[#faf2e4]">
+                <div className="font-mono-tabular text-lg font-bold text-[var(--color-text)]">
                   {cloudProfileSynced ? profile.stats.currentStreak : '—'}
                 </div>
-                <div className="text-[11px] text-[#9f8669]">
+                <div className="text-[11px] text-[var(--color-text-dim)]">
                   {t('statStreak')}
                 </div>
               </div>
@@ -299,14 +299,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-[#4a311f] bg-[#241810] hover:bg-[#312016] text-sm font-semibold text-[#dfcfae] transition-colors cursor-pointer"
+              className="px-4 py-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-sm font-semibold text-[var(--color-text-secondary)] transition-colors cursor-pointer"
             >
               {t('cancel')}
             </button>
             <button
               type="submit"
               data-testid="profile-save-btn"
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] text-sm font-bold text-[#1a1008] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] text-sm font-bold text-[var(--color-accent-text)] transition-colors cursor-pointer"
             >
               <Check className="w-4 h-4" />
               <span>{t('save')}</span>

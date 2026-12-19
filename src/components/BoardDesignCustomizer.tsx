@@ -749,19 +749,19 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
 
   return (
     <section
-      className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5 space-y-5"
+      className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5 space-y-5"
       data-testid="admin-design-panel"
     >
       {/* Top Toolbar: Title, Presets & Primary Save/Reset */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#342215]">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[var(--color-border-subtle)]">
         <div>
           <div className="flex items-center gap-2">
-            <Palette className="w-5 h-5 text-[#e5b869] shrink-0" />
-            <h2 className="font-display text-xl font-bold text-[#faf2e4]">
+            <Palette className="w-5 h-5 text-[var(--color-accent)] shrink-0" />
+            <h2 className="font-display text-xl font-bold text-[var(--color-text)]">
               {t('designTitle')}
             </h2>
           </div>
-          <p className="text-xs text-[#9c8467] mt-0.5">
+          <p className="text-xs text-[var(--color-text-dim)] mt-0.5">
             {t('designSubtitle')}
           </p>
         </div>
@@ -772,9 +772,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
             onClick={handleResetDefault}
             disabled={saving}
             data-testid="design-reset-btn"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#4f3623] bg-[#241810] hover:bg-[#312116] disabled:opacity-50 text-xs font-semibold text-[#e6d7be] transition-colors whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50 text-xs font-semibold text-[var(--color-text-secondary)] transition-colors whitespace-nowrap cursor-pointer"
           >
-            <RotateCcw className="w-3.5 h-3.5 text-[#d4a359]" />
+            <RotateCcw className="w-3.5 h-3.5 text-[var(--color-accent)]" />
             <span>{t('designResetDefault')}</span>
           </button>
           <button
@@ -782,7 +782,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
             onClick={() => void handleSaveAndApply()}
             disabled={saving}
             data-testid="design-save-btn"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs sm:text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--color-accent-text)] transition-colors whitespace-nowrap cursor-pointer"
           >
             <Save className="w-4 h-4" />
             <span>
@@ -794,8 +794,8 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
 
       {/* 1-Click Presets Row */}
       <div className="space-y-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
-          <Sparkles className="w-3.5 h-3.5 text-[#e5b869]" />
+        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+          <Sparkles className="w-3.5 h-3.5 text-[var(--color-accent)]" />
           <span>{t('designPresetsTitle')}</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -809,12 +809,12 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                 data-testid={`design-preset-${preset.id}`}
                 className={`text-left rounded-xl border p-3 transition-colors cursor-pointer ${
                   isSelected
-                    ? 'border-[#d4a359] bg-[#2c1d13]'
-                    : 'border-[#432d1c] bg-[#140d09] hover:border-[#6e4c2e]'
+                    ? 'border-[var(--color-accent)] bg-[var(--color-surface-active)]'
+                    : 'border-[var(--color-border)] bg-[var(--color-surface-subtle)] hover:border-[var(--color-border-strong)]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs sm:text-sm font-bold text-[#faf2e4]">
+                  <span className="text-xs sm:text-sm font-bold text-[var(--color-text)]">
                     {preset.label}
                   </span>
                   <div className="flex items-center gap-1 shrink-0" aria-hidden="true">
@@ -832,7 +832,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     />
                   </div>
                 </div>
-                <p className="text-[11px] text-[#9c8467] mt-1">{preset.subtitle}</p>
+                <p className="text-[11px] text-[var(--color-text-dim)] mt-1">{preset.subtitle}</p>
               </button>
             );
           })}
@@ -865,8 +865,8 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
         {/* Controls Column */}
         <div className="space-y-4">
           {/* Card 1: Checker Stacking & Relief */}
-          <div className="rounded-xl border border-[#3e2919] bg-[#140d09] p-4 space-y-3.5">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#e5b869]">
+          <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4 space-y-3.5">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--color-accent)]">
               Размеры и посадка фишек
             </h3>
             {CHECKER_SLIDERS.map((slider) => {
@@ -877,11 +877,11 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <label
                       htmlFor={`slider-${slider.key}`}
-                      className="font-medium text-[#e6d7be]"
+                      className="font-medium text-[var(--color-text-secondary)]"
                     >
                       {slider.label}
                     </label>
-                    <span className="font-mono-tabular font-bold text-[#e5b869] shrink-0">
+                    <span className="font-mono-tabular font-bold text-[var(--color-accent)] shrink-0">
                       {value}
                       {slider.unit}
                     </span>
@@ -897,10 +897,10 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                       updateNumberField(slider.key, Number(e.target.value))
                     }
                     data-testid={`design-slider-${slider.key}`}
-                    className="w-full accent-[#d4a359] cursor-pointer"
+                    className="w-full accent-[var(--color-accent)] cursor-pointer"
                   />
                   {slider.hint && (
-                    <p className="text-[11px] text-[#8d7458]">{slider.hint}</p>
+                    <p className="text-[11px] text-[var(--color-text-dim)]">{slider.hint}</p>
                   )}
                 </div>
               );
@@ -908,14 +908,14 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
           </div>
 
           {/* Card 2: Points, Rail Groove & Frame Geometry */}
-          <div className="rounded-xl border border-[#3e2919] bg-[#140d09] p-4 space-y-3.5">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#e5b869]">
+          <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4 space-y-3.5">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--color-accent)]">
               Пункты, лунки и рамка доски
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pb-1">
-              <label className="flex items-center justify-between gap-2 rounded-lg border border-[#352316] bg-[#1b120c] px-3 py-2 text-xs cursor-pointer">
-                <span className="font-medium text-[#e6d7be]">
+              <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3 py-2 text-xs cursor-pointer">
+                <span className="font-medium text-[var(--color-text-secondary)]">
                   Тёмная полоса-паз у борта
                 </span>
                 <input
@@ -931,12 +931,12 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     }));
                   }}
                   data-testid="design-toggle-groove"
-                  className="w-4 h-4 accent-[#d4a359] cursor-pointer"
+                  className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
                 />
               </label>
 
-              <label className="flex items-center justify-between gap-2 rounded-lg border border-[#352316] bg-[#1b120c] px-3 py-2 text-xs cursor-pointer">
-                <span className="font-medium text-[#e6d7be]">
+              <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3 py-2 text-xs cursor-pointer">
+                <span className="font-medium text-[var(--color-text-secondary)]">
                   Номера пунктов (1–24)
                 </span>
                 <input
@@ -952,7 +952,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     }));
                   }}
                   data-testid="design-toggle-numbers"
-                  className="w-4 h-4 accent-[#d4a359] cursor-pointer"
+                  className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
                 />
               </label>
             </div>
@@ -970,11 +970,11 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <label
                       htmlFor={`slider-${slider.key}`}
-                      className="font-medium text-[#e6d7be]"
+                      className="font-medium text-[var(--color-text-secondary)]"
                     >
                       {slider.label}
                     </label>
-                    <span className="font-mono-tabular font-bold text-[#e5b869] shrink-0">
+                    <span className="font-mono-tabular font-bold text-[var(--color-accent)] shrink-0">
                       {value}
                       {slider.unit}
                     </span>
@@ -991,10 +991,10 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                       updateNumberField(slider.key, Number(e.target.value))
                     }
                     data-testid={`design-slider-${slider.key}`}
-                    className="w-full accent-[#d4a359] cursor-pointer disabled:cursor-not-allowed"
+                    className="w-full accent-[var(--color-accent)] cursor-pointer disabled:cursor-not-allowed"
                   />
                   {slider.hint && (
-                    <p className="text-[11px] text-[#8d7458]">{slider.hint}</p>
+                    <p className="text-[11px] text-[var(--color-text-dim)]">{slider.hint}</p>
                   )}
                 </div>
               );
@@ -1002,9 +1002,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
           </div>
 
           {/* Card 3: Checker Style & Dice Style (3 options each with live previews) */}
-          <div className="rounded-xl border border-[#3e2919] bg-[#140d09] p-4 space-y-4">
+          <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4 space-y-4">
             <div className="space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[#e5b869]">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--color-accent)]">
                 {t('designCheckerStyleTitle')}
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -1018,11 +1018,11 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                       data-testid={`design-checker-style-${opt.id}`}
                       className={`rounded-xl border p-3 text-left transition-colors cursor-pointer flex flex-col justify-between gap-2.5 ${
                         selected
-                          ? 'border-[#d4a359] bg-[#2c1d13]'
-                          : 'border-[#352316] bg-[#1b120c] hover:border-[#5b3d26]'
+                          ? 'border-[var(--color-accent)] bg-[var(--color-surface-active)]'
+                          : 'border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] hover:border-[var(--color-border-strong)]'
                       }`}
                     >
-                      <div className="flex items-center justify-center gap-2.5 py-1.5 rounded-lg bg-[#120b07]/80 border border-[#2c1d12]">
+                      <div className="flex items-center justify-center gap-2.5 py-1.5 rounded-lg bg-[var(--color-surface-subtle)]/80 border border-[var(--color-border-subtle)]">
                         <CheckerPiece
                           owner="white"
                           diameterPx={32}
@@ -1041,10 +1041,10 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                         />
                       </div>
                       <div>
-                        <div className="text-xs font-bold text-[#faf2e4]">
+                        <div className="text-xs font-bold text-[var(--color-text)]">
                           {t(opt.titleKey)}
                         </div>
-                        <div className="text-[11px] text-[#9c8467] leading-snug mt-0.5">
+                        <div className="text-[11px] text-[var(--color-text-dim)] leading-snug mt-0.5">
                           {t(opt.descKey)}
                         </div>
                       </div>
@@ -1054,8 +1054,8 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
               </div>
             </div>
 
-            <div className="pt-2 border-t border-[#2d1e12] space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[#e5b869]">
+            <div className="pt-2 border-t border-[var(--color-border-subtle)] space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--color-accent)]">
                 {t('designDiceStyleTitle')}
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -1069,19 +1069,19 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                       data-testid={`design-dice-style-${opt.id}`}
                       className={`rounded-xl border p-3 text-left transition-colors cursor-pointer flex flex-col justify-between gap-2.5 ${
                         selected
-                          ? 'border-[#d4a359] bg-[#2c1d13]'
-                          : 'border-[#352316] bg-[#1b120c] hover:border-[#5b3d26]'
+                          ? 'border-[var(--color-accent)] bg-[var(--color-surface-active)]'
+                          : 'border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] hover:border-[var(--color-border-strong)]'
                       }`}
                     >
-                      <div className="flex items-center justify-center gap-2 py-2 rounded-lg bg-[#120b07]/80 border border-[#2c1d12]">
+                      <div className="flex items-center justify-center gap-2 py-2 rounded-lg bg-[var(--color-surface-subtle)]/80 border border-[var(--color-border-subtle)]">
                         <DieFace value={5} compact diceStyle={opt.id} />
                         <DieFace value={1} compact diceStyle={opt.id} />
                       </div>
                       <div>
-                        <div className="text-xs font-bold text-[#faf2e4]">
+                        <div className="text-xs font-bold text-[var(--color-text)]">
                           {t(opt.titleKey)}
                         </div>
-                        <div className="text-[11px] text-[#9c8467] leading-snug mt-0.5">
+                        <div className="text-[11px] text-[var(--color-text-dim)] leading-snug mt-0.5">
                           {t(opt.descKey)}
                         </div>
                       </div>
@@ -1095,12 +1095,12 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <label
                     htmlFor="slider-diceSizePercent"
-                    className="font-medium text-[#e6d7be]"
+                    className="font-medium text-[var(--color-text-secondary)]"
                   >
                     Размер заров (кубиков)
                   </label>
                   <span
-                    className="font-mono-tabular font-bold text-[#e5b869] shrink-0"
+                    className="font-mono-tabular font-bold text-[var(--color-accent)] shrink-0"
                     data-testid="design-dice-size-value"
                   >
                     {draftTheme.diceSizePercent}%
@@ -1117,9 +1117,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     updateNumberField('diceSizePercent', Number(e.target.value))
                   }
                   data-testid="design-slider-diceSizePercent"
-                  className="w-full accent-[#d4a359] cursor-pointer"
+                  className="w-full accent-[var(--color-accent)] cursor-pointer"
                 />
-                <p className="text-[11px] text-[#8d7458]">
+                <p className="text-[11px] text-[var(--color-text-dim)]">
                   60% — компактные · 100% — стандарт · 160% — крупные (тень и разброс подстраиваются автоматически)
                 </p>
               </div>
@@ -1128,10 +1128,10 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
 
           {/* Card 3.5: Checker & Dice Animations + Synchronized Dice Sound */}
           <div
-            className="rounded-xl border border-[#3e2919] bg-[#140d09] p-4 space-y-4"
+            className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4 space-y-4"
             data-testid="design-animation-sound-card"
           >
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#e5b869]">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--color-accent)]">
               Анимация фишек, заров и звук
             </h3>
 
@@ -1140,12 +1140,12 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
               <div className="flex items-center justify-between gap-2 text-xs">
                 <label
                   htmlFor="slider-checkerAnimationDurationMs"
-                  className="font-medium text-[#e6d7be]"
+                  className="font-medium text-[var(--color-text-secondary)]"
                 >
                   Скорость движения фишек
                 </label>
                 <span
-                  className="font-mono-tabular font-bold text-[#e5b869] shrink-0"
+                  className="font-mono-tabular font-bold text-[var(--color-accent)] shrink-0"
                   data-testid="design-animation-speed-value"
                 >
                   {draftTheme.checkerAnimationDurationMs} мс
@@ -1165,18 +1165,18 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   )
                 }
                 data-testid="design-slider-checkerAnimationDurationMs"
-                className="w-full accent-[#d4a359] cursor-pointer"
+                className="w-full accent-[var(--color-accent)] cursor-pointer"
               />
-              <p className="text-[11px] text-[#8d7458]">
+              <p className="text-[11px] text-[var(--color-text-dim)]">
                 100 мс — очень быстро · 280 мс — оптимально · 1000 мс — плавно и медленно
               </p>
             </div>
 
             {/* Dice roll animation type (3 modes) & duration slider */}
-            <div className="pt-3 border-t border-[#2d1e12] space-y-3">
+            <div className="pt-3 border-t border-[var(--color-border-subtle)] space-y-3">
               <div className="space-y-2">
-                <div className="text-xs font-medium text-[#e6d7be] inline-flex items-center gap-1.5">
-                  <Dices className="w-3.5 h-3.5 text-[#d4a359]" />
+                <div className="text-xs font-medium text-[var(--color-text-secondary)] inline-flex items-center gap-1.5">
+                  <Dices className="w-3.5 h-3.5 text-[var(--color-accent)]" />
                   <span>Тип анимации броска заров</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1190,14 +1190,14 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                         data-testid={`design-dice-anim-${opt.id}`}
                         className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
                           selected
-                            ? 'border-[#d4a359] bg-[#2c1d13]'
-                            : 'border-[#352316] bg-[#1b120c] hover:border-[#5b3d26]'
+                            ? 'border-[var(--color-accent)] bg-[var(--color-surface-active)]'
+                            : 'border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] hover:border-[var(--color-border-strong)]'
                         }`}
                       >
-                        <div className="text-xs font-bold text-[#faf2e4] leading-snug">
+                        <div className="text-xs font-bold text-[var(--color-text)] leading-snug">
                           {opt.title}
                         </div>
-                        <div className="text-[11px] text-[#9c8467] leading-snug mt-0.5">
+                        <div className="text-[11px] text-[var(--color-text-dim)] leading-snug mt-0.5">
                           {opt.desc}
                         </div>
                       </button>
@@ -1210,12 +1210,12 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <label
                     htmlFor="slider-diceAnimationDurationMs"
-                    className="font-medium text-[#e6d7be]"
+                    className="font-medium text-[var(--color-text-secondary)]"
                   >
                     Длительность прокручивания заров
                   </label>
                   <span
-                    className="font-mono-tabular font-bold text-[#e5b869] shrink-0"
+                    className="font-mono-tabular font-bold text-[var(--color-accent)] shrink-0"
                     data-testid="design-dice-duration-value"
                   >
                     {draftTheme.diceAnimationDurationMs} мс
@@ -1235,26 +1235,26 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     )
                   }
                   data-testid="design-slider-diceAnimationDurationMs"
-                  className="w-full accent-[#d4a359] cursor-pointer"
+                  className="w-full accent-[var(--color-accent)] cursor-pointer"
                 />
-                <p className="text-[11px] text-[#8d7458]">
+                <p className="text-[11px] text-[var(--color-text-dim)]">
                   400 мс — резкий бросок · 750 мс — стандарт · 2500 мс — долгое вращение. Звук автоматически синхронизируется с этой длительностью.
                 </p>
               </div>
             </div>
 
             {/* Dice roll sound customization */}
-            <div className="pt-3 border-t border-[#2d1e12] space-y-2.5">
+            <div className="pt-3 border-t border-[var(--color-border-subtle)] space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[#e6d7be] inline-flex items-center gap-1.5">
-                  <Volume2 className="w-3.5 h-3.5 text-[#d4a359]" />
+                <span className="text-xs font-medium text-[var(--color-text-secondary)] inline-flex items-center gap-1.5">
+                  <Volume2 className="w-3.5 h-3.5 text-[var(--color-accent)]" />
                   <span>Звук броска кубиков (заров)</span>
                 </span>
                 <span
                   className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
                     draftTheme.diceSoundUrl
                       ? 'border-[#4ade80]/50 bg-[#15311f] text-[#86efac]'
-                      : 'border-[#4a321e] bg-[#1e140d] text-[#bfa98a]'
+                      : 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)]'
                   }`}
                   data-testid="design-dice-sound-status"
                 >
@@ -1274,7 +1274,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
               <div className="space-y-1.5">
                 <label
                   htmlFor="dice-sound-url-input"
-                  className="block text-[11px] text-[#a88e6d]"
+                  className="block text-[11px] text-[var(--color-text-muted)]"
                 >
                   Прямая HTTPS-ссылка на аудиофайл (.mp3 / .wav / .ogg)
                 </label>
@@ -1285,7 +1285,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   onChange={(e) => handleDiceSoundUrlChange(e.target.value)}
                   placeholder="https://example.com/dice-roll.mp3"
                   data-testid="design-dice-sound-url-input"
-                  className="w-full rounded-lg border border-[#3d281a] bg-[#1b120c] px-3 py-2 text-xs text-[#faf2e4] placeholder:text-[#6f5a43] focus:outline-none focus:border-[#d4a359]"
+                  className="w-full rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3 py-2 text-xs text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)]"
                 />
               </div>
 
@@ -1302,9 +1302,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   type="button"
                   onClick={() => soundFileInputRef.current?.click()}
                   data-testid="design-upload-dice-sound-btn"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#523722] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#ecdcc4] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text-secondary)] transition-colors cursor-pointer"
                 >
-                  <Upload className="w-3.5 h-3.5 text-[#d4a359]" />
+                  <Upload className="w-3.5 h-3.5 text-[var(--color-accent)]" />
                   <span>Загрузить файл (.mp3 / .wav / .ogg)</span>
                 </button>
 
@@ -1317,9 +1317,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     )
                   }
                   data-testid="design-preview-dice-sound-btn"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#5d4024] bg-[#2b1c12] hover:bg-[#3b2719] text-xs font-semibold text-[#f3d48c] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-accent-hover)] transition-colors cursor-pointer"
                 >
-                  <Play className="w-3.5 h-3.5 text-[#e5b869]" />
+                  <Play className="w-3.5 h-3.5 text-[var(--color-accent)]" />
                   <span>Прослушать</span>
                 </button>
 
@@ -1336,7 +1336,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                 )}
               </div>
 
-              <p className="text-[11px] text-[#8d7458]">
+              <p className="text-[11px] text-[var(--color-text-dim)]">
                 Загружаемый файл сохраняется прямо в настройках Firestore (до 450 КБ). Для более тяжёлых файлов вставьте прямую HTTPS-ссылку.
               </p>
 
@@ -1352,17 +1352,17 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
             </div>
 
             {/* Checker placement sound customization */}
-            <div className="pt-3 border-t border-[#2d1e12] space-y-2.5">
+            <div className="pt-3 border-t border-[var(--color-border-subtle)] space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[#e6d7be] inline-flex items-center gap-1.5">
-                  <Volume2 className="w-3.5 h-3.5 text-[#d4a359]" />
+                <span className="text-xs font-medium text-[var(--color-text-secondary)] inline-flex items-center gap-1.5">
+                  <Volume2 className="w-3.5 h-3.5 text-[var(--color-accent)]" />
                   <span>Звук постановки фишки («щёлк» о доску)</span>
                 </span>
                 <span
                   className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
                     draftTheme.checkerSoundUrl
                       ? 'border-[#4ade80]/50 bg-[#15311f] text-[#86efac]'
-                      : 'border-[#4a321e] bg-[#1e140d] text-[#bfa98a]'
+                      : 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)]'
                   }`}
                   data-testid="design-checker-sound-status"
                 >
@@ -1382,7 +1382,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
               <div className="space-y-1.5">
                 <label
                   htmlFor="checker-sound-url-input"
-                  className="block text-[11px] text-[#a88e6d]"
+                  className="block text-[11px] text-[var(--color-text-muted)]"
                 >
                   Прямая HTTPS-ссылка на аудиофайл (.mp3 / .wav / .ogg)
                 </label>
@@ -1393,7 +1393,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   onChange={(e) => handleCheckerSoundUrlChange(e.target.value)}
                   placeholder="https://example.com/checker-clack.mp3"
                   data-testid="design-checker-sound-url-input"
-                  className="w-full rounded-lg border border-[#3d281a] bg-[#1b120c] px-3 py-2 text-xs text-[#faf2e4] placeholder:text-[#6f5a43] focus:outline-none focus:border-[#d4a359]"
+                  className="w-full rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3 py-2 text-xs text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)]"
                 />
               </div>
 
@@ -1410,9 +1410,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   type="button"
                   onClick={() => checkerSoundFileInputRef.current?.click()}
                   data-testid="design-upload-checker-sound-btn"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#523722] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#ecdcc4] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text-secondary)] transition-colors cursor-pointer"
                 >
-                  <Upload className="w-3.5 h-3.5 text-[#d4a359]" />
+                  <Upload className="w-3.5 h-3.5 text-[var(--color-accent)]" />
                   <span>Загрузить файл (.mp3 / .wav / .ogg)</span>
                 </button>
 
@@ -1422,9 +1422,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     previewCheckerPlaceSound(draftTheme.checkerSoundUrl)
                   }
                   data-testid="design-preview-checker-sound-btn"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#5d4024] bg-[#2b1c12] hover:bg-[#3b2719] text-xs font-semibold text-[#f3d48c] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-accent-hover)] transition-colors cursor-pointer"
                 >
-                  <Play className="w-3.5 h-3.5 text-[#e5b869]" />
+                  <Play className="w-3.5 h-3.5 text-[var(--color-accent)]" />
                   <span>Прослушать</span>
                 </button>
 
@@ -1441,7 +1441,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                 )}
               </div>
 
-              <p className="text-[11px] text-[#8d7458]">
+              <p className="text-[11px] text-[var(--color-text-dim)]">
                 Воспроизводится в момент приземления шашки на пункт или сброса за доску. До 200 КБ при загрузке файла либо прямая HTTPS-ссылка.
               </p>
 
@@ -1458,8 +1458,8 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
           </div>
 
           {/* Card 4: Global Background & Environment Colors */}
-          <div className="rounded-xl border border-[#3e2919] bg-[#140d09] p-4 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#e5b869]">
+          <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4 space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--color-accent)]">
               {t('designEnvTitle')}
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -1468,11 +1468,11 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                 return (
                   <label
                     key={item.key}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-[#352316] bg-[#1b120c] px-2.5 py-2 text-xs cursor-pointer hover:border-[#5b3d26]"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-2.5 py-2 text-xs cursor-pointer hover:border-[var(--color-border-strong)]"
                   >
-                    <span className="text-[#dfd1bc] truncate">{t(item.labelKey)}</span>
+                    <span className="text-[var(--color-text-secondary)] truncate">{t(item.labelKey)}</span>
                     <span className="inline-flex items-center gap-1.5 shrink-0">
-                      <span className="font-mono-tabular text-[11px] uppercase text-[#a88e6d]">
+                      <span className="font-mono-tabular text-[11px] uppercase text-[var(--color-text-muted)]">
                         {colorVal}
                       </span>
                       <input
@@ -1480,7 +1480,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                         value={colorVal}
                         onChange={(e) => updateColorField(item.key, e.target.value)}
                         data-testid={`design-color-${item.key}`}
-                        className="w-7 h-6 rounded border border-[#5b3d26] bg-transparent cursor-pointer p-0"
+                        className="w-7 h-6 rounded border border-[var(--color-border-strong)] bg-transparent cursor-pointer p-0"
                       />
                     </span>
                   </label>
@@ -1490,8 +1490,8 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
           </div>
 
           {/* Card 5: Surface & Checker Color Pickers */}
-          <div className="rounded-xl border border-[#3e2919] bg-[#140d09] p-4 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#e5b869]">
+          <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4 space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--color-accent)]">
               Палитра дерева и фишек
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1500,11 +1500,11 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                 return (
                   <label
                     key={item.key}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-[#352316] bg-[#1b120c] px-2.5 py-2 text-xs cursor-pointer hover:border-[#5b3d26]"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-2.5 py-2 text-xs cursor-pointer hover:border-[var(--color-border-strong)]"
                   >
-                    <span className="text-[#dfd1bc] truncate">{item.label}</span>
+                    <span className="text-[var(--color-text-secondary)] truncate">{item.label}</span>
                     <span className="inline-flex items-center gap-1.5 shrink-0">
-                      <span className="font-mono-tabular text-[11px] uppercase text-[#a88e6d]">
+                      <span className="font-mono-tabular text-[11px] uppercase text-[var(--color-text-muted)]">
                         {colorVal}
                       </span>
                       <input
@@ -1512,7 +1512,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                         value={colorVal}
                         onChange={(e) => updateColorField(item.key, e.target.value)}
                         data-testid={`design-color-${item.key}`}
-                        className="w-7 h-6 rounded border border-[#5b3d26] bg-transparent cursor-pointer p-0"
+                        className="w-7 h-6 rounded border border-[var(--color-border-strong)] bg-transparent cursor-pointer p-0"
                       />
                     </span>
                   </label>
@@ -1523,25 +1523,25 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
         </div>
 
         {/* Sticky Live Preview Column */}
-        <div className="xl:sticky xl:top-4 rounded-2xl border border-[#5a3d24] bg-[#140d09] p-3.5 sm:p-4 space-y-3">
+        <div className="xl:sticky xl:top-4 rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface-subtle)] p-3.5 sm:p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold text-[#faf2e4]">
+              <h3 className="text-sm font-bold text-[var(--color-text)]">
                 {t('designPreviewTitle')}
               </h3>
-              <p className="text-[11px] text-[#9c8467]">
+              <p className="text-[11px] text-[var(--color-text-dim)]">
                 Пункт 24: 15 · Points: 2–5
               </p>
             </div>
 
-            <div className="inline-flex rounded-lg border border-[#4a311f] bg-[#1d130c] p-0.5 text-xs">
+            <div className="inline-flex rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setPreviewSide('white')}
                 className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
                   previewSide === 'white'
-                    ? 'bg-[#362215] text-[#faf2e4]'
-                    : 'text-[#9c8467] hover:text-[#faf2e4]'
+                    ? 'bg-[var(--color-surface-active)] text-[var(--color-text)]'
+                    : 'text-[var(--color-text-dim)] hover:text-[var(--color-text)]'
                 }`}
               >
                 {t('designPreviewBottomWhite')}
@@ -1551,8 +1551,8 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                 onClick={() => setPreviewSide('black')}
                 className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
                   previewSide === 'black'
-                    ? 'bg-[#362215] text-[#faf2e4]'
-                    : 'text-[#9c8467] hover:text-[#faf2e4]'
+                    ? 'bg-[var(--color-surface-active)] text-[var(--color-text)]'
+                    : 'text-[var(--color-text-dim)] hover:text-[var(--color-text)]'
                 }`}
               >
                 {t('designPreviewBottomBlack')}
@@ -1567,25 +1567,25 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
               onClick={handleTestCheckerMove}
               disabled={previewCheckerAnimating}
               data-testid="preview-test-checker-btn"
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[#5a3d24] bg-[#22160e] hover:bg-[#2f1e13] disabled:opacity-50 text-xs font-semibold text-[#f3e6cf] transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50 text-xs font-semibold text-[var(--color-text)] transition-colors cursor-pointer"
             >
-              <MoveRight className="w-3.5 h-3.5 text-[#e5b869] shrink-0" />
+              <MoveRight className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
               <span>Тест хода фишки</span>
             </button>
             <button
               type="button"
               onClick={handleTestDiceRoll}
               data-testid="preview-test-dice-btn"
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[#7a5429] bg-[#2d1e12] hover:bg-[#3c2818] text-xs font-semibold text-[#f5d58e] transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--color-accent-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-accent-hover)] transition-colors cursor-pointer"
             >
-              <Dices className="w-3.5 h-3.5 text-[#e5b869] shrink-0" />
+              <Dices className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
               <span>Тест броска заров</span>
             </button>
           </div>
 
           <div
             style={previewEnvCssVars as React.CSSProperties}
-            className="w-full rounded-xl p-2.5 sm:p-3 wood-table-bg border border-[#3e2919]/80 flex flex-col gap-2"
+            className="w-full rounded-xl p-2.5 sm:p-3 wood-table-bg border border-[var(--color-border-subtle)]/80 flex flex-col gap-2"
             data-testid="design-live-preview-wrapper"
           >
             <BackgammonBoard
@@ -1617,7 +1617,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                 borderColor: previewEnvCssVars['--app-panel-border'],
               }}
             >
-              <span className="text-[#dfd1bc] truncate">
+              <span className="text-[var(--color-text-secondary)] truncate">
                 Фишки: {draftTheme.checkerAnimationDurationMs} мс · Зары:{' '}
                 {draftTheme.diceAnimationDurationMs} мс
               </span>
@@ -1635,7 +1635,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#bfa98a] font-mono-tabular">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[var(--color-text-muted)] font-mono-tabular">
             <span>
               {draftTheme.checkerStepPercent}% · {draftTheme.maxStackHeightPercent}% ·{' '}
               {draftTheme.checkerSizePercent}% · H {draftTheme.boardMaxHeightPercent}% ·{' '}
@@ -1643,7 +1643,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
             </span>
             <span
               className={
-                hasUnsavedChanges ? 'text-[#f3d193] font-semibold' : 'text-[#86efac]'
+                hasUnsavedChanges ? 'text-[var(--color-accent)] font-semibold' : 'text-[#86efac]'
               }
             >
               {hasUnsavedChanges ? t('designUnsaved') : t('designSynced')}

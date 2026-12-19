@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Ban,
+  Banknote,
   CheckCircle2,
   Coins,
   Eye,
@@ -46,6 +47,7 @@ import {
   EconomyConfigDoc,
   PayoutRequestDoc,
   PlatformLedgerEntry,
+  ShopCurrency,
   WalletDoc,
   WalletTransactionDoc,
 } from '../game/types';
@@ -77,6 +79,11 @@ import {
   subscribeToAllPayoutsAdmin,
 } from '../services/cashierService';
 import { FirestoreRoomDoc } from '../services/onlineRoomService';
+import {
+  formatCredits,
+  formatShopCoins,
+  getShopCoinsBalance,
+} from '../game/skinShop';
 import { calculateMatchSettlement, formatCoins } from '../services/walletLogic';
 import { useI18n } from '../i18n/I18nContext';
 import { TranslationKey } from '../i18n/translations';
@@ -117,7 +124,7 @@ function getAuditActionMeta(
     case 'force_dice':
       return {
         label: t('adminAuditForceDice'),
-        className: 'bg-[#2a1d11] text-[#e5b869] border-[#5b3f25]',
+        className: 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] border-[var(--color-accent-border)]',
       };
     case 'balance_adjust':
       return {
@@ -201,13 +208,13 @@ function getRoomStatusLabel(status: FirestoreRoomDoc['status']): {
 } {
   switch (status) {
     case 'waiting':
-      return { label: 'Ожидание', className: 'text-[#e5b869]' };
+      return { label: 'Ожидание', className: 'text-[var(--color-accent)]' };
     case 'playing':
       return { label: 'Идёт матч', className: 'text-[#4ade80]' };
     case 'round_over':
       return { label: 'Пауза раунда', className: 'text-[#60a5fa]' };
     case 'match_over':
-      return { label: 'Завершён', className: 'text-[#bfa98a]' };
+      return { label: 'Завершён', className: 'text-[var(--color-text-muted)]' };
     case 'abandoned':
       return { label: 'Закрыт', className: 'text-[#f87171]' };
     case 'cancelled':
@@ -273,6 +280,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [playerTxsError, setPlayerTxsError] = useState<string | null>(null);
 
   // Balance adjustment form
+  const [adjustCurrency, setAdjustCurrency] = useState<ShopCurrency>('credits');
   const [adjustDirection, setAdjustDirection] = useState<'credit' | 'debit'>('credit');
   const [adjustAmount, setAdjustAmount] = useState<string>('100');
   const [adjustComment, setAdjustComment] = useState<string>('');
@@ -492,6 +500,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setSelectedUid(uid);
     setPlayerModalTab('finance');
     setAdjustError(null);
+    setAdjustCurrency('credits');
     setAdjustNotice(null);
     setAdjustAmount('100');
     setAdjustComment('');
@@ -533,11 +542,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         targetUid: selectedPlayer.uid,
         delta,
         comment: adjustComment,
+        currency: adjustCurrency,
       });
+      const formattedDelta =
+        adjustCurrency === 'coins'
+          ? formatShopCoins(rawAmount)
+          : formatCredits(rawAmount);
+      const currencyLabel =
+        adjustCurrency === 'coins' ? 'монеты (coins)' : 'купюры (credits)';
       setAdjustNotice(
         delta > 0
-          ? `Начислено +${formatCoins(rawAmount)}.`
-          : `Списано -${formatCoins(rawAmount)}.`
+          ? `Начислено +${formattedDelta} (${currencyLabel}).`
+          : `Списано -${formattedDelta} (${currencyLabel}).`
       );
       setAdjustComment('');
       const refreshedTxs = await fetchPlayerTransactionsAdmin(selectedPlayer.uid);
@@ -717,28 +733,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     >
       <div className="max-w-7xl mx-auto space-y-5">
         {/* Top Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#4a311e] bg-[#1a110b] px-4 py-3 sm:px-5">
+        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 sm:px-5">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={onBackToLobby}
               data-testid="admin-back-btn"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#4e3421] bg-[#241810] hover:bg-[#322116] text-xs sm:text-sm font-semibold text-[#f3ead8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs sm:text-sm font-semibold text-[var(--color-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <ArrowLeft className="w-4 h-4 text-[#d4a359]" />
+              <ArrowLeft className="w-4 h-4 text-[var(--color-accent)]" />
               <span>{t('backToLobby')}</span>
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-[#e5b869] shrink-0" />
-                <h1 className="font-display text-xl sm:text-2xl font-bold text-[#faf2e4] truncate">
+                <ShieldCheck className="w-5 h-5 text-[var(--color-accent)] shrink-0" />
+                <h1 className="font-display text-xl sm:text-2xl font-bold text-[var(--color-text)] truncate">
                   {t('adminTitle')}
                 </h1>
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-xs text-[#bfa98a]">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--color-text-muted)]">
             <LanguageSwitcher
               compact
               testId="admin-language-switcher"
@@ -749,7 +765,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <span>{t('adminVerified')}</span>
             </span>
             {currentEmail && (
-              <span className="hidden sm:inline font-mono-tabular text-[#d9c7ad]">
+              <span className="hidden sm:inline font-mono-tabular text-[var(--color-text-secondary)]">
                 · {currentEmail}
               </span>
             )}
@@ -770,67 +786,70 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5"
           aria-label={t('adminTitle')}
         >
-          <article className="rounded-2xl border border-[#5a3d24] bg-[#20150e] p-4 sm:p-5">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
+          <article className="rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-4 sm:p-5">
+            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
               <span>{t('adminKpiRake')}</span>
-              <Percent className="w-4 h-4 text-[#e5b869]" />
+              <Percent className="w-4 h-4 text-[var(--color-accent)]" />
             </div>
             <div
-              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#faf2e4]"
+              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[var(--color-text)]"
               data-testid="admin-kpi-total-rake"
             >
-              {formatCoins(kpis.totalRake)}
+              {formatCredits(kpis.totalRake)}
             </div>
-            <div className="mt-1.5 text-xs text-[#bfa98a] font-mono-tabular">
-              24h: {formatCoins(kpis.todayRake)} · 7d: {formatCoins(kpis.last7dRake)}
+            <div className="mt-1.5 text-xs text-[var(--color-text-muted)] font-mono-tabular">
+              24h: {formatCredits(kpis.todayRake)} · 7d: {formatCredits(kpis.last7dRake)}
             </div>
           </article>
 
-          <article className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
+          <article className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5">
+            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
               <span>{t('adminKpiTurnover')}</span>
               <TrendingUp className="w-4 h-4 text-[#4ade80]" />
             </div>
             <div
-              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#faf2e4]"
+              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[var(--color-text)]"
               data-testid="admin-kpi-turnover"
             >
-              {formatCoins(kpis.totalTurnover)}
+              {formatCredits(kpis.totalTurnover)}
             </div>
-            <div className="mt-1.5 text-xs text-[#bfa98a] font-mono-tabular">
+            <div className="mt-1.5 text-xs text-[var(--color-text-muted)] font-mono-tabular">
               {t('statMatches')}: {kpis.settledMatchesCount} · {economyConfig.rakePercent}%
             </div>
           </article>
 
-          <article className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
+          <article className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5">
+            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
               <span>{t('adminKpiBalances')}</span>
-              <Wallet className="w-4 h-4 text-[#e5b869]" />
+              <Wallet className="w-4 h-4 text-[#4ade80]" />
             </div>
             <div
-              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#e5b869]"
+              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#86efac]"
               data-testid="admin-kpi-system-coins"
             >
-              {formatCoins(kpis.totalSystemCoins)}
+              {formatCredits(kpis.totalSystemCoins)}
             </div>
-            <div className="mt-1.5 text-xs text-[#bfa98a] font-mono-tabular">
-              {formatCoins(kpis.totalPlayerAvailable)} ·{' '}
-              {formatCoins(kpis.totalPlayerFrozen)}
+            <div className="mt-1.5 text-xs text-[var(--color-text-muted)] font-mono-tabular flex flex-wrap gap-x-2 gap-y-0.5">
+              <span>{formatCredits(kpis.totalPlayerAvailable)}</span>
+              <span>· {formatCredits(kpis.totalPlayerFrozen)}</span>
+              <span className="text-amber-300">
+                · {formatShopCoins(kpis.totalSystemShopCoins)}
+              </span>
             </div>
           </article>
 
-          <article className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#bfa98a]">
+          <article className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5">
+            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
               <span>{t('adminKpiTables')}</span>
               <Activity className="w-4 h-4 text-[#60a5fa]" />
             </div>
             <div
-              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#faf2e4]"
+              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[var(--color-text)]"
               data-testid="admin-kpi-tables"
             >
               {kpis.waitingTablesCount + kpis.activePlayingTablesCount}
             </div>
-            <div className="mt-1.5 text-xs text-[#bfa98a] font-mono-tabular">
+            <div className="mt-1.5 text-xs text-[var(--color-text-muted)] font-mono-tabular">
               {kpis.waitingTablesCount} / {kpis.activePlayingTablesCount} ·{' '}
               {kpis.activePlayersCount}
               {kpis.staleTablesCount > 0 ? ` · !${kpis.staleTablesCount}` : ''}
@@ -840,7 +859,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {/* Navigation Tabs */}
         <div
-          className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border border-[#4a311e] bg-[#1a110b] w-fit max-w-full overflow-x-auto"
+          className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] w-fit max-w-full overflow-x-auto"
           role="tablist"
           aria-label={t('adminTitle')}
         >
@@ -877,14 +896,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 data-testid={`admin-tab-${tab.id}`}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   selected
-                    ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                    : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                    ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                 }`}
               >
-                <Icon className="w-4 h-4 text-[#d4a359]" />
+                <Icon className="w-4 h-4 text-[var(--color-accent)]" />
                 <span>{tab.label}</span>
                 {tab.badge !== undefined && tab.badge > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-[#d4a359] text-[#1a1008] font-mono-tabular text-[10px] font-bold leading-none">
+                  <span className="px-1.5 py-0.5 rounded-md bg-[var(--color-accent)] text-[var(--color-accent-text)] font-mono-tabular text-[10px] font-bold leading-none">
                     {tab.badge}
                   </span>
                 )}
@@ -896,29 +915,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* Tab Content */}
         {activeTab === 'ledger' && (
           <section
-            className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5 space-y-4"
+            className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5 space-y-4"
             data-testid="admin-ledger-panel"
           >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#342215]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--color-border-subtle)]">
               <div>
-                <h2 className="font-display text-xl font-bold text-[#faf2e4]">
+                <h2 className="font-display text-xl font-bold text-[var(--color-text)]">
                   История начислений комиссии
                 </h2>
-                <p className="text-xs text-[#9c8467] mt-0.5">
+                <p className="text-xs text-[var(--color-text-dim)] mt-0.5">
                   Автоматический учёт удержанного рейка по всем завершённым платным матчам
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[#9c8467] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-3.5 h-3.5 text-[var(--color-text-dim)] absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={ledgerSearch}
                     onChange={(e) => setLedgerSearch(e.target.value)}
                     placeholder="Комната или игрок…"
                     data-testid="admin-ledger-search"
-                    className="pl-8 pr-3 py-2 rounded-xl border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                    className="pl-8 pr-3 py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)]"
                   />
                 </div>
                 <select
@@ -927,7 +946,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     setLedgerMode(e.target.value as 'all' | 'short' | 'long')
                   }
                   aria-label="Фильтр по режиму"
-                  className="px-3 py-2 rounded-xl border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                  className="px-3 py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
                 >
                   <option value="all">Все режимы</option>
                   <option value="short">Короткие</option>
@@ -937,18 +956,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
 
             {loading ? (
-              <div className="py-10 text-center text-xs text-[#9c8467]">
+              <div className="py-10 text-center text-xs text-[var(--color-text-dim)]">
                 Загрузка кассы комиссии…
               </div>
             ) : filteredLedger.length === 0 ? (
-              <div className="py-10 text-center text-xs text-[#9c8467]">
+              <div className="py-10 text-center text-xs text-[var(--color-text-dim)]">
                 Записей о начислении комиссии пока нет.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-[#342215] text-[11px] uppercase tracking-wider text-[#9c8467]">
+                    <tr className="border-b border-[var(--color-border-subtle)] text-[11px] uppercase tracking-wider text-[var(--color-text-dim)]">
                       <th className="py-2.5 pr-3 font-semibold">Дата и время</th>
                       <th className="py-2.5 px-3 font-semibold">Комната</th>
                       <th className="py-2.5 px-3 font-semibold">Режим</th>
@@ -958,7 +977,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <th className="py-2.5 pl-3 font-semibold text-right">Комиссия</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#2a1c12]">
+                  <tbody className="divide-y divide-[var(--color-border-subtle)]">
                     {filteredLedger.map((entry) => {
                       const ts = extractAnyTimestampMs(entry.createdAt, entry.createdAtMs);
                       const loserName =
@@ -968,32 +987,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       return (
                         <tr
                           key={entry.entryId || entry.roomCode}
-                          className="hover:bg-[#22170f]/70 transition-colors"
+                          className="hover:bg-[var(--color-surface-hover)]/70 transition-colors"
                         >
-                          <td className="py-3 pr-3 font-mono-tabular text-[#bfa98a] whitespace-nowrap">
+                          <td className="py-3 pr-3 font-mono-tabular text-[var(--color-text-muted)] whitespace-nowrap">
                             {formatDateTime(ts, intlLocale)}
                           </td>
-                          <td className="py-3 px-3 font-mono-tabular font-semibold text-[#e5b869] whitespace-nowrap">
+                          <td className="py-3 px-3 font-mono-tabular font-semibold text-[var(--color-accent)] whitespace-nowrap">
                             {entry.roomCode}
                           </td>
-                          <td className="py-3 px-3 text-[#dfd1bc] whitespace-nowrap">
+                          <td className="py-3 px-3 text-[var(--color-text-secondary)] whitespace-nowrap">
                             {entry.mode === 'short' ? t('shortLabel') : t('longLabel')}
                           </td>
                           <td className="py-3 px-3">
                             <span className="font-semibold text-[#86efac]">
                               {entry.winnerName}
                             </span>
-                            <span className="text-[#8d7458] mx-1.5">vs</span>
-                            <span className="text-[#d8c7ae]">{loserName}</span>
+                            <span className="text-[var(--color-text-dim)] mx-1.5">vs</span>
+                            <span className="text-[var(--color-text-secondary)]">{loserName}</span>
                           </td>
-                          <td className="py-3 px-3 text-right font-mono-tabular text-[#faf2e4] whitespace-nowrap">
-                            {formatCoins(entry.pot)}
+                          <td className="py-3 px-3 text-right font-mono-tabular text-[var(--color-text)] whitespace-nowrap">
+                            {formatCredits(entry.pot)}
                           </td>
-                          <td className="py-3 px-3 text-right font-mono-tabular text-[#bfa98a] whitespace-nowrap">
+                          <td className="py-3 px-3 text-right font-mono-tabular text-[var(--color-text-muted)] whitespace-nowrap">
                             {entry.rakePercent}%
                           </td>
                           <td className="py-3 pl-3 text-right font-mono-tabular font-bold text-[#4ade80] whitespace-nowrap">
-                            +{formatCoins(entry.rakeAmount)}
+                            +{formatCredits(entry.rakeAmount)}
                           </td>
                         </tr>
                       );
@@ -1007,29 +1026,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {activeTab === 'cashier' && (
           <section
-            className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5 space-y-4"
+            className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5 space-y-4"
             data-testid="admin-cashier-panel"
           >
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#342215]">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[var(--color-border-subtle)]">
               <div>
-                <h2 className="font-display text-xl font-bold text-[#faf2e4]">
+                <h2 className="font-display text-xl font-bold text-[var(--color-text)]">
                   {t('adminCashierTitle')}
                 </h2>
-                <p className="text-xs text-[#9c8467] mt-0.5">
+                <p className="text-xs text-[var(--color-text-dim)] mt-0.5">
                   {t('adminCashierSubtitle')}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#120b07] border border-[#3a2618]">
+                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--color-surface-subtle)] border border-[var(--color-border-subtle)]">
                   <button
                     type="button"
                     onClick={() => setCashierSubTab('payouts')}
                     data-testid="admin-cashier-payouts-subtab"
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       cashierSubTab === 'payouts'
-                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                        ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                        : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                     }`}
                   >
                     {t('adminCashierPayoutsTab', { count: payouts.length })}
@@ -1040,22 +1059,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     data-testid="admin-cashier-deposits-subtab"
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       cashierSubTab === 'deposits'
-                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                        ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                        : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                     }`}
                   >
                     {t('adminCashierDepositsTab', { count: deposits.length })}
                   </button>
                 </div>
 
-                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#120b07] border border-[#3a2618]">
+                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--color-surface-subtle)] border border-[var(--color-border-subtle)]">
                   <button
                     type="button"
                     onClick={() => setCashierStatusFilter('pending')}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       cashierStatusFilter === 'pending'
-                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                        ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                        : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                     }`}
                   >
                     {t('adminCashierFilterPending', {
@@ -1070,8 +1089,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onClick={() => setCashierStatusFilter('all')}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       cashierStatusFilter === 'all'
-                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                        ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                        : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                     }`}
                   >
                     {t('adminCashierFilterAll')}
@@ -1088,7 +1107,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 onChange={(e) => setCashierAdminNote(e.target.value)}
                 placeholder={t('adminCashierNotePlaceholder')}
                 data-testid="admin-cashier-note-input"
-                className="w-full max-w-xl px-3.5 py-2 rounded-xl border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                className="w-full max-w-xl px-3.5 py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)]"
               />
             </div>
 
@@ -1111,14 +1130,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
             {cashierSubTab === 'payouts' ? (
               filteredPayouts.length === 0 ? (
-                <div className="py-10 text-center text-xs text-[#9c8467]">
+                <div className="py-10 text-center text-xs text-[var(--color-text-dim)]">
                   {t('adminCashierEmptyPayouts')}
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="border-b border-[#342215] text-[11px] uppercase tracking-wider text-[#9c8467]">
+                      <tr className="border-b border-[var(--color-border-subtle)] text-[11px] uppercase tracking-wider text-[var(--color-text-dim)]">
                         <th className="py-2.5 pr-3 font-semibold">{t('playerDefaultName')}</th>
                         <th className="py-2.5 px-3 font-semibold">{t('adminCashierDestination')}</th>
                         <th className="py-2.5 px-3 font-semibold text-right">{t('adminCashierGross')}</th>
@@ -1128,7 +1147,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <th className="py-2.5 pl-3 font-semibold text-right">Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#2a1c12]">
+                    <tbody className="divide-y divide-[var(--color-border-subtle)]">
                       {filteredPayouts.map((req) => {
                         const busy = cashierBusyId === req.requestId;
                         const statusText =
@@ -1143,13 +1162,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <tr
                             key={req.requestId}
                             data-testid={`admin-payout-row-${req.requestId}`}
-                            className="hover:bg-[#22170f]/70"
+                            className="hover:bg-[var(--color-surface-hover)]/70"
                           >
                             <td className="py-3 pr-3">
-                              <div className="font-semibold text-[#faf2e4]">
+                              <div className="font-semibold text-[var(--color-text)]">
                                 {req.playerName}
                               </div>
-                              <div className="text-[11px] text-[#8d7458] font-mono-tabular">
+                              <div className="text-[11px] text-[var(--color-text-dim)] font-mono-tabular">
                                 {formatDateTime(
                                   extractAnyTimestampMs(req.createdAt, req.createdAtMs),
                                   intlLocale
@@ -1157,22 +1176,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </div>
                             </td>
                             <td className="py-3 px-3">
-                              <div className="uppercase text-[11px] font-bold text-[#e5b869]">
+                              <div className="uppercase text-[11px] font-bold text-[var(--color-accent)]">
                                 {req.method}
                               </div>
-                              <div className="font-mono-tabular text-[#dfd1bc] break-all max-w-[220px]">
+                              <div className="font-mono-tabular text-[var(--color-text-secondary)] break-all max-w-[220px]">
                                 {req.destination}
                               </div>
                               {req.adminNote && (
-                                <div className="text-[11px] text-[#9c8467] mt-0.5">
+                                <div className="text-[11px] text-[var(--color-text-dim)] mt-0.5">
                                   {req.adminNote}
                                 </div>
                               )}
                             </td>
-                            <td className="py-3 px-3 text-right font-mono-tabular text-[#faf2e4] whitespace-nowrap">
+                            <td className="py-3 px-3 text-right font-mono-tabular text-[var(--color-text)] whitespace-nowrap">
                               {formatCoins(req.amountCoins)}
                             </td>
-                            <td className="py-3 px-3 text-right font-mono-tabular text-[#bfa98a] whitespace-nowrap">
+                            <td className="py-3 px-3 text-right font-mono-tabular text-[var(--color-text-muted)] whitespace-nowrap">
                               -{formatCoins(req.feeCoins)}
                             </td>
                             <td className="py-3 px-3 text-right font-mono-tabular font-bold text-[#86efac] whitespace-nowrap">
@@ -1188,7 +1207,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     ? 'text-[#60a5fa] border-[#2b4464] bg-[#141f2e]'
                                     : req.status === 'rejected'
                                     ? 'text-[#fca5a5] border-[#6b342e] bg-[#2d1513]'
-                                    : 'text-[#e5b869] border-[#5f4124] bg-[#241810]'
+                                    : 'text-[var(--color-accent)] border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)]'
                                 }`}
                               >
                                 {statusText}
@@ -1240,7 +1259,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   </button>
                                 </div>
                               ) : (
-                                <span className="text-[11px] text-[#7c644c]">—</span>
+                                <span className="text-[11px] text-[var(--color-text-dim)]">—</span>
                               )}
                             </td>
                           </tr>
@@ -1251,14 +1270,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               )
             ) : filteredDeposits.length === 0 ? (
-              <div className="py-10 text-center text-xs text-[#9c8467]">
+              <div className="py-10 text-center text-xs text-[var(--color-text-dim)]">
                 {t('adminCashierEmptyDeposits')}
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-[#342215] text-[11px] uppercase tracking-wider text-[#9c8467]">
+                    <tr className="border-b border-[var(--color-border-subtle)] text-[11px] uppercase tracking-wider text-[var(--color-text-dim)]">
                       <th className="py-2.5 pr-3 font-semibold">{t('playerDefaultName')}</th>
                       <th className="py-2.5 px-3 font-semibold">{t('cashierMethodLabel')}</th>
                       <th className="py-2.5 px-3 font-semibold text-right">{t('adminCashierGross')}</th>
@@ -1267,7 +1286,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <th className="py-2.5 pl-3 font-semibold text-right">Action</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#2a1c12]">
+                  <tbody className="divide-y divide-[var(--color-border-subtle)]">
                     {filteredDeposits.map((req) => {
                       const busy = cashierBusyId === req.requestId;
                       const statusText =
@@ -1280,13 +1299,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <tr
                           key={req.requestId}
                           data-testid={`admin-deposit-row-${req.requestId}`}
-                          className="hover:bg-[#22170f]/70"
+                          className="hover:bg-[var(--color-surface-hover)]/70"
                         >
                           <td className="py-3 pr-3">
-                            <div className="font-semibold text-[#faf2e4]">
+                            <div className="font-semibold text-[var(--color-text)]">
                               {req.playerName}
                             </div>
-                            <div className="text-[11px] text-[#8d7458] font-mono-tabular">
+                            <div className="text-[11px] text-[var(--color-text-dim)] font-mono-tabular">
                               {formatDateTime(
                                 extractAnyTimestampMs(req.createdAt, req.createdAtMs),
                                 intlLocale
@@ -1294,11 +1313,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </div>
                           </td>
                           <td className="py-3 px-3">
-                            <div className="uppercase text-[11px] font-bold text-[#e5b869]">
+                            <div className="uppercase text-[11px] font-bold text-[var(--color-accent)]">
                               {req.method} → {req.settlementRail}
                             </div>
                             {req.memo && (
-                              <div className="font-mono-tabular text-[11px] text-[#dfd1bc]">
+                              <div className="font-mono-tabular text-[11px] text-[var(--color-text-secondary)]">
                                 Memo: {req.memo}
                               </div>
                             )}
@@ -1306,7 +1325,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <td className="py-3 px-3 text-right font-mono-tabular font-bold text-[#4ade80] whitespace-nowrap">
                             +{formatCoins(req.amountCoins)}
                           </td>
-                          <td className="py-3 px-3 text-right font-mono-tabular text-[#bfa98a] whitespace-nowrap">
+                          <td className="py-3 px-3 text-right font-mono-tabular text-[var(--color-text-muted)] whitespace-nowrap">
                             ${req.fiatChargeUsd.toFixed(2)} · {req.estimatedAssetAmount}{' '}
                             {req.estimatedAssetSymbol}
                           </td>
@@ -1317,7 +1336,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   ? 'text-[#4ade80] border-[#2d4e34] bg-[#142318]'
                                   : req.status === 'rejected'
                                   ? 'text-[#fca5a5] border-[#6b342e] bg-[#2d1513]'
-                                  : 'text-[#e5b869] border-[#5f4124] bg-[#241810]'
+                                  : 'text-[var(--color-accent)] border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)]'
                               }`}
                             >
                               {statusText}
@@ -1356,7 +1375,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </button>
                               </div>
                             ) : (
-                              <span className="text-[11px] text-[#7c644c]">—</span>
+                              <span className="text-[11px] text-[var(--color-text-dim)]">—</span>
                             )}
                           </td>
                         </tr>
@@ -1371,29 +1390,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {activeTab === 'players' && (
           <section
-            className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5 space-y-4"
+            className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5 space-y-4"
             data-testid="admin-players-panel"
           >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#342215]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--color-border-subtle)]">
               <div>
-                <h2 className="font-display text-xl font-bold text-[#faf2e4]">
+                <h2 className="font-display text-xl font-bold text-[var(--color-text)]">
                   Игроки и балансы
                 </h2>
-                <p className="text-xs text-[#9c8467] mt-0.5">
+                <p className="text-xs text-[var(--color-text-dim)] mt-0.5">
                   Нажмите на строку игрока, чтобы открыть полную анкету, историю и управление балансом
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[#9c8467] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-3.5 h-3.5 text-[var(--color-text-dim)] absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={playerSearch}
                     onChange={(e) => setPlayerSearch(e.target.value)}
                     placeholder="Ник, email, UID или город…"
                     data-testid="admin-players-search"
-                    className="pl-8 pr-3 py-2 rounded-xl border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359] min-w-[210px]"
+                    className="pl-8 pr-3 py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)] min-w-[210px]"
                   />
                 </div>
                 <select
@@ -1403,10 +1422,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   }
                   aria-label="Сортировка игроков"
                   data-testid="admin-players-sort"
-                  className="px-3 py-2 rounded-xl border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                  className="px-3 py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
                 >
-                  <option value="balance">По доступному балансу</option>
-                  <option value="totalBalance">По общему балансу</option>
+                  <option value="balance">По доступным купюрам (credits)</option>
+                  <option value="totalBalance">По сумме купюр (credits)</option>
+                  <option value="shopCoins">По монетам (coins)</option>
                   <option value="rating">По рейтингу</option>
                   <option value="lastLogin">По последнему входу</option>
                   <option value="createdAt">По дате регистрации</option>
@@ -1414,27 +1434,58 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
+            <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] px-3.5 py-2 text-[11px] text-[var(--color-text-secondary)] flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="inline-flex items-center gap-1.5">
+                <Banknote className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>
+                  <strong className="text-emerald-300">Доступно / В ставках</strong> — купюры для ставок (credits). Ежедневный бонус (daily_bonus) начисляется только в credits.
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>
+                  <strong className="text-amber-300">Монеты</strong> — валюта магазина скинов (coins, по умолчанию 0).
+                </span>
+              </span>
+            </div>
+
             {sortedPlayers.length === 0 ? (
-              <div className="py-10 text-center text-xs text-[#9c8467]">
+              <div className="py-10 text-center text-xs text-[var(--color-text-dim)]">
                 Игроки по заданному фильтру не найдены.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-[#342215] text-[11px] uppercase tracking-wider text-[#9c8467]">
+                    <tr className="border-b border-[var(--color-border-subtle)] text-[11px] uppercase tracking-wider text-[var(--color-text-dim)]">
                       <th className="py-2.5 pr-3 font-semibold">Игрок</th>
                       <th className="py-2.5 px-3 font-semibold">Email</th>
                       <th className="py-2.5 px-3 font-semibold">Город / Страна</th>
                       <th className="py-2.5 px-3 font-semibold text-right">Рейтинг</th>
                       <th className="py-2.5 px-3 font-semibold text-right">Матчи / Победы</th>
-                      <th className="py-2.5 px-3 font-semibold text-right">Доступно</th>
-                      <th className="py-2.5 px-3 font-semibold text-right">В ставках</th>
+                      <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                        <span className="inline-flex items-center justify-end gap-1 text-emerald-300">
+                          <Banknote className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Доступно</span>
+                        </span>
+                      </th>
+                      <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                        <span className="inline-flex items-center justify-end gap-1 text-emerald-400/80">
+                          <Banknote className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>В ставках</span>
+                        </span>
+                      </th>
+                      <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                        <span className="inline-flex items-center justify-end gap-1 text-amber-300">
+                          <Coins className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Монеты</span>
+                        </span>
+                      </th>
                       <th className="py-2.5 px-3 font-semibold">Последний вход</th>
                       <th className="py-2.5 pl-3 font-semibold">Статус</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#2a1c12]">
+                  <tbody className="divide-y divide-[var(--color-border-subtle)]">
                     {sortedPlayers.map((player) => {
                       const w = walletMap[player.uid];
                       return (
@@ -1442,7 +1493,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           key={player.uid}
                           onClick={() => openPlayerDetail(player.uid)}
                           data-testid={`admin-player-row-${player.uid}`}
-                          className="hover:bg-[#261a11] transition-colors cursor-pointer"
+                          className="hover:bg-[var(--color-surface-hover)] transition-colors cursor-pointer"
                         >
                           <td className="py-3 pr-3">
                             <div className="flex items-center gap-2.5 min-w-0">
@@ -1452,35 +1503,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 size="sm"
                               />
                               <div className="min-w-0">
-                                <div className="font-semibold text-[#faf2e4] truncate max-w-[160px]">
+                                <div className="font-semibold text-[var(--color-text)] truncate max-w-[160px]">
                                   {player.name}
                                 </div>
-                                <div className="font-mono-tabular text-[10px] text-[#8d7458] truncate max-w-[160px]">
+                                <div className="font-mono-tabular text-[10px] text-[var(--color-text-dim)] truncate max-w-[160px]">
                                   {player.username ? `@${player.username} · ` : ''}
                                   {player.uid}
                                 </div>
                               </div>
                             </div>
                           </td>
-                          <td className="py-3 px-3 text-[#d8c7ae] max-w-[180px] truncate">
+                          <td className="py-3 px-3 text-[var(--color-text-secondary)] max-w-[180px] truncate">
                             {player.email || (player.telegramId ? `TG ${player.telegramId}` : '—')}
                           </td>
-                          <td className="py-3 px-3 text-[#bfa98a] whitespace-nowrap">
+                          <td className="py-3 px-3 text-[var(--color-text-muted)] whitespace-nowrap">
                             {player.country || '—'}
                           </td>
-                          <td className="py-3 px-3 text-right font-mono-tabular font-semibold text-[#e5b869] whitespace-nowrap">
+                          <td className="py-3 px-3 text-right font-mono-tabular font-semibold text-[var(--color-accent)] whitespace-nowrap">
                             {player.rating}
                           </td>
-                          <td className="py-3 px-3 text-right font-mono-tabular text-[#dfd1bc] whitespace-nowrap">
+                          <td className="py-3 px-3 text-right font-mono-tabular text-[var(--color-text-secondary)] whitespace-nowrap">
                             {player.stats.matchesPlayed} / {player.stats.wins}
                           </td>
-                          <td className="py-3 px-3 text-right font-mono-tabular font-bold text-[#faf2e4] whitespace-nowrap">
-                            {w ? formatCoins(w.balance) : '—'}
+                          <td
+                            className="py-3 px-3 text-right font-mono-tabular font-bold text-emerald-300 whitespace-nowrap"
+                            data-testid={`admin-player-credits-${player.uid}`}
+                          >
+                            {w ? formatCredits(w.balance) : '—'}
                           </td>
-                          <td className="py-3 px-3 text-right font-mono-tabular text-[#bfa98a] whitespace-nowrap">
-                            {w ? formatCoins(w.frozen) : '—'}
+                          <td
+                            className="py-3 px-3 text-right font-mono-tabular text-emerald-400/80 whitespace-nowrap"
+                            data-testid={`admin-player-frozen-${player.uid}`}
+                          >
+                            {w ? formatCredits(w.frozen) : '—'}
                           </td>
-                          <td className="py-3 px-3 font-mono-tabular text-[#bfa98a] whitespace-nowrap">
+                          <td
+                            className="py-3 px-3 text-right font-mono-tabular font-bold text-amber-300 whitespace-nowrap"
+                            data-testid={`admin-player-shop-coins-${player.uid}`}
+                          >
+                            {formatShopCoins(getShopCoinsBalance(w))}
+                          </td>
+                          <td className="py-3 px-3 font-mono-tabular text-[var(--color-text-muted)] whitespace-nowrap">
                             {formatDateTime(player.lastLoginAtMs ?? player.updatedAtMs)}
                           </td>
                           <td className="py-3 pl-3 whitespace-nowrap">
@@ -1508,15 +1571,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {activeTab === 'tables' && (
           <section
-            className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5 space-y-4"
+            className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5 space-y-4"
             data-testid="admin-tables-panel"
           >
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#342215]">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[var(--color-border-subtle)]">
               <div>
-                <h2 className="font-display text-xl font-bold text-[#faf2e4]">
+                <h2 className="font-display text-xl font-bold text-[var(--color-text)]">
                   Мониторинг столов и матчей
                 </h2>
-                <p className="text-xs text-[#9c8467] mt-0.5">
+                <p className="text-xs text-[var(--color-text-dim)] mt-0.5">
                   Принудительное закрытие комнат и автоматический поиск зависших (&gt; 30 мин без активности)
                 </p>
               </div>
@@ -1543,14 +1606,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </button>
                 )}
 
-                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#120b07] border border-[#3a2618]">
+                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--color-surface-subtle)] border border-[var(--color-border-subtle)]">
                   <button
                     type="button"
                     onClick={() => setTableScope('active')}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       tableScope === 'active'
-                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                        ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                        : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                     }`}
                   >
                     Активные ({kpis.waitingTablesCount + kpis.activePlayingTablesCount})
@@ -1561,8 +1624,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     data-testid="admin-tables-stale-tab"
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       tableScope === 'stale'
-                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                        ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                        : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                     }`}
                   >
                     Зависшие ({staleRooms.length})
@@ -1572,8 +1635,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onClick={() => setTableScope('all')}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       tableScope === 'all'
-                        ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                        : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                        ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                        : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                     }`}
                   >
                     Все ({rooms.length})
@@ -1610,7 +1673,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
 
             {visibleRooms.length === 0 ? (
-              <div className="py-10 text-center text-xs text-[#9c8467]">
+              <div className="py-10 text-center text-xs text-[var(--color-text-dim)]">
                 {tableScope === 'active'
                   ? 'Открытых или активных столов сейчас нет.'
                   : tableScope === 'stale'
@@ -1621,7 +1684,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-[#342215] text-[11px] uppercase tracking-wider text-[#9c8467]">
+                    <tr className="border-b border-[var(--color-border-subtle)] text-[11px] uppercase tracking-wider text-[var(--color-text-dim)]">
                       <th className="py-2.5 pr-3 font-semibold">Стол</th>
                       <th className="py-2.5 px-3 font-semibold">Режим / Формат</th>
                       <th className="py-2.5 px-3 font-semibold">Игроки</th>
@@ -1630,7 +1693,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <th className="py-2.5 pl-3 font-semibold text-right">Действие</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#2a1c12]">
+                  <tbody className="divide-y divide-[var(--color-border-subtle)]">
                     {visibleRooms.map((r) => {
                       const statusMeta = getRoomStatusLabel(r.status);
                       const isStale = isAdminRoomStale(r, nowMs);
@@ -1644,28 +1707,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       const guestSide = hostSide === 'white' ? 'black' : 'white';
 
                       return (
-                        <tr key={r.roomCode} className="hover:bg-[#22170f]/70">
-                          <td className="py-3 pr-3 font-mono-tabular font-bold text-[#e5b869] whitespace-nowrap">
+                        <tr key={r.roomCode} className="hover:bg-[var(--color-surface-hover)]/70">
+                          <td className="py-3 pr-3 font-mono-tabular font-bold text-[var(--color-accent)] whitespace-nowrap">
                             {r.roomCode}
                           </td>
-                          <td className="py-3 px-3 text-[#dfd1bc] whitespace-nowrap">
+                          <td className="py-3 px-3 text-[var(--color-text-secondary)] whitespace-nowrap">
                             {r.mode === 'short' ? 'Короткие' : 'Длинные'} ·{' '}
                             {r.targetScore === 1 ? '1 игра' : `До ${r.targetScore}`}
                           </td>
                           <td className="py-3 px-3">
-                            <span className="text-[#faf2e4] font-semibold">
+                            <span className="text-[var(--color-text)] font-semibold">
                               {r.players[hostSide]?.name ?? 'Хост'}
                             </span>
-                            <span className="text-[#8d7458] mx-1.5">vs</span>
-                            <span className="text-[#bfa98a]">
+                            <span className="text-[var(--color-text-dim)] mx-1.5">vs</span>
+                            <span className="text-[var(--color-text-muted)]">
                               {r.guestUid
                                 ? r.players[guestSide]?.name ?? 'Соперник'
                                 : 'ожидание…'}
                             </span>
                           </td>
-                          <td className="py-3 px-3 text-right font-mono-tabular text-[#faf2e4] whitespace-nowrap">
+                          <td className="py-3 px-3 text-right font-mono-tabular text-[var(--color-text)] whitespace-nowrap">
                             {stake > 0
-                              ? `${formatCoins(stake)} (банк ${formatCoins(pot)})`
+                              ? `${formatCredits(stake)} (банк ${formatCredits(pot)})`
                               : 'Бесплатный'}
                           </td>
                           <td className={`py-3 px-3 font-semibold whitespace-nowrap ${statusMeta.className}`}>
@@ -1683,7 +1746,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   type="button"
                                   onClick={() => setSpectatingRoomCode(r.roomCode)}
                                   data-testid={`admin-spectate-room-${r.roomCode}`}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#5a3b22] bg-[#2a1b10] hover:bg-[#382416] text-[11px] font-semibold text-[#f3d193] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-accent-soft)] hover:bg-[var(--color-surface-hover)] text-[11px] font-semibold text-[var(--color-accent)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                                 >
                                   <Eye className="w-3.5 h-3.5" />
                                   <span>Смотреть игру</span>
@@ -1710,7 +1773,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </button>
                               </div>
                             ) : (
-                              <span className="text-[11px] text-[#7c644c]">Архив</span>
+                              <span className="text-[11px] text-[var(--color-text-dim)]">Архив</span>
                             )}
                           </td>
                         </tr>
@@ -1725,14 +1788,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {activeTab === 'economy' && (
           <section
-            className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-5 sm:p-6 max-w-2xl space-y-5"
+            className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 sm:p-6 max-w-2xl space-y-5"
             data-testid="admin-economy-panel"
           >
-            <div className="pb-3 border-b border-[#342215]">
-              <h2 className="font-display text-xl font-bold text-[#faf2e4]">
+            <div className="pb-3 border-b border-[var(--color-border-subtle)]">
+              <h2 className="font-display text-xl font-bold text-[var(--color-text)]">
                 Настройки экономики платформы
               </h2>
-              <p className="text-xs text-[#9c8467] mt-1">
+              <p className="text-xs text-[var(--color-text-dim)] mt-1">
                 Рейк (%) применяется к новым платным столам. Стартовый баланс и пополнение работают только в локальном демо-режиме — реальные аккаунты Firebase стартуют с 0 🪙 без крана.
               </p>
             </div>
@@ -1742,7 +1805,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div>
                   <label
                     htmlFor="econ-rake-input"
-                    className="block text-xs font-semibold text-[#b99f7d] mb-1.5"
+                    className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5"
                   >
                     Комиссия (рейк), % (0–30)
                   </label>
@@ -1755,14 +1818,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={econRake}
                     onChange={(e) => setEconRake(e.target.value)}
                     data-testid="admin-econ-rake"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] font-mono-tabular text-sm text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="econ-initial-balance-input"
-                    className="block text-xs font-semibold text-[#b99f7d] mb-1.5"
+                    className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5"
                   >
                     Стартовый баланс в Демо-режиме
                   </label>
@@ -1775,14 +1838,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={econInitBal}
                     onChange={(e) => setEconInitBal(e.target.value)}
                     data-testid="admin-econ-initial-balance"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] font-mono-tabular text-sm text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="econ-threshold-input"
-                    className="block text-xs font-semibold text-[#b99f7d] mb-1.5"
+                    className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5"
                   >
                     Порог демо-пополнения (&lt; монет)
                   </label>
@@ -1795,14 +1858,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={econThreshold}
                     onChange={(e) => setEconThreshold(e.target.value)}
                     data-testid="admin-econ-threshold"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] font-mono-tabular text-sm text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="econ-faucet-amount-input"
-                    className="block text-xs font-semibold text-[#b99f7d] mb-1.5"
+                    className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5"
                   >
                     Сумма демо-пополнения (монет)
                   </label>
@@ -1815,29 +1878,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={econFaucetAmount}
                     onChange={(e) => setEconFaucetAmount(e.target.value)}
                     data-testid="admin-econ-faucet-amount"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#4a311f] bg-[#140d09] font-mono-tabular text-sm text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
                   />
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[#3a2618] bg-[#140d09] p-3.5 text-xs space-y-1">
-                <div className="font-semibold text-[#e5b869]">
-                  Пример расчёта для стола со ставкой 100 🪙 (банк 200 🪙):
+              <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-3.5 text-xs space-y-1">
+                <div className="font-semibold text-[var(--color-accent)]">
+                  Пример расчёта для стола со ставкой 100 💵 (банк 200 💵):
                 </div>
-                <div className="text-[#bfa98a] font-mono-tabular">
-                  Комиссия ({previewRakePct}%): {formatCoins(previewSample.rake)} · Выплата
-                  победителю: {formatCoins(previewSample.winAmount)}
+                <div className="text-[var(--color-text-muted)] font-mono-tabular">
+                  Комиссия ({previewRakePct}%): {formatCredits(previewSample.rake)} · Выплата
+                  победителю: {formatCredits(previewSample.winAmount)}
                 </div>
               </div>
 
               {/* Coins -> Credits Exchange Packages Grid Editor */}
-              <div className="rounded-xl border border-[#3a2618] bg-[#140d09] p-4 space-y-3">
+              <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-sm font-bold text-[#faf2e4]">
+                    <h3 className="text-sm font-bold text-[var(--color-text)]">
                       Сетка обмена: монеты (🪙 coins) → кредиты (💵 credits)
                     </h3>
-                    <p className="text-[11px] text-[#9c8467]">
+                    <p className="text-[11px] text-[var(--color-text-dim)]">
                       Хранится в config/economy и проверяется правилами Firestore в атомарной транзакции.
                     </p>
                   </div>
@@ -1845,7 +1908,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <button
                       type="button"
                       onClick={() => setEconPackages(cloneDefaultPackages())}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#4a311e] bg-[#21150e] px-2.5 py-1.5 text-[11px] font-semibold text-[#cbb697] hover:border-[#b98948] hover:text-white cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--color-text-secondary)] hover:border-[var(--color-accent)] hover:text-white cursor-pointer"
                     >
                       <RotateCcw className="h-3 w-3" />
                       <span>Сбросить</span>
@@ -1878,10 +1941,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {econPackages.map((pkg, idx) => (
                     <div
                       key={pkg.id}
-                      className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[#322115] bg-[#1a110b] p-2"
+                      className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface)] p-2"
                     >
                       <div className="col-span-4 sm:col-span-3">
-                        <label className="block text-[10px] text-[#9c8467]">Монеты (🪙)</label>
+                        <label className="block text-[10px] text-[var(--color-text-dim)]">Монеты (🪙)</label>
                         <input
                           type="number"
                           min={1}
@@ -1893,12 +1956,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               prev.map((p, i) => (i === idx ? { ...p, coinsCost: val } : p))
                             );
                           }}
-                          className="w-full rounded border border-[#4a311f] bg-[#120b07] px-2 py-1 font-mono text-xs text-amber-200 focus:border-[#d4a359] focus:outline-none"
+                          className="w-full rounded border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 py-1 font-mono text-xs text-amber-200 focus:border-[var(--color-accent)] focus:outline-none"
                         />
                       </div>
 
                       <div className="col-span-5 sm:col-span-4">
-                        <label className="block text-[10px] text-[#9c8467]">Кредиты (💵)</label>
+                        <label className="block text-[10px] text-[var(--color-text-dim)]">Кредиты (💵)</label>
                         <input
                           type="number"
                           min={1}
@@ -1910,12 +1973,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               prev.map((p, i) => (i === idx ? { ...p, creditsReward: val } : p))
                             );
                           }}
-                          className="w-full rounded border border-[#4a311f] bg-[#120b07] px-2 py-1 font-mono text-xs text-emerald-200 focus:border-[#d4a359] focus:outline-none"
+                          className="w-full rounded border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 py-1 font-mono text-xs text-emerald-200 focus:border-[var(--color-accent)] focus:outline-none"
                         />
                       </div>
 
                       <div className="col-span-9 sm:col-span-3">
-                        <label className="block text-[10px] text-[#9c8467]">Метка</label>
+                        <label className="block text-[10px] text-[var(--color-text-dim)]">Метка</label>
                         <select
                           value={pkg.badge ?? ''}
                           onChange={(e) => {
@@ -1924,7 +1987,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               prev.map((p, i) => (i === idx ? { ...p, badge: badgeVal } : p))
                             );
                           }}
-                          className="w-full rounded border border-[#4a311f] bg-[#120b07] px-2 py-1 text-xs text-[#faf2e4] focus:border-[#d4a359] focus:outline-none"
+                          className="w-full rounded border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 py-1 text-xs text-[var(--color-text)] focus:border-[var(--color-accent)] focus:outline-none"
                         >
                           <option value="">Без метки</option>
                           <option value="popular">Хит</option>
@@ -1951,12 +2014,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               {/* Rewarded Ad Credits Settings */}
-              <div className="rounded-xl border border-[#3a2618] bg-[#140d09] p-4 space-y-3">
+              <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4 space-y-3">
                 <div>
-                  <h3 className="text-sm font-bold text-[#faf2e4]">
+                  <h3 className="text-sm font-bold text-[var(--color-text)]">
                     Награда за просмотр рекламы (💵 credits)
                   </h3>
-                  <p className="text-[11px] text-[#9c8467]">
+                  <p className="text-[11px] text-[var(--color-text-dim)]">
                     Кулдаун и дневной лимит синхронизируются с проверками Firestore Rules.
                   </p>
                 </div>
@@ -1965,7 +2028,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div>
                     <label
                       htmlFor="econ-ad-reward-input"
-                      className="block text-[11px] font-semibold text-[#b99f7d] mb-1"
+                      className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1"
                     >
                       Награда (credits)
                     </label>
@@ -1978,14 +2041,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       value={econAdReward}
                       onChange={(e) => setEconAdReward(e.target.value)}
                       data-testid="admin-econ-ad-reward"
-                      className="w-full px-3 py-2 rounded-lg border border-[#4a311f] bg-[#1a110b] font-mono-tabular text-xs text-emerald-200 focus:outline-none focus:border-[#d4a359]"
+                      className="w-full px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] font-mono-tabular text-xs text-emerald-200 focus:outline-none focus:border-[var(--color-accent)]"
                     />
                   </div>
 
                   <div>
                     <label
                       htmlFor="econ-ad-cooldown-input"
-                      className="block text-[11px] font-semibold text-[#b99f7d] mb-1"
+                      className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1"
                     >
                       Кулдаун (сек, 60–86400)
                     </label>
@@ -1998,14 +2061,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       value={econAdCooldownSec}
                       onChange={(e) => setEconAdCooldownSec(e.target.value)}
                       data-testid="admin-econ-ad-cooldown"
-                      className="w-full px-3 py-2 rounded-lg border border-[#4a311f] bg-[#1a110b] font-mono-tabular text-xs text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                      className="w-full px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] font-mono-tabular text-xs text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
                     />
                   </div>
 
                   <div>
                     <label
                       htmlFor="econ-ad-daily-limit-input"
-                      className="block text-[11px] font-semibold text-[#b99f7d] mb-1"
+                      className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1"
                     >
                       Лимит в день (1–50)
                     </label>
@@ -2018,7 +2081,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       value={econAdDailyLimit}
                       onChange={(e) => setEconAdDailyLimit(e.target.value)}
                       data-testid="admin-econ-ad-daily-limit"
-                      className="w-full px-3 py-2 rounded-lg border border-[#4a311f] bg-[#1a110b] font-mono-tabular text-xs text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                      className="w-full px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] font-mono-tabular text-xs text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
                     />
                   </div>
                 </div>
@@ -2041,7 +2104,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   type="submit"
                   disabled={econBusy}
                   data-testid="admin-econ-save-btn"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs sm:text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--color-accent-text)] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <SlidersHorizontal className="w-4 h-4" />
                   <span>{econBusy ? 'Сохранение…' : 'Сохранить настройки'}</span>
@@ -2062,15 +2125,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {activeTab === 'audit' && (
           <section
-            className="rounded-2xl border border-[#4a311e] bg-[#1a110b] p-4 sm:p-5 space-y-4"
+            className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5 space-y-4"
             data-testid="admin-audit-panel"
           >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#342215]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--color-border-subtle)]">
               <div>
-                <h2 className="font-display text-xl font-bold text-[#faf2e4]">
+                <h2 className="font-display text-xl font-bold text-[var(--color-text)]">
                   Журнал действий администратора
                 </h2>
-                <p className="text-xs text-[#9c8467] mt-0.5">
+                <p className="text-xs text-[var(--color-text-dim)] mt-0.5">
                   Неизменяемый аудит всех операций: балансы, баны, закрытие столов, зары, экономика и дизайн
                 </p>
               </div>
@@ -2082,7 +2145,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 }
                 aria-label={t('adminTabAudit')}
                 data-testid="admin-audit-filter"
-                className="px-3 py-2 rounded-xl border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                className="px-3 py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
               >
                 <option value="all">{t('adminCashierFilterAll')} ({auditLog.length})</option>
                 <option value="payout_approve">{t('adminAuditPayoutApprove')}</option>
@@ -2101,14 +2164,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
 
             {filteredAuditLog.length === 0 ? (
-              <div className="py-10 text-center text-xs text-[#9c8467]">
+              <div className="py-10 text-center text-xs text-[var(--color-text-dim)]">
                 Записей аудита пока нет.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-[#342215] text-[11px] uppercase tracking-wider text-[#9c8467]">
+                    <tr className="border-b border-[var(--color-border-subtle)] text-[11px] uppercase tracking-wider text-[var(--color-text-dim)]">
                       <th className="py-2.5 pr-3 font-semibold">Время</th>
                       <th className="py-2.5 px-3 font-semibold">Действие</th>
                       <th className="py-2.5 px-3 font-semibold">Администратор</th>
@@ -2116,13 +2179,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <th className="py-2.5 pl-3 font-semibold">Детали</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#2a1c12]">
+                  <tbody className="divide-y divide-[var(--color-border-subtle)]">
                     {filteredAuditLog.map((entry) => {
                       const ts = extractAnyTimestampMs(entry.createdAt, entry.createdAtMs);
                       const meta = getAuditActionMeta(entry.action, t);
                       return (
-                        <tr key={entry.logId} className="hover:bg-[#22170f]/70">
-                          <td className="py-3 pr-3 font-mono-tabular text-[#bfa98a] whitespace-nowrap">
+                        <tr key={entry.logId} className="hover:bg-[var(--color-surface-hover)]/70">
+                          <td className="py-3 pr-3 font-mono-tabular text-[var(--color-text-muted)] whitespace-nowrap">
                             {formatDateTime(ts, intlLocale)}
                           </td>
                           <td className="py-3 px-3 whitespace-nowrap">
@@ -2132,13 +2195,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               {meta.label}
                             </span>
                           </td>
-                          <td className="py-3 px-3 text-[#d8c7ae] whitespace-nowrap max-w-[180px] truncate">
+                          <td className="py-3 px-3 text-[var(--color-text-secondary)] whitespace-nowrap max-w-[180px] truncate">
                             {entry.adminEmail || entry.adminUid}
                           </td>
-                          <td className="py-3 px-3 font-mono-tabular text-[#e5b869] whitespace-nowrap">
+                          <td className="py-3 px-3 font-mono-tabular text-[var(--color-accent)] whitespace-nowrap">
                             {entry.roomCode || entry.targetUid || '—'}
                           </td>
-                          <td className="py-3 pl-3 text-[#faf2e4]">
+                          <td className="py-3 pl-3 text-[var(--color-text)]">
                             {entry.details}
                           </td>
                         </tr>
@@ -2161,9 +2224,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           aria-labelledby="admin-player-modal-title"
           data-testid="admin-player-modal"
         >
-          <div className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl border border-[#6e4c2e] bg-[#1a110b] text-[#f3ead8] p-5 sm:p-6 space-y-5 shadow-2xl">
+          <div className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] p-5 sm:p-6 space-y-5 shadow-2xl">
             {/* Modal Header */}
-            <div className="flex items-start justify-between gap-3 pb-4 border-b border-[#342215]">
+            <div className="flex items-start justify-between gap-3 pb-4 border-b border-[var(--color-border-subtle)]">
               <div className="flex items-center gap-3.5 min-w-0">
                 <AvatarDisplay
                   avatar={selectedPlayer.avatar}
@@ -2175,7 +2238,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <h2
                       id="admin-player-modal-title"
-                      className="font-display text-xl sm:text-2xl font-bold text-[#faf2e4] truncate"
+                      className="font-display text-xl sm:text-2xl font-bold text-[var(--color-text)] truncate"
                     >
                       {selectedPlayer.name}
                     </h2>
@@ -2191,7 +2254,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </span>
                     )}
                   </div>
-                  <div className="text-xs text-[#bfa98a] truncate mt-0.5">
+                  <div className="text-xs text-[var(--color-text-muted)] truncate mt-0.5">
                     {selectedPlayer.email ||
                       (selectedPlayer.telegramId
                         ? `Telegram ID: ${selectedPlayer.telegramId}${
@@ -2206,7 +2269,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         : 'Email не указан')}
                     {selectedPlayer.country ? ` · ${selectedPlayer.country}` : ''}
                   </div>
-                  <div className="font-mono-tabular text-[11px] text-[#8d7458] mt-0.5">
+                  <div className="font-mono-tabular text-[11px] text-[var(--color-text-dim)] mt-0.5">
                     UID: {selectedPlayer.uid}
                     {selectedPlayer.authUid ? ` · Auth: ${selectedPlayer.authUid}` : ''} · Регистрация:{' '}
                     {formatDateTime(selectedPlayer.createdAtMs)} · Вход:{' '}
@@ -2223,35 +2286,59 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 type="button"
                 onClick={() => setSelectedUid(null)}
                 aria-label="Закрыть карточку игрока"
-                className="p-1.5 rounded-lg border border-[#3e2919] bg-[#261910] hover:bg-[#332216] text-[#cbb699] cursor-pointer shrink-0"
+                className="p-1.5 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-[var(--color-text-secondary)] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {/* Balance & Match Stats Summary */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="rounded-xl border border-[#452e1d] bg-[#140d09] p-3">
-                <div className="text-[11px] text-[#9c8467]">Доступно</div>
-                <div className="font-mono-tabular text-lg font-bold text-[#faf2e4] mt-0.5">
-                  {selectedWallet ? formatCoins(selectedWallet.balance) : 'Нет кошелька'}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+              <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/20 p-3">
+                <div className="flex items-center gap-1 text-[11px] text-emerald-200/90">
+                  <Banknote className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>Доступно (credits)</span>
+                </div>
+                <div
+                  className="font-mono-tabular text-lg font-bold text-emerald-200 mt-0.5"
+                  data-testid="admin-detail-credits"
+                >
+                  {selectedWallet ? formatCredits(selectedWallet.balance) : 'Нет кошелька'}
                 </div>
               </div>
-              <div className="rounded-xl border border-[#452e1d] bg-[#140d09] p-3">
-                <div className="text-[11px] text-[#9c8467]">В ставках</div>
-                <div className="font-mono-tabular text-lg font-bold text-[#e5b869] mt-0.5">
-                  {selectedWallet ? formatCoins(selectedWallet.frozen) : '0 🪙'}
+              <div className="rounded-xl border border-emerald-500/25 bg-[var(--color-surface-subtle)] p-3">
+                <div className="flex items-center gap-1 text-[11px] text-emerald-300/80">
+                  <Banknote className="w-3.5 h-3.5 text-emerald-400/80 shrink-0" />
+                  <span>В ставках (credits)</span>
+                </div>
+                <div
+                  className="font-mono-tabular text-lg font-bold text-emerald-300/90 mt-0.5"
+                  data-testid="admin-detail-frozen"
+                >
+                  {selectedWallet ? formatCredits(selectedWallet.frozen) : '0 💵'}
                 </div>
               </div>
-              <div className="rounded-xl border border-[#452e1d] bg-[#140d09] p-3">
-                <div className="text-[11px] text-[#9c8467]">Рейтинг</div>
-                <div className="font-mono-tabular text-lg font-bold text-[#faf2e4] mt-0.5">
+              <div className="rounded-xl border border-amber-500/35 bg-amber-950/20 p-3">
+                <div className="flex items-center gap-1 text-[11px] text-amber-200/90">
+                  <Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>Монеты (coins)</span>
+                </div>
+                <div
+                  className="font-mono-tabular text-lg font-bold text-amber-200 mt-0.5"
+                  data-testid="admin-detail-shop-coins"
+                >
+                  {formatShopCoins(getShopCoinsBalance(selectedWallet))}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3">
+                <div className="text-[11px] text-[var(--color-text-dim)]">Рейтинг</div>
+                <div className="font-mono-tabular text-lg font-bold text-[var(--color-text)] mt-0.5">
                   {selectedPlayer.rating}
                 </div>
               </div>
-              <div className="rounded-xl border border-[#452e1d] bg-[#140d09] p-3">
-                <div className="text-[11px] text-[#9c8467]">Матчи / Победы / Марс</div>
-                <div className="font-mono-tabular text-lg font-bold text-[#faf2e4] mt-0.5">
+              <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3">
+                <div className="text-[11px] text-[var(--color-text-dim)]">Матчи / Победы / Марс</div>
+                <div className="font-mono-tabular text-lg font-bold text-[var(--color-text)] mt-0.5">
                   {selectedPlayer.stats.matchesPlayed} / {selectedPlayer.stats.wins} /{' '}
                   {selectedPlayer.stats.marsWins}
                 </div>
@@ -2263,10 +2350,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {/* Balance Adjustment */}
               <form
                 onSubmit={(e) => void handleBalanceAdjust(e)}
-                className="rounded-xl border border-[#4a311e] bg-[#21160f] p-4 space-y-3"
+                className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-4 space-y-3"
               >
-                <div className="text-xs font-bold uppercase tracking-wider text-[#e5b869]">
+                <div className="text-xs font-bold uppercase tracking-wider text-[var(--color-accent)]">
                   Корректировка баланса
+                </div>
+
+                <div className="grid grid-cols-2 gap-2" role="group" aria-label="Валюта корректировки">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdjustCurrency('credits');
+                      setAdjustError(null);
+                      setAdjustNotice(null);
+                    }}
+                    data-testid="admin-adjust-currency-credits"
+                    className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      adjustCurrency === 'credits'
+                        ? 'bg-emerald-950/60 border-emerald-400 text-emerald-200'
+                        : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)]'
+                    }`}
+                  >
+                    <Banknote className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Купюры (credits)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdjustCurrency('coins');
+                      setAdjustError(null);
+                      setAdjustNotice(null);
+                    }}
+                    data-testid="admin-adjust-currency-coins"
+                    className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      adjustCurrency === 'coins'
+                        ? 'bg-amber-950/60 border-amber-400 text-amber-200'
+                        : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)]'
+                    }`}
+                  >
+                    <Coins className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Монеты (coins)</span>
+                  </button>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
@@ -2276,7 +2400,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
                       adjustDirection === 'credit'
                         ? 'bg-[#142318] border-[#4ade80] text-[#86efac]'
-                        : 'bg-[#140d09] border-[#3a2618] text-[#bca587]'
+                        : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)]'
                     }`}
                   >
                     <ArrowDownLeft className="w-3.5 h-3.5" />
@@ -2288,7 +2412,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
                       adjustDirection === 'debit'
                         ? 'bg-[#2a1514] border-[#f87171] text-[#fca5a5]'
-                        : 'bg-[#140d09] border-[#3a2618] text-[#bca587]'
+                        : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)]'
                     }`}
                   >
                     <ArrowUpRight className="w-3.5 h-3.5" />
@@ -2303,9 +2427,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     max={1000000}
                     value={adjustAmount}
                     onChange={(e) => setAdjustAmount(e.target.value)}
-                    placeholder="Сумма монет"
+                    placeholder={
+                      adjustCurrency === 'coins'
+                        ? 'Сумма монет (coins)'
+                        : 'Сумма купюр (credits)'
+                    }
                     data-testid="admin-adjust-amount"
-                    className="w-full px-3 py-2 rounded-lg border border-[#4a311f] bg-[#140d09] font-mono-tabular text-xs text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                    className="w-full px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-xs text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
                   />
                   <input
                     type="text"
@@ -2314,7 +2442,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onChange={(e) => setAdjustComment(e.target.value)}
                     placeholder="Причина корректировки (обязательно)"
                     data-testid="admin-adjust-comment"
-                    className="w-full px-3 py-2 rounded-lg border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                    className="w-full px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)]"
                   />
                 </div>
 
@@ -2329,23 +2457,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   type="submit"
                   disabled={adjustBusy || !selectedWallet}
                   data-testid="admin-adjust-submit"
-                  className="w-full py-2 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 text-xs font-bold text-[#1a1008] transition-colors cursor-pointer"
+                  className={`w-full py-2 rounded-lg disabled:opacity-50 text-xs font-bold transition-colors cursor-pointer ${
+                    adjustCurrency === 'coins'
+                      ? 'bg-amber-400 hover:bg-amber-300 text-[#1b1205]'
+                      : 'bg-emerald-500 hover:bg-emerald-400 text-[#052012]'
+                  }`}
                 >
                   {adjustBusy
                     ? 'Выполнение…'
+                    : adjustCurrency === 'coins'
+                    ? adjustDirection === 'credit'
+                      ? 'Начислить монеты (coins)'
+                      : 'Списать монеты (coins)'
                     : adjustDirection === 'credit'
-                    ? 'Начислить монеты'
-                    : 'Списать монеты'}
+                    ? 'Начислить купюры (credits)'
+                    : 'Списать купюры (credits)'}
                 </button>
               </form>
 
               {/* Ban / Unban */}
-              <div className="rounded-xl border border-[#4a311e] bg-[#21160f] p-4 space-y-3 flex flex-col justify-between">
+              <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-4 space-y-3 flex flex-col justify-between">
                 <div className="space-y-2.5">
                   <div className="text-xs font-bold uppercase tracking-wider text-[#fca5a5]">
                     Блокировка аккаунта
                   </div>
-                  <p className="text-xs text-[#bfa98a] leading-relaxed">
+                  <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
                     Заблокированный игрок не может создавать столы и подключаться к новым онлайн-матчам.
                   </p>
                   {!selectedPlayer.isBanned && (
@@ -2356,7 +2492,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       onChange={(e) => setBanReason(e.target.value)}
                       placeholder="Причина блокировки (необязательно)"
                       data-testid="admin-ban-reason"
-                      className="w-full px-3 py-2 rounded-lg border border-[#4a311f] bg-[#140d09] text-xs text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                      className="w-full px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)]"
                     />
                   )}
                   {selectedPlayer.isBanned && selectedPlayer.bannedReason && (
@@ -2394,14 +2530,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
             {/* Player Financial History & Match History */}
             <div className="space-y-3">
-              <div className="flex items-center gap-2 border-b border-[#342215] pb-2">
+              <div className="flex items-center gap-2 border-b border-[var(--color-border-subtle)] pb-2">
                 <button
                   type="button"
                   onClick={() => setPlayerModalTab('finance')}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                     playerModalTab === 'finance'
-                      ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                      : 'text-[#bca587] hover:text-[#faf2e4]'
+                      ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
                   }`}
                 >
                   Финансовые операции ({playerTxs.length})
@@ -2411,8 +2547,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   onClick={() => setPlayerModalTab('matches')}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                     playerModalTab === 'matches'
-                      ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                      : 'text-[#bca587] hover:text-[#faf2e4]'
+                      ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
                   }`}
                 >
                   Матчи игрока ({selectedPlayerRooms.length})
@@ -2421,50 +2557,75 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               {playerModalTab === 'finance' ? (
                 playerTxsLoading ? (
-                  <div className="py-6 text-center text-xs text-[#9c8467]">
+                  <div className="py-6 text-center text-xs text-[var(--color-text-dim)]">
                     Загрузка операций…
                   </div>
                 ) : playerTxsError ? (
                   <div className="py-4 text-xs text-[#fca5a5]">{playerTxsError}</div>
                 ) : playerTxs.length === 0 ? (
-                  <div className="py-6 text-center text-xs text-[#9c8467]">
+                  <div className="py-6 text-center text-xs text-[var(--color-text-dim)]">
                     Финансовых операций пока нет.
                   </div>
                 ) : (
-                  <div className="divide-y divide-[#2a1c12] max-h-60 overflow-y-auto">
+                  <div className="divide-y divide-[var(--color-border-subtle)] max-h-60 overflow-y-auto">
                     {playerTxs.map((tx) => {
                       const ts = extractAnyTimestampMs(tx.createdAt, tx.createdAtMs);
+                      const isCoinTx =
+                        tx.currency === 'coins' ||
+                        tx.type === 'skin_purchase' ||
+                        tx.type === 'coins_to_credits_exchange' ||
+                        tx.type === 'coin_purchase';
+                      const fmtTx = (val: number) =>
+                        isCoinTx ? formatShopCoins(val) : formatCredits(val);
+                      const afterBalanceLabel = isCoinTx
+                        ? tx.shopCoinsBalanceAfter !== null && tx.shopCoinsBalanceAfter !== undefined
+                          ? `Монеты: ${formatShopCoins(tx.shopCoinsBalanceAfter)}`
+                          : null
+                        : tx.balanceAfter !== null && tx.balanceAfter !== undefined
+                        ? `Купюры: ${formatCredits(tx.balanceAfter)}`
+                        : null;
                       return (
                         <div
                           key={tx.txId}
                           className="py-2.5 flex items-center justify-between gap-3 text-xs"
                         >
                           <div className="min-w-0">
-                            <div className="font-semibold text-[#faf2e4] truncate">
-                              {tx.description}
+                            <div className="font-semibold text-[var(--color-text)] truncate flex items-center gap-1.5">
+                              <span className="truncate">{tx.description}</span>
+                              {tx.type === 'daily_bonus' && (
+                                <span className="text-[10px] font-mono-tabular font-semibold text-emerald-300 shrink-0">
+                                  [daily_bonus · credits]
+                                </span>
+                              )}
                             </div>
-                            <div className="text-[11px] text-[#8d7458] font-mono-tabular">
+                            <div className="text-[11px] text-[var(--color-text-dim)] font-mono-tabular">
                               {formatDateTime(ts)}
                               {tx.roomCode ? ` · Стол ${tx.roomCode}` : ''}
+                              {' · '}
+                              <span className={isCoinTx ? 'text-amber-300' : 'text-emerald-300/90'}>
+                                {isCoinTx ? 'coins' : 'credits'}
+                              </span>
                             </div>
                           </div>
                           <div className="text-right shrink-0 font-mono-tabular">
                             <div
                               className={`font-bold ${
                                 tx.signedDelta > 0
-                                  ? 'text-[#4ade80]'
+                                  ? isCoinTx
+                                    ? 'text-amber-300'
+                                    : 'text-[#4ade80]'
                                   : tx.signedDelta < 0
                                   ? 'text-[#f87171]'
-                                  : 'text-[#cbb699]'
+                                  : 'text-[var(--color-text-secondary)]'
                               }`}
                             >
                               {tx.signedDelta > 0
-                                ? `+${formatCoins(tx.signedDelta)}`
-                                : formatCoins(tx.signedDelta)}
+                                ? `+${fmtTx(tx.signedDelta)}`
+                                : fmtTx(tx.signedDelta)}
                             </div>
-                            {tx.balanceAfter !== null && tx.balanceAfter !== undefined && (
-                              <div className="text-[11px] text-[#9c8467]">
-                                Баланс: {formatCoins(tx.balanceAfter)}
+                            {afterBalanceLabel && (
+                              <div className="text-[11px] text-[var(--color-text-dim)]">
+                                {afterBalanceLabel}
                               </div>
                             )}
                           </div>
@@ -2474,11 +2635,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 )
               ) : selectedPlayerRooms.length === 0 ? (
-                <div className="py-6 text-center text-xs text-[#9c8467]">
+                <div className="py-6 text-center text-xs text-[var(--color-text-dim)]">
                   Онлайн-матчей у этого игрока пока не найдено.
                 </div>
               ) : (
-                <div className="divide-y divide-[#2a1c12] max-h-60 overflow-y-auto">
+                <div className="divide-y divide-[var(--color-border-subtle)] max-h-60 overflow-y-auto">
                   {selectedPlayerRooms.map((r) => {
                     const statusMeta = getRoomStatusLabel(r.status);
                     const roomStake = r.stake ?? 0;
@@ -2488,14 +2649,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         className="py-2.5 flex items-center justify-between gap-3 text-xs"
                       >
                         <div>
-                          <div className="font-semibold text-[#faf2e4]">
-                            <span className="font-mono-tabular text-[#e5b869]">
+                          <div className="font-semibold text-[var(--color-text)]">
+                            <span className="font-mono-tabular text-[var(--color-accent)]">
                               {r.roomCode}
                             </span>{' '}
                             · {r.mode === 'short' ? 'Короткие' : 'Длинные'} ·{' '}
-                            {roomStake > 0 ? `Ставка ${formatCoins(roomStake)}` : 'Бесплатный'}
+                            {roomStake > 0 ? `Ставка ${formatCredits(roomStake)}` : 'Бесплатный'}
                           </div>
-                          <div className="text-[11px] text-[#bfa98a]">
+                          <div className="text-[11px] text-[var(--color-text-muted)]">
                             Счёт: Белые {r.scores.white} : {r.scores.black} Чёрные
                           </div>
                         </div>

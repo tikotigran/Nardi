@@ -131,25 +131,29 @@ service cloud.firestore {
     }
 
     function skinPriceCoins(skinId) {
-      return skinId == 'board_dark_walnut' ? 250
-        : (skinId == 'board_royal_emerald' ? 450
-          : (skinId == 'board_crimson_mahogany' ? 650
-            : (skinId == 'checkers_smooth' ? 180
-              : (skinId == 'checkers_premium' ? 350
-                : (skinId == 'checkers_amber_obsidian' ? 500
-                  : (skinId == 'dice_dark_gold' ? 200
-                    : (skinId == 'dice_tactile_3d' ? 320 : 0)))))));
+      return {
+        'board_dark_walnut': 250,
+        'board_royal_emerald': 450,
+        'board_crimson_mahogany': 650,
+        'checkers_smooth': 180,
+        'checkers_premium': 350,
+        'checkers_amber_obsidian': 500,
+        'dice_dark_gold': 200,
+        'dice_tactile_3d': 320
+      }.get(skinId, 0);
     }
 
     function skinCategory(skinId) {
-      return skinId == 'board_dark_walnut' ? 'board'
-        : (skinId == 'board_royal_emerald' ? 'board'
-          : (skinId == 'board_crimson_mahogany' ? 'board'
-            : (skinId == 'checkers_smooth' ? 'checkers'
-              : (skinId == 'checkers_premium' ? 'checkers'
-                : (skinId == 'checkers_amber_obsidian' ? 'checkers'
-                  : (skinId == 'dice_dark_gold' ? 'dice'
-                    : (skinId == 'dice_tactile_3d' ? 'dice' : '')))))));
+      return {
+        'board_dark_walnut': 'board',
+        'board_royal_emerald': 'board',
+        'board_crimson_mahogany': 'board',
+        'checkers_smooth': 'checkers',
+        'checkers_premium': 'checkers',
+        'checkers_amber_obsidian': 'checkers',
+        'dice_dark_gold': 'dice',
+        'dice_tactile_3d': 'dice'
+      }.get(skinId, '');
     }
 
     function expectedNextDailyStreak(prevStreak, lastClaim) {
@@ -609,6 +613,7 @@ service cloud.firestore {
         && incoming().lastRoomCode == null
         && incoming().frozen == existing().frozen
         && incoming().balance >= 0
+        && (!('shopCoinsBalance' in incoming()) || (incoming().shopCoinsBalance is int && incoming().shopCoinsBalance >= 0))
         && incoming().lastTxId is string
         && isValidId(incoming().lastTxId)
         && existsAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId));
@@ -1512,6 +1517,9 @@ service cloud.firestore {
             && incoming().pot == 0
             && incoming().rakeAmount == 0
             && incoming().balanceAfter == walletAfter.balance
+            && (!('currency' in incoming()) || incoming().currency == null || incoming().currency in ['credits', 'coins'])
+            && (!('shopCoinsBalanceAfter' in incoming()) || incoming().shopCoinsBalanceAfter == null || incoming().shopCoinsBalanceAfter == existingShopCoins(walletAfter))
+            && (!('currency' in incoming()) || incoming().currency != 'coins' || incoming().shopCoinsBalanceAfter == existingShopCoins(walletAfter))
           )
           || (
             isActorOwner(userId)
@@ -1861,13 +1869,14 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
         && (
           !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
-          || incoming().lastAction in ['skin_purchase', 'exchange_to_coins', 'exchange_to_credits', 'coin_purchase']
+          || incoming().lastAction in ['skin_purchase', 'exchange_to_coins', 'exchange_to_credits', 'coin_purchase', 'admin_adjustment']
         )
         && (
-          isValidWalletDailyBonusUpdate(userId)
+          isValidWalletAdminAdjustmentUpdate(userId)
+          || isValidWalletSkinPurchaseUpdate(userId)
+          || isValidWalletDailyBonusUpdate(userId)
           || isValidWalletRescueRefillUpdate(userId)
           || isValidWalletInitial1000MigrationUpdate(userId)
-          || isValidWalletSkinPurchaseUpdate(userId)
           || isValidWalletExchangeToCoinsUpdate(userId)
           || isValidWalletExchangeToCreditsUpdate(userId)
           || isValidWalletAdRewardUpdate(userId)
@@ -1877,7 +1886,6 @@ service cloud.firestore {
           || isValidWalletRefundUpdate(userId)
           || isValidWalletSettleWinUpdate(userId)
           || isValidWalletSettleLossUpdate(userId)
-          || isValidWalletAdminAdjustmentUpdate(userId)
           || isValidWalletDepositConfirmUpdate(userId)
           || isValidWalletWithdrawHoldUpdate(userId)
           || isValidWalletWithdrawPaidUpdate(userId)

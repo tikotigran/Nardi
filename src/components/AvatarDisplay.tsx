@@ -194,8 +194,8 @@ export const AvatarDisplay: React.FC<AvatarDisplayProps> = ({
     <div
       className={`relative shrink-0 overflow-hidden border transition-all ${SIZE_CLASSES[size]} ${
         activeRing
-          ? 'border-[#e5b869] ring-2 ring-[#e5b869]/45 shadow-[0_0_12px_rgba(229,184,105,0.35)]'
-          : 'border-[#5c3e26]'
+          ? 'border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/45 shadow-[0_0_12px_var(--color-accent-soft)]'
+          : 'border-[var(--color-border-strong)]'
       } ${className}`}
     >
       {showCustomImg && avatar.type === 'custom' ? (

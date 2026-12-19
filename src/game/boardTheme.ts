@@ -529,33 +529,114 @@ export function adjustHexColor(hex: string, delta: number): string {
     .padStart(2, '0')}`;
 }
 
-export function getContrastTextColor(hex: string): string {
-  const clean = sanitizeHexColor(hex, '#d4a359').slice(1);
+export function mixHexColor(hexA: string, hexB: string, weightB: number): string {
+  const w = Math.max(0, Math.min(1, weightB));
+  const a = sanitizeHexColor(hexA, '#000000').slice(1);
+  const b = sanitizeHexColor(hexB, '#000000').slice(1);
+  const r = Math.round(
+    parseInt(a.slice(0, 2), 16) * (1 - w) + parseInt(b.slice(0, 2), 16) * w
+  );
+  const g = Math.round(
+    parseInt(a.slice(2, 4), 16) * (1 - w) + parseInt(b.slice(2, 4), 16) * w
+  );
+  const bl = Math.round(
+    parseInt(a.slice(4, 6), 16) * (1 - w) + parseInt(b.slice(4, 6), 16) * w
+  );
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${bl
+    .toString(16)
+    .padStart(2, '0')}`;
+}
+
+export function hexToRgba(hex: string, alpha: number): string {
+  const a = Math.max(0, Math.min(1, alpha));
+  const clean = sanitizeHexColor(hex, '#000000').slice(1);
   const r = parseInt(clean.slice(0, 2), 16);
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
-  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance > 0.54 ? '#1a1008' : '#faf2e4';
+  return `rgba(${r}, ${g}, ${b}, ${a})`;
+}
+
+export function getRelativeLuminance(hex: string): number {
+  const clean = sanitizeHexColor(hex, '#000000').slice(1);
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+}
+
+export function getContrastTextColor(hex: string): string {
+  return getRelativeLuminance(hex) > 0.54 ? '#1a1008' : '#faf2e4';
 }
 
 export function deriveAppThemeCssVars(
   theme: BoardThemeConfig
 ): Record<string, string> {
-  const bgCenter = adjustHexColor(theme.appBgColor, 26);
-  const bgEdge = adjustHexColor(theme.appBgColor, -8);
-  const panelSurface = adjustHexColor(theme.panelBgColor, 10);
-  const panelSurfaceHover = adjustHexColor(theme.panelBgColor, 20);
-  const panelBorder = adjustHexColor(theme.panelBgColor, 36);
-  const accentHover = adjustHexColor(theme.accentColor, 14);
+  const isLightPanel = getRelativeLuminance(theme.panelBgColor) > 0.58;
+  const bgCenter = adjustHexColor(theme.appBgColor, isLightPanel ? -10 : 26);
+  const bgEdge = adjustHexColor(theme.appBgColor, isLightPanel ? -22 : -8);
+
+  const surfaceSubtle = adjustHexColor(theme.panelBgColor, isLightPanel ? -12 : -7);
+  const surfaceElevated = adjustHexColor(theme.panelBgColor, isLightPanel ? 10 : 14);
+  const surfaceHover = adjustHexColor(theme.panelBgColor, isLightPanel ? -18 : 26);
+  const surfaceActive = adjustHexColor(theme.panelBgColor, isLightPanel ? -26 : 34);
+  const borderSubtle = adjustHexColor(theme.panelBgColor, isLightPanel ? -26 : 26);
+  const border = adjustHexColor(theme.panelBgColor, isLightPanel ? -42 : 42);
+  const borderStrong = mixHexColor(
+    adjustHexColor(theme.panelBgColor, isLightPanel ? -60 : 58),
+    theme.accentColor,
+    0.26
+  );
+
+  const accentHover = adjustHexColor(theme.accentColor, isLightPanel ? -14 : 16);
+  const accentDeep = adjustHexColor(theme.accentColor, -34);
   const accentText = getContrastTextColor(theme.accentColor);
+  const accentSoft = hexToRgba(theme.accentColor, 0.18);
+  const accentBorder = hexToRgba(theme.accentColor, 0.55);
+
+  const primaryText = isLightPanel ? '#1a1008' : '#faf2e4';
+  const secondaryText = mixHexColor(primaryText, theme.panelBgColor, 0.18);
+  const mutedText = mixHexColor(primaryText, theme.panelBgColor, 0.34);
+  const dimText = mixHexColor(primaryText, theme.panelBgColor, 0.48);
+
+  const scrollbar = adjustHexColor(theme.panelBgColor, isLightPanel ? -48 : 54);
+  const scrollbarHover = mixHexColor(
+    adjustHexColor(theme.panelBgColor, isLightPanel ? -62 : 66),
+    theme.accentColor,
+    0.35
+  );
 
   return {
+    // Unified semantic theme tokens
+    '--color-bg': theme.appBgColor,
+    '--color-bg-deep': bgEdge,
+    '--color-bg-center': bgCenter,
+    '--color-surface': theme.panelBgColor,
+    '--color-surface-subtle': surfaceSubtle,
+    '--color-surface-elevated': surfaceElevated,
+    '--color-surface-hover': surfaceHover,
+    '--color-surface-active': surfaceActive,
+    '--color-border': border,
+    '--color-border-subtle': borderSubtle,
+    '--color-border-strong': borderStrong,
+    '--color-accent': theme.accentColor,
+    '--color-accent-hover': accentHover,
+    '--color-accent-deep': accentDeep,
+    '--color-accent-text': accentText,
+    '--color-accent-soft': accentSoft,
+    '--color-accent-border': accentBorder,
+    '--color-text': primaryText,
+    '--color-text-secondary': secondaryText,
+    '--color-text-muted': mutedText,
+    '--color-text-dim': dimText,
+    '--color-scrollbar': scrollbar,
+    '--color-scrollbar-hover': scrollbarHover,
+    // Backward-compatible app theme aliases
     '--app-bg-color': theme.appBgColor,
     '--app-bg-radial': `radial-gradient(ellipse at 50% 35%, ${bgCenter} 0%, ${theme.appBgColor} 68%, ${bgEdge} 100%)`,
     '--app-panel-bg': theme.panelBgColor,
-    '--app-panel-surface': panelSurface,
-    '--app-panel-surface-hover': panelSurfaceHover,
-    '--app-panel-border': panelBorder,
+    '--app-panel-surface': surfaceElevated,
+    '--app-panel-surface-hover': surfaceHover,
+    '--app-panel-border': border,
     '--app-accent': theme.accentColor,
     '--app-accent-hover': accentHover,
     '--app-accent-text': accentText,

@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   query,
@@ -10,9 +11,11 @@ import {
 } from 'firebase/firestore';
 import {
   OperationType,
+  auth,
   db,
   logFirestoreError,
 } from '../firebase';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {
   DEFAULT_EQUIPPED_SKINS,
   evaluateSkinPurchase,
@@ -279,17 +282,47 @@ export async function purchaseSkin(params: {
   const ownedSkinRef = doc(db, 'users', uid, 'ownedSkins', item.id);
   const txRef = doc(db, 'wallets', uid, 'transactions', txId);
 
+  const WALLET_ALLOWED_KEYS = new Set([
+    'uid',
+    'balance',
+    'frozen',
+    'shopCoinsBalance',
+    'lastRoomCode',
+    'lastRequestId',
+    'lastTxId',
+    'lastAction',
+    'createdAt',
+    'updatedAt',
+  ]);
+  const WALLET_REQUIRED_KEYS = [
+    'uid',
+    'balance',
+    'frozen',
+    'lastAction',
+    'createdAt',
+    'updatedAt',
+  ];
+  const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+  const VALID_ROOM_CODE_RE = /^[A-Z0-9-]{4,16}$/;
+
+  let diagWalletRaw: Record<string, unknown> | null = null;
+  let diagOwnedExists: boolean | null = null;
+  let diagTxPayload: Record<string, unknown> | null = null;
+
   try {
     return await runTransaction(db, async (tx) => {
       const [walletSnap, ownedSnap] = await Promise.all([
         tx.get(walletRef),
         tx.get(ownedSkinRef),
       ]);
+      diagOwnedExists = ownedSnap.exists();
       if (!walletSnap.exists()) {
         throw new Error('Кошелёк игрока ещё не создан. Подождите пару секунд и повторите.');
       }
 
-      const walletData = walletSnap.data() as WalletDoc;
+      const rawWallet = walletSnap.data() as Record<string, unknown>;
+      diagWalletRaw = rawWallet;
+      const walletData = rawWallet as unknown as WalletDoc;
       const roomCredits = getRoomCreditsBalance(walletData);
       const shopCoins = getShopCoinsBalance(walletData);
       const frozen = Math.max(0, Math.floor(Number(walletData.frozen) || 0));
@@ -312,6 +345,18 @@ export async function purchaseSkin(params: {
 
       const nextShopCoins = shopCoins - item.priceCoins;
       const description = `Покупка скина «${item.name}»: -${formatShopCoins(item.priceCoins)}`.slice(0, 140);
+
+      diagTxPayload = {
+        txId,
+        skinId: item.id,
+        category: item.category,
+        priceCoins: item.priceCoins,
+        roomCredits,
+        frozen,
+        shopCoinsBefore: shopCoins,
+        nextShopCoins,
+        descriptionLen: description.length,
+      };
 
       // STRICT INVARIANT: `balance` and `frozen` are NEVER changed on skin purchase!
       tx.update(walletRef, {
@@ -393,6 +438,206 @@ export async function purchaseSkin(params: {
       };
     });
   } catch (error) {
+    const code = extractFirestoreErrorCode(error);
+    if (!code && error instanceof Error) {
+      throw error;
+    }
+
+    if (code === 'permission-denied') {
+      const issues: string[] = [];
+      let walletKeys: string[] = [];
+      let unknownKeys: string[] = [];
+      let missingKeys: string[] = [];
+      let userIsBanned: unknown = null;
+
+      if (diagOwnedExists === true) {
+        issues.push(`ownedSkins/${item.id} уже существует`);
+      }
+      if (diagWalletRaw) {
+        const raw = diagWalletRaw as Record<string, unknown>;
+        walletKeys = Object.keys(raw);
+        unknownKeys = walletKeys.filter((k) => !WALLET_ALLOWED_KEYS.has(k));
+        missingKeys = WALLET_REQUIRED_KEYS.filter((k) => !(k in raw));
+        if (unknownKeys.length > 0) {
+          issues.push(`лишние поля в wallets/${uid}: ${unknownKeys.join(', ')}`);
+        }
+        if (missingKeys.length > 0) {
+          issues.push(`нет полей в wallets/${uid}: ${missingKeys.join(', ')}`);
+        }
+        if (raw.uid !== uid) {
+          issues.push(`wallet.uid (${String(raw.uid)}) != ${uid}`);
+        }
+        if (typeof raw.balance !== 'number' || !Number.isInteger(raw.balance) || raw.balance < 0) {
+          issues.push(`wallet.balance не int>=0 (${String(raw.balance)})`);
+        }
+        if (typeof raw.frozen !== 'number' || !Number.isInteger(raw.frozen) || raw.frozen < 0) {
+          issues.push(`wallet.frozen не int>=0 (${String(raw.frozen)})`);
+        }
+        if (
+          'shopCoinsBalance' in raw &&
+          (typeof raw.shopCoinsBalance !== 'number' ||
+            !Number.isInteger(raw.shopCoinsBalance) ||
+            raw.shopCoinsBalance < 0)
+        ) {
+          issues.push(`wallet.shopCoinsBalance не int>=0 (${String(raw.shopCoinsBalance)})`);
+        }
+        if (
+          'lastRoomCode' in raw &&
+          raw.lastRoomCode !== null &&
+          (typeof raw.lastRoomCode !== 'string' || !VALID_ROOM_CODE_RE.test(raw.lastRoomCode))
+        ) {
+          issues.push(`wallet.lastRoomCode invalid (${String(raw.lastRoomCode)})`);
+        }
+        if (
+          'lastRequestId' in raw &&
+          raw.lastRequestId !== null &&
+          (typeof raw.lastRequestId !== 'string' || !VALID_ID_RE.test(raw.lastRequestId))
+        ) {
+          issues.push(`wallet.lastRequestId invalid (${String(raw.lastRequestId)})`);
+        }
+        if (
+          'lastTxId' in raw &&
+          raw.lastTxId !== null &&
+          (typeof raw.lastTxId !== 'string' || !VALID_ID_RE.test(raw.lastTxId))
+        ) {
+          issues.push(`wallet.lastTxId invalid (${String(raw.lastTxId)})`);
+        }
+      }
+
+      let walletWireTypes: Record<string, string> | null = null;
+      let ownedSkinsInCloud: Array<Record<string, unknown>> | null = null;
+      let recentTxsInCloud: Array<Record<string, unknown>> | null = null;
+      let walletSnapshotMeta: Record<string, unknown> | null = null;
+      if (diagWalletRaw) {
+        const raw = diagWalletRaw as Record<string, unknown>;
+        walletSnapshotMeta = {
+          lastAction: raw.lastAction ?? null,
+          lastRoomCode: raw.lastRoomCode ?? null,
+          lastRequestId: raw.lastRequestId ?? null,
+          lastTxId: raw.lastTxId ?? null,
+          createdAtType:
+            raw.createdAt && typeof raw.createdAt === 'object' && 'seconds' in (raw.createdAt as object)
+              ? 'timestamp'
+              : typeof raw.createdAt,
+          updatedAtType:
+            raw.updatedAt && typeof raw.updatedAt === 'object' && 'seconds' in (raw.updatedAt as object)
+              ? 'timestamp'
+              : typeof raw.updatedAt,
+        };
+      }
+
+      try {
+        const idToken = await auth.currentUser?.getIdToken();
+        if (idToken) {
+          const base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}/documents`;
+          const headers = { Authorization: `Bearer ${idToken}` };
+          const [walletResp, ownedResp, txsResp] = await Promise.all([
+            fetch(`${base}/wallets/${encodeURIComponent(uid)}`, { headers }),
+            fetch(`${base}/users/${encodeURIComponent(uid)}/ownedSkins?pageSize=20`, { headers }),
+            fetch(`${base}/wallets/${encodeURIComponent(uid)}/transactions?pageSize=10`, { headers }),
+          ]);
+          if (walletResp.ok) {
+            const json = (await walletResp.json()) as { fields?: Record<string, Record<string, unknown>> };
+            if (json.fields && typeof json.fields === 'object') {
+              walletWireTypes = {};
+              for (const [k, v] of Object.entries(json.fields)) {
+                const valueType = Object.keys(v)[0] ?? 'unknown';
+                walletWireTypes[k] = valueType;
+                if (
+                  (k === 'shopCoinsBalance' || k === 'balance' || k === 'frozen') &&
+                  valueType !== 'integerValue'
+                ) {
+                  issues.push(`wallets/${uid}.${k} имеет тип ${valueType} вместо integerValue`);
+                }
+                if (
+                  (k === 'createdAt' || k === 'updatedAt') &&
+                  valueType !== 'timestampValue'
+                ) {
+                  issues.push(`wallets/${uid}.${k} имеет тип ${valueType} вместо timestampValue`);
+                }
+              }
+            }
+          }
+          if (ownedResp.ok) {
+            const json = (await ownedResp.json()) as {
+              documents?: Array<{ name?: string; fields?: Record<string, Record<string, unknown>> }>;
+            };
+            ownedSkinsInCloud = (json.documents ?? []).map((d) => {
+              const id = d.name?.split('/').pop() ?? '';
+              const f = d.fields ?? {};
+              return {
+                id,
+                category: f.category?.stringValue ?? null,
+                priceCoins: f.priceCoins?.integerValue ?? f.priceCoins?.doubleValue ?? null,
+                currency: f.currency?.stringValue ?? null,
+              };
+            });
+          }
+          if (txsResp.ok) {
+            const json = (await txsResp.json()) as {
+              documents?: Array<{ name?: string; fields?: Record<string, Record<string, unknown>> }>;
+            };
+            recentTxsInCloud = (json.documents ?? []).map((d) => {
+              const id = d.name?.split('/').pop() ?? '';
+              const f = d.fields ?? {};
+              return {
+                id,
+                type: f.type?.stringValue ?? null,
+                itemId: f.itemId?.stringValue ?? null,
+                currency: f.currency?.stringValue ?? null,
+                amount: f.amount?.integerValue ?? f.amount?.doubleValue ?? null,
+              };
+            });
+          }
+        }
+      } catch {
+        // ignore secondary REST diagnostic failure
+      }
+
+      try {
+        const userSnap = await getDoc(doc(db, 'users', uid));
+        if (userSnap.exists()) {
+          userIsBanned = userSnap.data()?.isBanned ?? false;
+          if (userIsBanned === true) {
+            issues.push(`users/${uid}.isBanned == true`);
+          }
+        }
+      } catch {
+        // ignore secondary diagnostic read failure
+      }
+
+      const diag = {
+        uid,
+        skinId: item.id,
+        code,
+        walletKeys,
+        unknownKeys,
+        missingKeys,
+        walletWireTypes,
+        walletSnapshotMeta,
+        ownedSkinsInCloud,
+        recentTxsInCloud,
+        diagOwnedExists,
+        userIsBanned,
+        diagTxPayload,
+        issues,
+      };
+      logFirestoreError(
+        error,
+        OperationType.WRITE,
+        `wallets/${uid}+users/${uid}/ownedSkins/${item.id}`,
+        diag
+      );
+      if (issues.length > 0) {
+        throw new Error(
+          `Отказано Firestore при покупке скина: ${issues.join('; ')}.`
+        );
+      }
+      throw new Error(
+        `Нет прав Firestore для покупки «${item.name}» (${item.id}). Все поля и типы кошелька валидны — замените файл правил целиком (от rules_version = '2'; до последней }) в Firebase Console (inardi-df7fc → (default) → Rules), включая skinPriceCoins/skinCategory, и нажмите Publish.`
+      );
+    }
+
     logFirestoreError(error, OperationType.WRITE, `wallets/${uid}+users/${uid}/ownedSkins/${item.id}`);
     throw new Error(formatShopFirestoreError(error, 'Не удалось завершить покупку скина.'));
   }

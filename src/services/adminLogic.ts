@@ -15,6 +15,7 @@ import {
   sanitizeAdRewardSettings,
   sanitizeCoinToCreditPackages,
 } from '../game/economyPackages';
+import { getShopCoinsBalance } from '../game/skinShop';
 import {
   DEFAULT_RAKE_PERCENT,
   FAUCET_AMOUNT,
@@ -85,6 +86,7 @@ export interface PlatformKpis {
   totalPlayerAvailable: number;
   totalPlayerFrozen: number;
   totalSystemCoins: number;
+  totalSystemShopCoins: number;
   waitingTablesCount: number;
   activePlayingTablesCount: number;
   staleTablesCount: number;
@@ -175,9 +177,11 @@ export function computePlatformKpis(params: {
 
   let totalPlayerAvailable = 0;
   let totalPlayerFrozen = 0;
+  let totalSystemShopCoins = 0;
   for (const w of params.wallets) {
     totalPlayerAvailable += Math.max(0, Math.round(w.balance || 0));
     totalPlayerFrozen += Math.max(0, Math.round(w.frozen || 0));
+    totalSystemShopCoins += getShopCoinsBalance(w);
   }
 
   let waitingTablesCount = 0;
@@ -209,6 +213,7 @@ export function computePlatformKpis(params: {
     totalPlayerAvailable,
     totalPlayerFrozen,
     totalSystemCoins: totalPlayerAvailable + totalPlayerFrozen,
+    totalSystemShopCoins,
     waitingTablesCount,
     activePlayingTablesCount,
     staleTablesCount,
@@ -220,6 +225,7 @@ export function computePlatformKpis(params: {
 export type AdminPlayerSortField =
   | 'balance'
   | 'totalBalance'
+  | 'shopCoins'
   | 'rating'
   | 'createdAt'
   | 'lastLogin';
@@ -255,6 +261,9 @@ export function filterAndSortAdminPlayers(
       const ta = (wa?.balance ?? 0) + (wa?.frozen ?? 0);
       const tb = (wb?.balance ?? 0) + (wb?.frozen ?? 0);
       return tb - ta;
+    }
+    if (sortBy === 'shopCoins') {
+      return getShopCoinsBalance(wb) - getShopCoinsBalance(wa);
     }
     if (sortBy === 'rating') {
       return b.rating - a.rating;

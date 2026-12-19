@@ -95,11 +95,11 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-emerald-500/45 bg-gradient-to-b from-[#17211a] via-[#17120d] to-[#120b07] shadow-2xl"
+        className="relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--color-border-strong)] bg-gradient-to-b from-[var(--color-surface-elevated)] via-[var(--color-surface)] to-[var(--color-bg-deep)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-[#2d3b2f] px-4 py-3.5 sm:px-6 sm:py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--color-border-subtle)] px-4 py-3.5 sm:px-6 sm:py-4">
           <div className="flex items-start gap-3 min-w-0">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-400/50 bg-emerald-500/15 text-emerald-300">
               <Banknote className="h-5 w-5" />
@@ -107,11 +107,11 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({
             <div className="min-w-0">
               <h2
                 id="credits-modal-title"
-                className="font-serif text-xl font-bold tracking-wide text-[#f6e8d2] sm:text-2xl"
+                className="font-serif text-xl font-bold tracking-wide text-[var(--color-text)] sm:text-2xl"
               >
                 Кредиты
               </h2>
-              <p className="mt-0.5 text-xs text-[#9ebea9]">
+              <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
                 Зелёные купюры (credits) используются для ставок в комнатах. Бесплатно за рекламу или обмен из монет.
               </p>
             </div>
@@ -121,14 +121,14 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({
             onClick={onClose}
             aria-label="Закрыть окно кредитов"
             data-testid="credits-modal-close-btn"
-            className="rounded-lg border border-[#3c4d3e] bg-[#18211a] p-1.5 text-[#c0d3c3] transition hover:border-emerald-400/60 hover:text-white cursor-pointer"
+            className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-1.5 text-[var(--color-text-secondary)] transition hover:border-emerald-400/60 hover:text-[var(--color-text)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 space-y-4">
+        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 space-y-4 theme-scrollbar">
           {/* Balances Strip */}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <div
@@ -218,15 +218,15 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({
           {/* Exact 6-Package Exchange Grid: coins -> credits */}
           <section
             data-testid="credits-exchange-grid-section"
-            className="rounded-2xl border border-[#4a311e] bg-[#160e09] p-4 sm:p-5 space-y-3.5"
+            className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-4 sm:p-5 space-y-3.5"
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h3 className="flex items-center gap-2 text-base font-bold text-[#f6e8d2]">
+                <h3 className="flex items-center gap-2 text-base font-bold text-[var(--color-text)]">
                   <ArrowRightLeft className="h-4 w-4 text-emerald-300" />
                   <span>Обмен монет (coins) → кредиты (credits)</span>
                 </h3>
-                <p className="mt-0.5 text-xs text-[#c7b08e]">
+                <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
                   Фиксированные пакеты обмена через атомарную транзакцию с записью в историю.
                 </p>
               </div>
@@ -269,10 +269,10 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({
                     className={[
                       'relative flex flex-col justify-between gap-3 rounded-xl border p-3.5 transition',
                       pkg.badge === 'best'
-                        ? 'border-amber-400/75 bg-gradient-to-b from-amber-950/45 to-[#160e09]'
+                        ? 'border-amber-400/75 bg-gradient-to-b from-amber-500/15 to-[var(--color-surface)]'
                         : pkg.badge === 'popular'
-                        ? 'border-emerald-400/60 bg-gradient-to-b from-emerald-950/35 to-[#160e09]'
-                        : 'border-[#4a311e] bg-[#1b120b]',
+                        ? 'border-emerald-400/60 bg-gradient-to-b from-emerald-500/15 to-[var(--color-surface)]'
+                        : 'border-[var(--color-border)] bg-[var(--color-surface-elevated)]',
                     ].join(' ')}
                   >
                     <div className="space-y-2">
@@ -294,11 +294,11 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({
                       </div>
 
                       <div>
-                        <div className="text-[11px] text-[#a99375]">Вы получите</div>
+                        <div className="text-[11px] text-[var(--color-text-muted)]">Вы получите</div>
                         <div className="font-mono text-lg font-bold text-emerald-200 tabular-nums">
                           +{formatCredits(pkg.creditsReward)}
                         </div>
-                        <div className="font-mono text-[10px] text-[#9ebea9] tabular-nums">
+                        <div className="font-mono text-[10px] text-emerald-300/75 tabular-nums">
                           Курс: {formatPackageRate(pkg)}
                         </div>
                       </div>
@@ -325,7 +325,7 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({
                           type="button"
                           disabled
                           data-testid={`c2cr-exchange-btn-${pkg.id}`}
-                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#5a3b24] bg-[#21150e] px-3 py-2 text-xs font-bold text-[#c7a984] cursor-not-allowed"
+                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-xs font-bold text-[var(--color-text-dim)] cursor-not-allowed"
                         >
                           <span>
                             Нужно ещё {plan.missingCoins.toLocaleString('ru-RU')} 🪙

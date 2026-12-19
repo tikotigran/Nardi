@@ -32,7 +32,6 @@ import {
   CoinPackPaymentMethod,
   MIN_TABLE_STAKE,
   RescueRefillStatus,
-  formatCoins,
 } from '../services/walletLogic';
 import {
   formatCredits,
@@ -77,13 +76,13 @@ function getTxMeta(
     case 'initial_bonus':
       return {
         label: t('txInitialBonus'),
-        accentClass: 'text-[#e5b869] bg-[#2a1d11] border-[#5b3f25]',
+        accentClass: 'text-[var(--color-accent)] bg-[var(--color-accent-soft)] border-[var(--color-accent-border)]',
         Icon: Gift,
       };
     case 'initial_1000_migration':
       return {
         label: 'Дотягивание до 1 000 демо-очков',
-        accentClass: 'text-[#f3ce83] bg-[#2a1d11] border-[#6e4c26]',
+        accentClass: 'text-[var(--color-accent)] bg-[var(--color-accent-soft)] border-[var(--color-accent-border)]',
         Icon: Gift,
       };
     case 'faucet':
@@ -94,9 +93,9 @@ function getTxMeta(
       };
     case 'daily_bonus':
       return {
-        label: 'Ежедневный бонус',
-        accentClass: 'text-[#f3ce83] bg-[#2a1d11] border-[#6e4c26]',
-        Icon: Gift,
+        label: 'Ежедневный бонус (credits)',
+        accentClass: 'text-emerald-300 bg-emerald-950/35 border-emerald-500/45',
+        Icon: Banknote,
       };
     case 'rescue_refill':
       return {
@@ -107,7 +106,7 @@ function getTxMeta(
     case 'stake_lock':
       return {
         label: t('txStakeLock'),
-        accentClass: 'text-[#fbbf24] bg-[#291e10] border-[#573f1e]',
+        accentClass: 'text-[#fbbf24] bg-amber-950/35 border-amber-500/45',
         Icon: Lock,
       };
     case 'stake_refund':
@@ -131,13 +130,13 @@ function getTxMeta(
     case 'rake':
       return {
         label: t('txRake'),
-        accentClass: 'text-[#cbb699] bg-[#22170f] border-[#453020]',
+        accentClass: 'text-[var(--color-text-secondary)] bg-[var(--color-surface-elevated)] border-[var(--color-border)]',
         Icon: Percent,
       };
     case 'admin_adjustment':
       return {
         label: t('txAdminAdj'),
-        accentClass: 'text-[#e5b869] bg-[#2b1d10] border-[#6a4826]',
+        accentClass: 'text-[var(--color-accent)] bg-[var(--color-accent-soft)] border-[var(--color-accent-border)]',
         Icon: SlidersHorizontal,
       };
     case 'deposit_confirm':
@@ -149,7 +148,7 @@ function getTxMeta(
     case 'withdraw_hold':
       return {
         label: t('txWithdrawHold'),
-        accentClass: 'text-[#fbbf24] bg-[#291e10] border-[#573f1e]',
+        accentClass: 'text-[#fbbf24] bg-amber-950/35 border-amber-500/45',
         Icon: Lock,
       };
     case 'withdraw_paid':
@@ -239,7 +238,7 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
   return (
     <div className="space-y-4" data-testid="wallet-panel">
       {/* Dual-Currency Balance Summary */}
-      <section className="rounded-xl border border-[#5a3d24] bg-[#20150e] p-4 sm:p-5 shadow-lg space-y-3">
+      <section className="rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface)]/95 p-4 sm:p-5 shadow-lg space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/20 p-3.5">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-200/90">
@@ -271,7 +270,7 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] text-[#cbb697]">
+              <span className="text-[11px] text-[var(--color-text-muted)]">
                 Только для скинов доски, шашек и заров.
               </span>
               {onOpenShop && (
@@ -289,8 +288,8 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
           </div>
         </div>
 
-        <div className="flex items-start gap-2 rounded-lg border border-[#4a311e]/80 bg-[#160f0a] px-3 py-2 text-xs text-[#cbb699]">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d4a359]" />
+        <div className="flex items-start gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] px-3 py-2 text-xs text-[var(--color-text-secondary)]">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
           <span>
             Валюты разделены: минимальная ставка за столом — {MIN_TABLE_STAKE} 💵, скины покупаются только за 🪙, вывода нет.
           </span>
@@ -318,7 +317,7 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
       )}
 
       {/* Current Coin Packs (Telegram Stars / USDT TON) */}
-      <section className="rounded-xl border border-[#4a311e] bg-[#1a110b]/95 p-4 sm:p-5 shadow-xl">
+      <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-4 sm:p-5 shadow-xl">
         <CoinPacksSection
           packBusyId={packBusyId}
           packError={packError}
@@ -328,25 +327,25 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
       </section>
 
       {/* Transaction History */}
-      <section className="rounded-xl border border-[#4a311e] bg-[#1a110b]/95 p-4 sm:p-5 space-y-3.5 shadow-xl">
-        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#342215]">
+      <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-4 sm:p-5 space-y-3.5 shadow-xl">
+        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--color-border-subtle)]">
           <div className="flex items-center gap-2">
-            <History className="w-4 h-4 text-[#d4a359]" />
-            <h3 className="text-base font-bold text-[#faf2e4]">
+            <History className="w-4 h-4 text-[var(--color-accent)]" />
+            <h3 className="text-base font-bold text-[var(--color-text)]">
               {t('walletHistoryTitle')}
             </h3>
           </div>
-          <span className="text-xs text-[#9c8467] tabular-nums">
+          <span className="text-xs text-[var(--color-text-dim)] tabular-nums">
             {t('walletHistoryCount', { count: transactions.length })}
           </span>
         </div>
 
         {transactions.length === 0 ? (
-          <div className="py-8 text-center text-xs text-[#9c8467]">
+          <div className="py-8 text-center text-xs text-[var(--color-text-dim)]">
             {t('walletHistoryEmpty')}
           </div>
         ) : (
-          <div className="divide-y divide-[#2f1f14]" data-testid="wallet-tx-list">
+          <div className="divide-y divide-[var(--color-border-subtle)]" data-testid="wallet-tx-list">
             {transactions.map((tx) => {
               const meta = getTxMeta(tx.type, t);
               const Icon = meta.Icon;
@@ -358,7 +357,7 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
                 tx.type === 'coins_to_credits_exchange' ||
                 tx.type === 'coin_purchase';
               const fmtTxAmount = (val: number) =>
-                isCoinTx ? formatShopCoins(val) : formatCoins(val);
+                isCoinTx ? formatShopCoins(val) : formatCredits(val);
               const deltaText =
                 tx.type === 'rake'
                   ? t('walletRakeHeld', { amount: fmtTxAmount(tx.amount) })
@@ -383,19 +382,19 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
                     </div>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs sm:text-sm font-semibold text-[#faf2e4]">
+                        <span className="text-xs sm:text-sm font-semibold text-[var(--color-text)]">
                           {meta.label}
                         </span>
                         {tx.roomCode && (
-                          <span className="font-mono-tabular text-[11px] text-[#d4a359]">
+                          <span className="font-mono-tabular text-[11px] text-[var(--color-accent)]">
                             {tx.roomCode}
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-[#bfa98a] truncate">
+                      <div className="text-xs text-[var(--color-text-muted)] truncate">
                         {tx.description}
                       </div>
-                      <div className="text-[11px] text-[#8d7458] mt-0.5">
+                      <div className="text-[11px] text-[var(--color-text-dim)] mt-0.5">
                         {formatAnyTime(
                           extractTimestampMs(tx.createdAt) ?? tx.createdAtMs,
                           intlLocale
@@ -408,23 +407,31 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
                     <div
                       className={`font-mono-tabular text-xs sm:text-sm font-bold ${
                         tx.type === 'rake'
-                          ? 'text-[#cbb699]'
+                          ? 'text-[var(--color-text-secondary)]'
                           : isPositive
                           ? 'text-[#4ade80]'
                           : isNegative
                           ? 'text-[#f87171]'
-                          : 'text-[#faf2e4]'
+                          : 'text-[var(--color-text)]'
                       }`}
                     >
                       {deltaText}
                     </div>
-                    {tx.balanceAfter !== null && tx.balanceAfter !== undefined && (
-                      <div className="font-mono-tabular text-[11px] text-[#9c8467] mt-0.5">
-                        {t('walletBalanceAfter', {
-                          balance: formatCoins(tx.balanceAfter),
-                        })}
-                      </div>
-                    )}
+                    {isCoinTx
+                      ? tx.shopCoinsBalanceAfter !== null && tx.shopCoinsBalanceAfter !== undefined && (
+                          <div className="font-mono-tabular text-[11px] text-[var(--color-text-dim)] mt-0.5">
+                            {t('walletBalanceAfter', {
+                              balance: formatShopCoins(tx.shopCoinsBalanceAfter),
+                            })}
+                          </div>
+                        )
+                      : tx.balanceAfter !== null && tx.balanceAfter !== undefined && (
+                          <div className="font-mono-tabular text-[11px] text-[var(--color-text-dim)] mt-0.5">
+                            {t('walletBalanceAfter', {
+                              balance: formatCredits(tx.balanceAfter),
+                            })}
+                          </div>
+                        )}
                   </div>
                 </div>
               );

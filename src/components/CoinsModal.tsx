@@ -78,7 +78,7 @@ function getOrderStatusMeta(status: CoinOrderStatus): {
     case 'cancelled':
       return {
         label: 'Отменён',
-        className: 'border-[#5a3b24] bg-[#21150e] text-[#b49d7d]',
+        className: 'border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text-muted)]',
       };
     case 'failed':
       return {
@@ -88,7 +88,7 @@ function getOrderStatusMeta(status: CoinOrderStatus): {
     default:
       return {
         label: 'Создан',
-        className: 'border-[#5a3b24] bg-[#21150e] text-[#d6c3a5]',
+        className: 'border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text-secondary)]',
       };
   }
 }
@@ -162,11 +162,11 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/55 bg-gradient-to-b from-[#2b1a0e] via-[#1c110a] to-[#120b07] shadow-2xl"
+        className="relative flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--color-border-strong)] bg-gradient-to-b from-[var(--color-surface-elevated)] via-[var(--color-surface)] to-[var(--color-bg-deep)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-[#3e2919] px-4 py-3.5 sm:px-6 sm:py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--color-border-subtle)] px-4 py-3.5 sm:px-6 sm:py-4">
           <div className="flex items-start gap-3 min-w-0">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-400/55 bg-amber-500/15 text-amber-300">
               <Coins className="h-5 w-5" />
@@ -174,11 +174,11 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
             <div className="min-w-0">
               <h2
                 id="coins-modal-title"
-                className="font-serif text-xl font-bold tracking-wide text-[#f6e8d2] sm:text-2xl"
+                className="font-serif text-xl font-bold tracking-wide text-[var(--color-text)] sm:text-2xl"
               >
                 Монеты
               </h2>
-              <p className="mt-0.5 text-xs text-[#c7b08e]">
+              <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
                 Покупка жёлтых монет (coins) для магазина скинов и обмена на кредиты
               </p>
             </div>
@@ -188,24 +188,24 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
             onClick={onClose}
             aria-label="Закрыть окно монет"
             data-testid="coins-modal-close-btn"
-            className="rounded-lg border border-[#4a311e] bg-[#26180f] p-1.5 text-[#c8b291] transition hover:border-amber-400/70 hover:text-[#f4e7d3] cursor-pointer"
+            className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-1.5 text-[var(--color-text-secondary)] transition hover:border-amber-400/70 hover:text-[var(--color-text)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 space-y-4">
+        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 space-y-4 theme-scrollbar">
           {/* Current Coins Balance */}
           <div
-            className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/45 bg-amber-950/25 px-4 py-3"
+            className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/45 bg-amber-950/20 px-4 py-3"
             data-testid="coins-modal-balance-card"
           >
             <div className="min-w-0">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-200/85">
                 Текущий баланс монет
               </div>
-              <div className="mt-0.5 text-[11px] text-[#cbb697]">
+              <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">
                 Скины доски, шашек, заров и пакеты обмена на кредиты
               </div>
             </div>
@@ -241,12 +241,12 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
           {activeOrder && activeOrder.status !== 'cancelled' && (
             <section
               data-testid="coins-active-order-panel"
-              className="rounded-2xl border border-amber-400/60 bg-[#1a110b] p-4 space-y-3"
+              className="rounded-2xl border border-amber-400/60 bg-[var(--color-surface-elevated)] p-4 space-y-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold text-[#f6e8d2]">
+                    <span className="text-sm font-bold text-[var(--color-text)]">
                       Заказ #{activeOrder.orderId.slice(-6)}
                     </span>
                     <span
@@ -257,7 +257,7 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
                       {getOrderStatusMeta(activeOrder.status).label}
                     </span>
                   </div>
-                  <div className="mt-0.5 text-xs text-[#cbb697]">
+                  <div className="mt-0.5 text-xs text-[var(--color-text-secondary)]">
                     Пакет «{activeOrder.packLabel}» ·{' '}
                     <span className="font-mono font-bold text-amber-200">
                       +{formatShopCoins(activeOrder.coinsAmount)}
@@ -268,18 +268,18 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectActiveOrder(null)}
-                  className="text-xs text-[#b49d7d] hover:text-[#f6e8d2] cursor-pointer"
+                  className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer"
                 >
                   Скрыть
                 </button>
               </div>
 
               {activeOrder.tonAddress && activeOrder.tonMemo && (
-                <div className="space-y-2 rounded-xl border border-[#4a311e] bg-[#120b07] p-3 text-xs">
+                <div className="space-y-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 text-xs">
                   <div className="space-y-1">
-                    <div className="text-[11px] text-[#a99375]">Адрес USDT (TON)</div>
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-[#3a2618] bg-[#1b120b] px-2.5 py-1.5">
-                      <span className="font-mono text-[11px] text-[#f3e5ce] break-all">
+                    <div className="text-[11px] text-[var(--color-text-muted)]">Адрес USDT (TON)</div>
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-2.5 py-1.5">
+                      <span className="font-mono text-[11px] text-[var(--color-text)] break-all">
                         {activeOrder.tonAddress}
                       </span>
                       <button
@@ -287,7 +287,7 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
                         onClick={() =>
                           void handleCopy(activeOrder.tonAddress!, 'address')
                         }
-                        className="shrink-0 rounded-md border border-[#5a3d24] bg-[#2a1b12] p-1 text-amber-200 hover:bg-[#3a2618] cursor-pointer"
+                        className="shrink-0 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-1 text-amber-200 hover:bg-[var(--color-surface-hover)] cursor-pointer"
                         aria-label="Скопировать адрес TON"
                       >
                         {copiedField === 'address' ? (
@@ -300,10 +300,10 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
                   </div>
 
                   <div className="space-y-1">
-                    <div className="text-[11px] text-[#a99375]">
+                    <div className="text-[11px] text-[var(--color-text-muted)]">
                       Обязательный комментарий (memo)
                     </div>
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-[#1b120b] px-2.5 py-1.5">
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-[var(--color-surface)] px-2.5 py-1.5">
                       <span
                         className="font-mono text-xs font-bold text-amber-200"
                         data-testid="coins-order-memo"
@@ -315,7 +315,7 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
                         onClick={() =>
                           void handleCopy(activeOrder.tonMemo!, 'memo')
                         }
-                        className="shrink-0 rounded-md border border-[#5a3d24] bg-[#2a1b12] p-1 text-amber-200 hover:bg-[#3a2618] cursor-pointer"
+                        className="shrink-0 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-1 text-amber-200 hover:bg-[var(--color-surface-hover)] cursor-pointer"
                         aria-label="Скопировать memo"
                       >
                         {copiedField === 'memo' ? (
@@ -342,14 +342,14 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
                       value={txHashInput}
                       onChange={(e) => setTxHashInput(e.target.value)}
                       placeholder="Хэш транзакции (необязательно)"
-                      className="min-w-[180px] flex-1 rounded-lg border border-[#4a311e] bg-[#1a110b] px-2.5 py-1.5 text-[11px] text-[#f3e5ce] placeholder:text-[#826b50] focus:border-amber-400/60 focus:outline-none"
+                      className="min-w-[180px] flex-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1.5 text-[11px] text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:border-amber-400/60 focus:outline-none"
                     />
                   </div>
                 </div>
               )}
 
               {activeOrder.statusMessage && (
-                <p className="text-[11px] leading-snug text-[#d6c2a5]">
+                <p className="text-[11px] leading-snug text-[var(--color-text-secondary)]">
                   {activeOrder.statusMessage}
                 </p>
               )}
@@ -394,7 +394,7 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
                     disabled={busy}
                     onClick={() => onCancelOrder(activeOrder.orderId)}
                     data-testid="coins-order-cancel-btn"
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#4a311e] bg-[#21150e] px-3 py-2 text-xs font-semibold text-[#c7b08e] hover:text-rose-200 hover:border-rose-500/45 disabled:opacity-55 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 py-2 text-xs font-semibold text-[var(--color-text-secondary)] hover:text-rose-200 hover:border-rose-500/45 disabled:opacity-55 cursor-pointer"
                   >
                     <XCircle className="h-3.5 w-3.5" />
                     <span>Отменить</span>
@@ -406,7 +406,7 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
 
           {/* Step 1: Payment Method Selector (Adapter Registry) */}
           <section className="space-y-2">
-            <div className="text-xs font-semibold uppercase tracking-wider text-[#b99f7d]">
+            <div className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
               1. Способ оплаты
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -425,19 +425,19 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
                       'relative flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition cursor-pointer',
                       active
                         ? stub
-                          ? 'border-[#8f7458] bg-[#251a12]'
-                          : 'border-amber-400/80 bg-amber-950/35'
-                        : 'border-[#4a311e] bg-[#160f0a] hover:border-[#6e4c2e]',
+                          ? 'border-[var(--color-border-strong)] bg-[var(--color-surface-active)]'
+                          : 'border-amber-400/80 bg-[var(--color-surface-active)]'
+                        : 'border-[var(--color-border)] bg-[var(--color-surface-subtle)] hover:border-[var(--color-border-strong)]',
                     ].join(' ')}
                   >
                     <div className="flex w-full items-center justify-between gap-2">
                       <span
                         className={`inline-flex items-center gap-1.5 text-xs font-bold ${
                           stub
-                            ? 'text-[#c9b79e]'
+                            ? 'text-[var(--color-text-secondary)]'
                             : active
                             ? 'text-amber-200'
-                            : 'text-[#f3e5ce]'
+                            : 'text-[var(--color-text)]'
                         }`}
                       >
                         <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -449,7 +449,7 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
                         </span>
                       )}
                     </div>
-                    <span className="text-[10px] leading-snug text-[#a99375]">
+                    <span className="text-[10px] leading-snug text-[var(--color-text-muted)]">
                       {stub
                         ? 'В разработке'
                         : adapter.id === 'telegram_stars'
@@ -466,18 +466,18 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
             {isComingSoon ? (
               <div
                 data-testid="coins-bank-stub-banner"
-                className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-950/25 px-3.5 py-3 text-xs text-amber-100"
+                className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-[var(--color-surface-subtle)] px-3.5 py-3 text-xs text-amber-100"
               >
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
                 <div className="space-y-0.5">
                   <div className="font-bold">Банковский перевод — скоро (в разработке)</div>
-                  <p className="text-[11px] leading-snug text-[#dfd0b8]">
+                  <p className="text-[11px] leading-snug text-[var(--color-text-secondary)]">
                     Реальный банковский эквайринг (карты, SEPA, перевод) будет подключён позже. Сейчас этот способ работает как заглушка: списание средств и начисление монет не выполняются.
                   </p>
                 </div>
               </div>
             ) : availability.reason ? (
-              <div className="flex items-start gap-2 rounded-xl border border-[#4a311e] bg-[#160f0a] px-3 py-2 text-[11px] text-[#c7b08e]">
+              <div className="flex items-start gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-[11px] text-[var(--color-text-muted)]">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
                 <span>{availability.reason}</span>
               </div>
@@ -486,7 +486,7 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
 
           {/* Step 2: Coin Purchase Packages */}
           <section className="space-y-2">
-            <div className="text-xs font-semibold uppercase tracking-wider text-[#b99f7d]">
+            <div className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
               2. Пакеты жёлтых монет (coins)
             </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
@@ -500,15 +500,15 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
                     className={[
                       'flex flex-col justify-between gap-3 rounded-xl border p-3.5 transition',
                       pack.badge === 'best'
-                        ? 'border-amber-400/75 bg-gradient-to-b from-amber-950/45 to-[#160e09]'
+                        ? 'border-amber-400/75 bg-gradient-to-b from-amber-500/15 to-[var(--color-surface-subtle)]'
                         : pack.badge === 'popular'
-                        ? 'border-[#d4a359]/65 bg-gradient-to-b from-[#332013] to-[#160e09]'
-                        : 'border-[#4a311e] bg-[#1a110b]',
+                        ? 'border-[var(--color-accent-border)] bg-gradient-to-b from-[var(--color-accent-soft)] to-[var(--color-surface-subtle)]'
+                        : 'border-[var(--color-border)] bg-[var(--color-surface-elevated)]',
                     ].join(' ')}
                   >
                     <div className="space-y-1.5">
                       <div className="flex min-h-[20px] items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-[#e6d3b3]">
+                        <span className="text-xs font-semibold text-[var(--color-text-secondary)]">
                           {pack.label}
                         </span>
                         {pack.badge && (
@@ -516,7 +516,7 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
                             className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ${
                               pack.badge === 'best'
                                 ? 'bg-amber-500/25 text-amber-100'
-                                : 'bg-[#d4a359]/25 text-[#f8d78e]'
+                                : 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
                             }`}
                           >
                             <Sparkles className="h-2.5 w-2.5" />
@@ -528,7 +528,7 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
                       <div className="font-mono text-xl font-bold text-amber-200 tabular-nums">
                         +{formatShopCoins(pack.coins)}
                       </div>
-                      <div className="text-[11px] text-[#a99375]">
+                      <div className="text-[11px] text-[var(--color-text-muted)]">
                         На баланс магазина
                       </div>
                     </div>
@@ -542,7 +542,7 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
                       data-testid={`coins-buy-btn-${pack.id}`}
                       className={`w-full rounded-xl border px-3 py-2 text-xs font-bold transition ${
                         isComingSoon || !availability.available
-                          ? 'border-[#4a311e] bg-[#21150e] text-[#9b8466] cursor-not-allowed'
+                          ? 'border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-text-dim)] cursor-not-allowed'
                           : 'border-amber-400/75 bg-gradient-to-b from-amber-500 to-amber-700 text-[#1a1008] shadow hover:brightness-105 disabled:opacity-55 cursor-pointer'
                       }`}
                     >
@@ -560,8 +560,8 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
 
           {/* Compact Orders History */}
           {orders.length > 0 && (
-            <section className="space-y-2 border-t border-[#342215] pt-3">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#c7b08e]">
+            <section className="space-y-2 border-t border-[var(--color-border-subtle)] pt-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--color-text-secondary)]">
                 <Clock className="h-3.5 w-3.5 text-amber-300" />
                 <span>Последние заказы монет</span>
               </div>
@@ -573,16 +573,16 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
                       key={ord.orderId}
                       type="button"
                       onClick={() => onSelectActiveOrder(ord)}
-                      className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#3e2919] bg-[#160f0a] px-3 py-2 text-left text-xs hover:border-[#6e4c2e] cursor-pointer"
+                      className="flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-left text-xs hover:border-[var(--color-border-strong)] cursor-pointer"
                     >
                       <div className="min-w-0 truncate">
-                        <span className="font-mono text-[#e6d3b3]">
+                        <span className="font-mono text-[var(--color-text-secondary)]">
                           #{ord.orderId.slice(-6)}
                         </span>{' '}
                         <span className="text-amber-200 font-semibold">
                           +{formatShopCoins(ord.coinsAmount)}
                         </span>{' '}
-                        <span className="text-[#9b8466]">
+                        <span className="text-[var(--color-text-dim)]">
                           · {ord.priceAmount} {ord.priceCurrency}
                         </span>
                       </div>
@@ -598,7 +598,7 @@ export const CoinsModal: React.FC<CoinsModalProps> = ({
             </section>
           )}
 
-          <p className="text-[10px] leading-snug text-[#9b8466]">
+          <p className="text-[10px] leading-snug text-[var(--color-text-dim)]">
             {transport === 'firebase'
               ? 'Облачный режим: заявки создаются со статусом ожидания и начисляют монеты только после подтверждения сервером (TON API / Telegram Bot API) или администратором.'
               : 'Локальный режим превью: доступно демо-подтверждение заказа для проверки атомарного начисления монет и защиты от повторного списания.'}

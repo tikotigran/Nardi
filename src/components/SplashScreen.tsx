@@ -29,7 +29,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ visible }) => {
       aria-busy={visible}
       aria-label="Загрузка игры Нарды"
       data-testid="splash-screen"
-      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#140f0b] wood-table-bg px-6 pt-[max(env(safe-area-inset-top,0px),var(--app-safe-top,0px))] pb-[max(env(safe-area-inset-bottom,0px),var(--app-safe-bottom,0px))] transition-opacity duration-[250ms] ease-out ${
+      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[var(--color-bg)] wood-table-bg px-6 pt-[max(env(safe-area-inset-top,0px),var(--app-safe-top,0px))] pb-[max(env(safe-area-inset-bottom,0px),var(--app-safe-bottom,0px))] transition-opacity duration-[250ms] ease-out ${
         visible ? 'opacity-100' : 'opacity-0 pointer-events-none'
       }`}
     >
@@ -46,12 +46,12 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ visible }) => {
             width="52"
             height="52"
             rx="11"
-            fill="#29180e"
-            stroke="#d4a359"
+            fill="var(--color-surface-elevated)"
+            stroke="var(--color-accent)"
             strokeWidth="2"
           />
-          <polygon points="12,10 22,10 17,32" fill="#9c4828" />
-          <polygon points="34,46 44,46 39,24" fill="#d4a359" />
+          <polygon points="12,10 22,10 17,32" fill="var(--color-accent-deep)" />
+          <polygon points="34,46 44,46 39,24" fill="var(--color-accent)" />
           <circle
             cx="28"
             cy="20"
@@ -70,18 +70,18 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ visible }) => {
           />
         </svg>
 
-        <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-[0.2em] text-[#faf2e4] pl-[0.2em]">
+        <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-[0.2em] text-[var(--color-text)] pl-[0.2em]">
           НАРДЫ
         </h1>
 
         <div
-          className="mt-1 h-[3px] w-40 sm:w-44 overflow-hidden rounded-full border border-[#4a311e]/70 bg-[#24170f]"
+          className="mt-1 h-[3px] w-40 sm:w-44 overflow-hidden rounded-full border border-[var(--color-border)] bg-[var(--color-surface-subtle)]"
           aria-hidden="true"
         >
-          <div className="h-full w-2/5 rounded-full bg-gradient-to-r from-[#b9853b] via-[#f5d080] to-[#b9853b] animate-splash-bar" />
+          <div className="h-full w-2/5 rounded-full bg-gradient-to-r from-[var(--color-accent-deep)] via-[var(--color-accent-hover)] to-[var(--color-accent-deep)] animate-splash-bar" />
         </div>
 
-        <p className="text-xs font-medium tracking-wider text-[#bfa98a]">
+        <p className="text-xs font-medium tracking-wider text-[var(--color-text-muted)]">
           Загрузка…
         </p>
       </div>

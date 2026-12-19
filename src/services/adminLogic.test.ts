@@ -108,7 +108,7 @@ test('computePlatformKpis aggregates rake windows, turnover, wallet totals, and 
   ];
 
   const wallets: WalletDoc[] = [
-    { uid: 'u1', balance: 1200, frozen: 100, lastRoomCode: null, lastTxId: null, lastAction: 'init' },
+    { uid: 'u1', balance: 1200, frozen: 100, shopCoinsBalance: 250, lastRoomCode: null, lastTxId: null, lastAction: 'init' },
     { uid: 'u2', balance: 800, frozen: 50, lastRoomCode: null, lastTxId: null, lastAction: 'init' },
   ];
 
@@ -134,6 +134,7 @@ test('computePlatformKpis aggregates rake windows, turnover, wallet totals, and 
   assert.equal(kpis.totalPlayerAvailable, 2000);
   assert.equal(kpis.totalPlayerFrozen, 150);
   assert.equal(kpis.totalSystemCoins, 2150);
+  assert.equal(kpis.totalSystemShopCoins, 250);
   assert.equal(kpis.waitingTablesCount, 1);
   assert.equal(kpis.activePlayingTablesCount, 1);
   assert.equal(kpis.activePlayersCount, 3);
@@ -173,7 +174,7 @@ test('filterAndSortAdminPlayers searches by name/email/uid/country and sorts cor
   ];
   const walletMap: Record<string, WalletDoc> = {
     u1: { uid: 'u1', balance: 1500, frozen: 0, lastRoomCode: null, lastTxId: null, lastAction: 'init' },
-    u2: { uid: 'u2', balance: 500, frozen: 1200, lastRoomCode: null, lastTxId: null, lastAction: 'init' },
+    u2: { uid: 'u2', balance: 500, frozen: 1200, shopCoinsBalance: 40, lastRoomCode: null, lastTxId: null, lastAction: 'init' },
   };
 
   assert.deepEqual(
@@ -182,6 +183,10 @@ test('filterAndSortAdminPlayers searches by name/email/uid/country and sorts cor
   );
   assert.deepEqual(
     filterAndSortAdminPlayers(players, walletMap, '', 'totalBalance').map((p) => p.uid),
+    ['u2', 'u1']
+  );
+  assert.deepEqual(
+    filterAndSortAdminPlayers(players, walletMap, '', 'shopCoins').map((p) => p.uid),
     ['u2', 'u1']
   );
   assert.deepEqual(

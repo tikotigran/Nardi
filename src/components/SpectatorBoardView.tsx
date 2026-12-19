@@ -64,13 +64,13 @@ function getRoomStatusBadge(status: FirestoreRoomDoc['status']): {
 } {
   switch (status) {
     case 'waiting':
-      return { label: 'Ожидание игрока', colorClass: 'text-[#e5b869]' };
+      return { label: 'Ожидание игрока', colorClass: 'text-[var(--color-accent)]' };
     case 'playing':
       return { label: 'Матч в прямом эфире', colorClass: 'text-[#86efac]' };
     case 'round_over':
       return { label: 'Пауза между раундами', colorClass: 'text-[#93c5fd]' };
     case 'match_over':
-      return { label: 'Матч завершён', colorClass: 'text-[#d8c7ae]' };
+      return { label: 'Матч завершён', colorClass: 'text-[var(--color-text-secondary)]' };
     case 'abandoned':
       return { label: 'Стол закрыт', colorClass: 'text-[#f87171]' };
     case 'cancelled':
@@ -310,8 +310,8 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
         data-testid={`spectator-player-${info.side}`}
         className={`rounded-xl border p-3 transition-colors ${
           info.isOnClock || info.isActiveTurn
-            ? 'border-[#d4a359] bg-[#24170e]'
-            : 'border-[#4a311e] bg-[#1a110b]'
+            ? 'border-[var(--color-accent)] bg-[var(--color-surface-elevated)]'
+            : 'border-[var(--color-border)] bg-[var(--color-surface)]'
         }`}
       >
         <div className="flex items-start justify-between gap-2.5">
@@ -330,13 +330,13 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                       : 'bg-[#1a1310] border border-[#725b4c]'
                   }`}
                 />
-                <span className="font-semibold text-sm text-[#faf2e4] truncate">
+                <span className="font-semibold text-sm text-[var(--color-text)] truncate">
                   {info.isJoined ? info.player.name : t('sideWaitOpp')}
                 </span>
               </div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[#bfa98a]">
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[var(--color-text-muted)]">
                 <span>{sideLabel}</span>
-                <span className="font-mono-tabular text-[#e5b869] font-semibold">
+                <span className="font-mono-tabular text-[var(--color-accent)] font-semibold">
                   ★ {info.player.rating}
                 </span>
                 {(info.isOnClock || info.isActiveTurn) && (
@@ -349,29 +349,29 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
           </div>
 
           <div className="text-right shrink-0">
-            <div className="text-[10px] uppercase tracking-wider text-[#9c8467]">
+            <div className="text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">
               Счёт
             </div>
             <div
-              className="font-mono-tabular text-lg font-bold text-[#faf2e4] leading-tight"
+              className="font-mono-tabular text-lg font-bold text-[var(--color-text)] leading-tight"
               data-testid={`spectator-score-${info.side}`}
             >
               {info.score}
-              <span className="text-xs font-normal text-[#8d7458]">
+              <span className="text-xs font-normal text-[var(--color-text-dim)]">
                 /{telemetry?.targetScore ?? 1}
               </span>
             </div>
           </div>
         </div>
 
-        <div className="mt-2.5 pt-2.5 border-t border-[#342215] grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
-          <div className="flex items-center justify-between gap-1 text-[#bfa98a]">
+        <div className="mt-2.5 pt-2.5 border-t border-[var(--color-border-subtle)] grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+          <div className="flex items-center justify-between gap-1 text-[var(--color-text-muted)]">
             <span className="inline-flex items-center gap-1 truncate">
-              <Wallet className="w-3 h-3 text-[#d4a359] shrink-0" />
+              <Wallet className="w-3 h-3 text-[var(--color-accent)] shrink-0" />
               <span>Баланс:</span>
             </span>
             <span
-              className="font-mono-tabular font-semibold text-[#faf2e4] whitespace-nowrap"
+              className="font-mono-tabular font-semibold text-[var(--color-text)] whitespace-nowrap"
               data-testid={`spectator-balance-${info.side}`}
             >
               {info.availableBalance !== null
@@ -380,33 +380,33 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center justify-between gap-1 text-[#bfa98a]">
+          <div className="flex items-center justify-between gap-1 text-[var(--color-text-muted)]">
             <span>В ставках:</span>
-            <span className="font-mono-tabular font-semibold text-[#e5b869] whitespace-nowrap">
+            <span className="font-mono-tabular font-semibold text-[var(--color-accent)] whitespace-nowrap">
               {info.frozenBalance !== null
                 ? formatCoins(info.frozenBalance)
                 : '—'}
             </span>
           </div>
 
-          <div className="flex items-center justify-between gap-1 text-[#bfa98a]">
+          <div className="flex items-center justify-between gap-1 text-[var(--color-text-muted)]">
             <span>Сброшено:</span>
-            <span className="font-mono-tabular font-semibold text-[#dfd1bc]">
+            <span className="font-mono-tabular font-semibold text-[var(--color-text-secondary)]">
               {info.borneOff}/15
             </span>
           </div>
 
-          <div className="flex items-center justify-between gap-1 text-[#bfa98a]">
+          <div className="flex items-center justify-between gap-1 text-[var(--color-text-muted)]">
             <span>Очки до дома:</span>
-            <span className="font-mono-tabular font-semibold text-[#dfd1bc]">
+            <span className="font-mono-tabular font-semibold text-[var(--color-text-secondary)]">
               {info.pipCount}
             </span>
           </div>
         </div>
 
-        <div className="mt-2 pt-2 border-t border-[#2d1d12] flex items-center justify-between gap-2 text-[11px]">
-          <span className="inline-flex items-center gap-1 text-[#bfa98a]">
-            <Clock className="w-3 h-3 text-[#d4a359]" />
+        <div className="mt-2 pt-2 border-t border-[var(--color-border-subtle)] flex items-center justify-between gap-2 text-[11px]">
+          <span className="inline-flex items-center gap-1 text-[var(--color-text-muted)]">
+            <Clock className="w-3 h-3 text-[var(--color-accent)]" />
             <span>
               {info.isOnClock
                 ? showInReserve
@@ -425,7 +425,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                     : (turnLeft ?? 45) <= 10
                     ? 'text-[#fbbf24]'
                     : 'text-[#86efac]'
-                  : 'text-[#7c644c]'
+                  : 'text-[var(--color-text-dim)]'
               }`}
             >
               {info.isOnClock && turnLeft !== null ? `${turnLeft}с` : '—'}
@@ -436,7 +436,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                 className={`text-[11px] ${
                   showInReserve
                     ? 'text-[#f87171] font-bold'
-                    : 'text-[#bfa98a]'
+                    : 'text-[var(--color-text-muted)]'
                 }`}
               >
                 резерв {reserveLeft}с
@@ -452,21 +452,21 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#120b07] text-[#f4ead8] flex flex-col overflow-y-auto lg:overflow-hidden"
+      className="fixed inset-0 z-50 bg-[var(--color-bg)] text-[var(--color-text)] flex flex-col overflow-y-auto lg:overflow-hidden"
       data-testid="spectator-board-view"
     >
       {/* Top Administrator Spectator Bar */}
-      <header className="shrink-0 border-b border-[#4a311e] bg-[#1a110b] px-3 sm:px-5 py-2.5">
+      <header className="shrink-0 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 sm:px-5 py-2.5">
         <div className="max-w-[1320px] mx-auto flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-3 min-w-0">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#d4a359]/60 bg-[#2a1b10] text-[#f3d193] font-semibold text-xs whitespace-nowrap">
-              <Eye className="w-4 h-4 text-[#e5b869] shrink-0" />
-              <ShieldCheck className="w-4 h-4 text-[#e5b869] shrink-0" />
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-semibold text-xs whitespace-nowrap">
+              <Eye className="w-4 h-4 shrink-0" />
+              <ShieldCheck className="w-4 h-4 shrink-0" />
               <span>{t('spectatorModeBadge')}</span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#bfa98a] min-w-0">
-              <span className="font-mono-tabular font-bold text-[#faf2e4]">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-muted)] min-w-0">
+              <span className="font-mono-tabular font-bold text-[var(--color-text)]">
                 {t('lobbyTableCode', { code: roomCode })}
               </span>
               {room && (
@@ -499,7 +499,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {/* Perspective Switch */}
             <div
-              className="inline-flex items-center p-0.5 rounded-lg bg-[#120b07] border border-[#3d2818]"
+              className="inline-flex items-center p-0.5 rounded-lg bg-[var(--color-surface-subtle)] border border-[var(--color-border-subtle)]"
               role="group"
               aria-label={t('setupColorSide')}
             >
@@ -509,8 +509,8 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                 data-testid="spectator-perspective-white"
                 className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   perspectiveSide === 'white'
-                    ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                    : 'text-[#bfa98a] hover:text-[#faf2e4] border border-transparent'
+                    ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                 }`}
               >
                 {t('spectatorViewWhite')}
@@ -521,8 +521,8 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                 data-testid="spectator-perspective-black"
                 className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   perspectiveSide === 'black'
-                    ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                    : 'text-[#bfa98a] hover:text-[#faf2e4] border border-transparent'
+                    ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                 }`}
               >
                 {t('spectatorViewBlack')}
@@ -533,7 +533,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
               type="button"
               onClick={onBackToAdmin}
               data-testid="spectator-back-btn"
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[#5a3b22] bg-[#2a1b10] hover:bg-[#382416] text-xs font-semibold text-[#faf2e4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>{t('spectatorBackAdmin')}</span>
@@ -545,20 +545,20 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
       {/* Main Content */}
       <main className="flex-1 min-h-0 max-w-[1320px] w-full mx-auto p-3 sm:p-4 flex flex-col lg:flex-row gap-3.5">
         {/* Left Telemetry & Feed Sidebar */}
-        <aside className="w-full lg:w-[360px] shrink-0 flex flex-col gap-3 lg:min-h-0 lg:overflow-y-auto pr-0.5">
+        <aside className="w-full lg:w-[360px] shrink-0 flex flex-col gap-3 lg:min-h-0 lg:overflow-y-auto theme-scrollbar pr-0.5">
           {telemetry && (
             <>
               {/* Economy Summary */}
               <section
-                className="rounded-xl border border-[#4a311e] bg-[#1a110b] p-3"
+                className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3"
                 data-testid="spectator-economy-panel"
               >
-                <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#342215]">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#d4a359]">
+                <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[var(--color-border-subtle)]">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-accent)]">
                     <Coins className="w-3.5 h-3.5" />
                     <span>{t('spectatorEconomyTitle')}</span>
                   </span>
-                  <span className="text-[11px] font-mono-tabular text-[#bfa98a]">
+                  <span className="text-[11px] font-mono-tabular text-[var(--color-text-muted)]">
                     {telemetry.turnDurationSec}s
                     {telemetry.stake > 0 ? ' + 90s' : ''}
                   </span>
@@ -566,26 +566,26 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
 
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div>
-                    <div className="text-[10px] uppercase tracking-wider text-[#9c8467]">
+                    <div className="text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">
                       Ставка
                     </div>
-                    <div className="font-mono-tabular font-bold text-[#faf2e4]">
+                    <div className="font-mono-tabular font-bold text-[var(--color-text)]">
                       {telemetry.stake > 0
                         ? formatCoins(telemetry.stake)
                         : 'Бесплатный'}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] uppercase tracking-wider text-[#9c8467]">
+                    <div className="text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">
                       Общий банк
                     </div>
-                    <div className="font-mono-tabular font-bold text-[#e5b869]">
+                    <div className="font-mono-tabular font-bold text-[var(--color-accent)]">
                       {telemetry.stake > 0 ? formatCoins(telemetry.pot) : '0 🪙'}
                     </div>
                   </div>
                   {PLATFORM_FEE_ENABLED && (
                     <div>
-                      <div className="text-[10px] uppercase tracking-wider text-[#9c8467]">
+                      <div className="text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">
                         Комиссия ({telemetry.rakePercent}%)
                       </div>
                       <div className="font-mono-tabular font-bold text-[#86efac]">
@@ -596,10 +596,10 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                     </div>
                   )}
                   <div>
-                    <div className="text-[10px] uppercase tracking-wider text-[#9c8467]">
+                    <div className="text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">
                       Выплата победителю
                     </div>
-                    <div className="font-mono-tabular font-bold text-[#faf2e4]">
+                    <div className="font-mono-tabular font-bold text-[var(--color-text)]">
                       {telemetry.stake > 0
                         ? formatCoins(telemetry.winAmount)
                         : 'Без ставки'}
@@ -642,39 +642,39 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
 
           {isAdmin === true && room && room.status === 'playing' && (room.stake ?? 0) > 0 && (
             <div
-              className="rounded-xl border border-[#4a311e] bg-[#160f0a] px-3 py-2.5 flex items-center gap-2 text-xs text-[#bfa98a]"
+              className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2.5 flex items-center gap-2 text-xs text-[var(--color-text-muted)]"
               data-testid="spectator-dice-locked-notice"
             >
-              <Lock className="w-3.5 h-3.5 text-[#d4a359] shrink-0" />
+              <Lock className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
               <span>Платный стол — управление зарами заблокировано</span>
             </div>
           )}
 
           {/* Live Move Feed */}
           <section
-            className="rounded-xl border border-[#4a311e] bg-[#1a110b] p-3 flex-1 min-h-[160px] flex flex-col overflow-hidden"
+            className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 flex-1 min-h-[160px] flex flex-col overflow-hidden"
             data-testid="spectator-move-feed"
           >
-            <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#342215] shrink-0">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#faf2e4]">
-                <History className="w-3.5 h-3.5 text-[#d4a359]" />
+            <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[var(--color-border-subtle)] shrink-0">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-text)]">
+                <History className="w-3.5 h-3.5 text-[var(--color-accent)]" />
                 <span>{t('spectatorFeedTitle')}</span>
               </span>
-              <span className="font-mono-tabular text-[11px] text-[#8d7458]">
+              <span className="font-mono-tabular text-[11px] text-[var(--color-text-dim)]">
                 {feed.length}
               </span>
             </div>
 
             {feed.length === 0 ? (
-              <div className="flex-1 flex items-center justify-center text-xs text-[#8d7458] py-4">
+              <div className="flex-1 flex items-center justify-center text-xs text-[var(--color-text-dim)] py-4">
                 {t('spectatorFeedEmpty')}
               </div>
             ) : (
-              <ul className="flex-1 overflow-y-auto space-y-1.5 pr-1 text-xs">
+              <ul className="flex-1 overflow-y-auto theme-scrollbar space-y-1.5 pr-1 text-xs">
                 {feed.map((ev) => (
                   <li
                     key={ev.id}
-                    className="flex items-baseline justify-between gap-2 py-1 border-b border-[#271910] last:border-b-0"
+                    className="flex items-baseline justify-between gap-2 py-1 border-b border-[var(--color-border-subtle)] last:border-b-0"
                   >
                     <span
                       className={
@@ -683,13 +683,13 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
                           : ev.kind === 'no_moves'
                           ? 'text-[#fca5a5]'
                           : ev.kind === 'roll'
-                          ? 'text-[#e5b869]'
-                          : 'text-[#e8dac3]'
+                          ? 'text-[var(--color-accent)]'
+                          : 'text-[var(--color-text-secondary)]'
                       }
                     >
                       {ev.text}
                     </span>
-                    <span className="font-mono-tabular text-[10px] text-[#7c644c] shrink-0">
+                    <span className="font-mono-tabular text-[10px] text-[var(--color-text-dim)] shrink-0">
                       {formatEventTime(ev.timestampMs, intlLocale)}
                     </span>
                   </li>
@@ -709,12 +709,12 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
           )}
 
           {roomDeleted && (
-            <div className="w-full max-w-[820px] rounded-xl border border-[#6b4827] bg-[#24180d] px-4 py-2.5 text-xs text-[#f3d193] flex items-center justify-between gap-3 shrink-0">
+            <div className="w-full max-w-[820px] rounded-xl border border-amber-500/45 bg-[var(--color-surface-elevated)] px-4 py-2.5 text-xs text-amber-200 flex items-center justify-between gap-3 shrink-0">
               <span>Стол больше не существует в базе (отменён или удалён).</span>
               <button
                 type="button"
                 onClick={onBackToAdmin}
-                className="underline font-semibold text-[#faf2e4] hover:text-[#e5b869] whitespace-nowrap cursor-pointer"
+                className="underline font-semibold text-[var(--color-text)] hover:text-[var(--color-accent)] whitespace-nowrap cursor-pointer"
               >
                 Закрыть просмотр
               </button>
@@ -740,16 +740,16 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
 
               {/* Read-Only Spectator Status Footer */}
               <div
-                className="w-full max-w-[820px] shrink-0 rounded-xl border border-[var(--app-panel-border,#49301d)] bg-[var(--app-panel-bg,#1b120c)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                className="w-full max-w-[820px] shrink-0 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                 data-testid="spectator-status-bar"
               >
-                <div className="flex items-center gap-2 min-w-0 text-[#dfd1bc]">
-                  <Dices className="w-4 h-4 text-[#d4a359] shrink-0" />
+                <div className="flex items-center gap-2 min-w-0 text-[var(--color-text-secondary)]">
+                  <Dices className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
                   <span className="font-medium truncate">
                     {formatReadOnlyTurnStatus(room)}
                   </span>
                 </div>
-                <span className="text-[11px] text-[#9c8467] whitespace-nowrap">
+                <span className="text-[11px] text-[var(--color-text-dim)] whitespace-nowrap">
                   {isAdmin && room.status === 'playing' && (room.stake ?? 0) <= 0
                     ? t('adminDiceTitle')
                     : t('spectatorReadOnlyNotice')}
@@ -757,7 +757,7 @@ export const SpectatorBoardView: React.FC<SpectatorBoardViewProps> = ({
               </div>
             </>
           ) : (
-            <div className="flex-1 w-full max-w-[820px] rounded-2xl border border-[#4a311e] bg-[#1a110b] flex items-center justify-center p-8 text-sm text-[#bfa98a]">
+            <div className="flex-1 w-full max-w-[820px] rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] flex items-center justify-center p-8 text-sm text-[var(--color-text-muted)]">
               Подключение к трансляции стола {roomCode}…
             </div>
           )}

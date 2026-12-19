@@ -7,10 +7,10 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
+import { formatCredits } from '../game/skinShop';
 import {
   DAILY_BONUS_REWARDS,
   DailyBonusStatus,
-  formatCoins,
   formatCountdownMs,
 } from '../services/walletLogic';
 
@@ -44,31 +44,31 @@ export const DailyBonusModal: React.FC<DailyBonusModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-lg rounded-2xl border border-[#8e6334]/60 bg-gradient-to-b from-[#2b1a10] via-[#1f130c] to-[#160d08] p-5 shadow-2xl sm:p-6"
+        className="relative w-full max-w-lg rounded-2xl border border-[var(--color-border-strong)] bg-gradient-to-b from-[var(--color-surface-elevated)] via-[var(--color-surface)] to-[var(--color-bg-deep)] p-5 shadow-2xl sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <button
           type="button"
           onClick={onClose}
           aria-label="Закрыть окно ежедневного бонуса"
-          className="absolute right-3.5 top-3.5 rounded-lg border border-[#4a311e] bg-[#2a1b12]/90 p-1.5 text-[#c8b291] transition hover:border-[#b98948] hover:text-[#f4e7d3]"
+          className="absolute right-3.5 top-3.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-1.5 text-[var(--color-text-secondary)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-text)] cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
 
         <div className="flex items-start gap-3 pr-8">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#d4a359]/50 bg-[#d4a359]/15 text-[#f0c879]">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]">
             <Gift className="h-5 w-5" />
           </div>
           <div>
             <h2
               id="daily-bonus-modal-title"
-              className="font-serif text-2xl font-bold tracking-wide text-[#f6e8d2]"
+              className="font-serif text-2xl font-bold tracking-wide text-[var(--color-text)]"
             >
               Ежедневный бонус
             </h2>
-            <p className="mt-0.5 text-xs text-[#c7b08e]">
-              Заходите каждый день 7 дней подряд — награды растут до +200 очков!
+            <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+              Заходите 7 дней подряд — получайте до +200 💵 (купюры для ставок, не монеты магазина).
             </p>
           </div>
         </div>
@@ -96,15 +96,15 @@ export const DailyBonusModal: React.FC<DailyBonusModalProps> = ({
                   'relative flex flex-col items-center justify-between rounded-xl border px-1.5 py-2.5 text-center transition',
                   isGrandPrize ? 'col-span-2 sm:col-span-1' : '',
                   isToday
-                    ? 'border-[#f0c879] bg-gradient-to-b from-[#d4a359]/30 to-[#7a4f22]/25 shadow-[0_0_16px_rgba(212,163,89,0.28)]'
+                    ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] shadow-md'
                     : isClaimed
                     ? 'border-emerald-500/40 bg-emerald-950/30'
                     : isNext
-                    ? 'border-[#9c7241]/60 bg-[#2d1d12]/80'
-                    : 'border-[#4a311e] bg-[#1b110b]/80 opacity-85',
+                    ? 'border-[var(--color-border-strong)] bg-[var(--color-surface-active)]/80'
+                    : 'border-[var(--color-border)] bg-[var(--color-surface-subtle)]/80 opacity-85',
                 ].join(' ')}
               >
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-[#c8b291]">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
                   День {day}
                 </span>
 
@@ -114,13 +114,13 @@ export const DailyBonusModal: React.FC<DailyBonusModalProps> = ({
                   ) : isGrandPrize ? (
                     <Trophy
                       className={`h-4 w-4 ${
-                        isToday ? 'text-[#ffe099]' : 'text-[#d4a359]'
+                        isToday ? 'text-[var(--color-accent-hover)]' : 'text-[var(--color-accent)]'
                       }`}
                     />
                   ) : (
                     <Sparkles
                       className={`h-3.5 w-3.5 ${
-                        isToday ? 'text-[#ffe099]' : 'text-[#c99850]'
+                        isToday ? 'text-[var(--color-accent-hover)]' : 'text-[var(--color-accent)]'
                       }`}
                     />
                   )}
@@ -131,8 +131,8 @@ export const DailyBonusModal: React.FC<DailyBonusModalProps> = ({
                     isClaimed
                       ? 'text-emerald-200'
                       : isToday
-                      ? 'text-[#ffebb5]'
-                      : 'text-[#f2e2ca]'
+                      ? 'text-[var(--color-accent)]'
+                      : 'text-[var(--color-text)]'
                   }`}
                 >
                   +{reward}
@@ -142,14 +142,14 @@ export const DailyBonusModal: React.FC<DailyBonusModalProps> = ({
           })}
         </div>
 
-        <div className="mt-4 flex items-center justify-between rounded-xl border border-[#4a311e] bg-[#150d08]/80 px-3.5 py-2.5 text-xs text-[#c7b08e]">
+        <div className="mt-4 flex items-center justify-between rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)]/80 px-3.5 py-2.5 text-xs text-[var(--color-text-secondary)]">
           <span>
             {status.canClaim
               ? `Текущая награда: День ${status.nextStreakDay} из 7`
               : `Серия активна: День ${status.currentStreak} из 7`}
           </span>
-          <span className="font-mono font-semibold text-[#f0c879]">
-            +{formatCoins(status.nextReward)}
+          <span className="font-mono font-semibold text-emerald-300">
+            +{formatCredits(status.nextReward)}
           </span>
         </div>
 
@@ -171,18 +171,18 @@ export const DailyBonusModal: React.FC<DailyBonusModalProps> = ({
               type="button"
               disabled={busy}
               onClick={onClaim}
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#f0c879]/70 bg-gradient-to-b from-[#e0b263] to-[#b87f35] px-4 py-3 text-sm font-bold text-[#1c1008] shadow-lg transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--color-accent-border)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] px-4 py-3 text-sm font-bold text-[var(--color-accent-text)] shadow-lg transition disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
             >
               <Gift className="h-4 w-4" />
               {busy
                 ? 'Начисляем...'
-                : `Забрать +${status.nextReward} 🪙`}
+                : `Забрать +${status.nextReward} 💵`}
             </button>
           ) : (
-            <div className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#4a311e] bg-[#24160e] px-4 py-3 text-xs font-medium text-[#d8c4a5]">
-              <Clock className="h-4 w-4 text-[#d4a359]" />
+            <div className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-4 py-3 text-xs font-medium text-[var(--color-text-secondary)]">
+              <Clock className="h-4 w-4 text-[var(--color-accent)]" />
               <span>Следующий бонус через:</span>
-              <span className="font-mono text-sm font-semibold text-[#f3ce83]">
+              <span className="font-mono text-sm font-semibold text-[var(--color-accent)]">
                 {formatCountdownMs(status.remainingMs)}
               </span>
             </div>
@@ -191,13 +191,13 @@ export const DailyBonusModal: React.FC<DailyBonusModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-[#5a3b24] bg-[#26180f] px-5 py-3 text-sm font-semibold text-[#e6d5bc] transition hover:border-[#b98948] hover:text-white"
+            className="rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] px-5 py-3 text-sm font-semibold text-[var(--color-text)] transition hover:bg-[var(--color-surface-hover)] cursor-pointer"
           >
             Закрыть
           </button>
         </div>
 
-        <p className="mt-3 text-center text-[11px] text-[#9e8769]">
+        <p className="mt-3 text-center text-[11px] text-[var(--color-text-dim)]">
           После 7-го дня цикл начинается заново с Дня 1. При пропуске более 48 часов серия сбрасывается.
         </p>
       </div>

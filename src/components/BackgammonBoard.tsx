@@ -956,10 +956,18 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     const count = borneOff[side];
     const sideLabel = side === 'white' ? t('whiteShort') : t('blackShort');
     const countColor = side === 'white' ? 'text-[#f3ead8]' : 'text-[#c7b192]';
-    const checkerBarClass =
+    const sideOuter =
       side === 'white'
-        ? 'bg-gradient-to-r from-[#f8f2e4] via-[#e2d3b8] to-[#c4b08e] border border-[#9d8763]/60'
-        : 'bg-gradient-to-r from-[#2e2320] via-[#171210] to-[#0c0908] border border-[#4f3d37]/60';
+        ? resolvedTheme.whiteCheckerColor
+        : resolvedTheme.blackCheckerColor;
+    const sideInner =
+      side === 'white'
+        ? resolvedTheme.whiteCheckerInnerColor
+        : resolvedTheme.blackCheckerInnerColor;
+    const checkerBarStyle: React.CSSProperties = {
+      background: `linear-gradient(90deg, ${adjustHexColor(sideOuter, side === 'white' ? 12 : 16)} 0%, ${sideInner} 52%, ${adjustHexColor(sideOuter, -28)} 100%)`,
+      border: `1px solid ${adjustHexColor(sideOuter, side === 'white' ? -42 : 32)}`,
+    };
     const ariaPrefix = side === 'white' ? t('white') : t('black');
 
     const countEl = (
@@ -1003,7 +1011,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           }`}
         >
           {Array.from({ length: count }).map((_, i) => (
-            <div key={i} className={`w-full h-1.5 sm:h-2 rounded-[2px] ${checkerBarClass}`} />
+            <div
+              key={i}
+              style={checkerBarStyle}
+              className="w-full h-1.5 sm:h-2 rounded-[2px]"
+            />
           ))}
         </div>
         {position === 'top' ? labelEl : countEl}
@@ -1019,10 +1031,18 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     const count = borneOff[side];
     const sideLabel = side === 'white' ? t('whiteShort') : t('blackShort');
     const countColor = side === 'white' ? 'text-[#f3ead8]' : 'text-[#c7b192]';
-    const checkerEdgeClass =
+    const sideOuter =
       side === 'white'
-        ? 'bg-gradient-to-b from-[#f8f2e4] via-[#e2d3b8] to-[#c4b08e] border border-[#9d8763]/75'
-        : 'bg-gradient-to-b from-[#3d302b] via-[#1c1513] to-[#0c0908] border border-[#655048]/75';
+        ? resolvedTheme.whiteCheckerColor
+        : resolvedTheme.blackCheckerColor;
+    const sideInner =
+      side === 'white'
+        ? resolvedTheme.whiteCheckerInnerColor
+        : resolvedTheme.blackCheckerInnerColor;
+    const checkerEdgeStyle: React.CSSProperties = {
+      background: `linear-gradient(180deg, ${adjustHexColor(sideOuter, side === 'white' ? 12 : 16)} 0%, ${sideInner} 52%, ${adjustHexColor(sideOuter, -28)} 100%)`,
+      border: `1px solid ${adjustHexColor(sideOuter, side === 'white' ? -42 : 32)}`,
+    };
     const ariaPrefix = side === 'white' ? t('white') : t('black');
 
     return (
@@ -1047,11 +1067,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       >
         <span className="inline-flex items-center gap-1 shrink-0">
           <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              side === 'white'
-                ? 'bg-[#f4ebd9] border border-[#a88e67]'
-                : 'bg-[#1a1310] border border-[#725b4c]'
-            }`}
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{
+              backgroundColor: sideOuter,
+              border: `1px solid ${adjustHexColor(sideOuter, side === 'white' ? -42 : 32)}`,
+            }}
           />
           <span
             className={`text-[10px] font-semibold whitespace-nowrap ${
@@ -1071,9 +1091,10 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           {Array.from({ length: 15 }).map((_, i) => (
             <div
               key={i}
+              style={i < count ? checkerEdgeStyle : undefined}
               className={`flex-1 max-w-[10px] h-2.5 rounded-[2px] transition-colors ${
                 i < count
-                  ? checkerEdgeClass
+                  ? ''
                   : 'bg-[#120a05] border border-[#322013]/70'
               }`}
             />

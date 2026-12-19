@@ -45,6 +45,11 @@ export function computeInitial1000Migration(params: {
   };
 }
 export const RESCUE_INTERVAL_MS = 4 * 60 * 60 * 1000;
+/**
+ * Daily bonus rewards are ALWAYS credited as green betting credits (`credits` / `wallet.balance`),
+ * NEVER as yellow skin-shop coins (`coins` / `wallet.shopCoinsBalance`).
+ */
+export const DAILY_BONUS_CURRENCY = 'credits' as const;
 export const DAILY_BONUS_REWARDS = [100, 100, 100, 100, 100, 150, 200] as const;
 export const DAILY_BONUS_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const DAILY_BONUS_RESET_MS = 48 * 60 * 60 * 1000;

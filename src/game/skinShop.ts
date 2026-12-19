@@ -27,9 +27,6 @@ export interface SkinCatalogItem {
       | 'evenPointColor'
       | 'oddPointColor'
       | 'pointBorderColor'
-      | 'appBgColor'
-      | 'panelBgColor'
-      | 'accentColor'
     >
   >;
   // Checker overrides (for category === 'checkers')
@@ -87,9 +84,6 @@ export const SKIN_CATALOG: readonly SkinCatalogItem[] = [
       evenPointColor: '#311d12',
       oddPointColor: '#7a3e1f',
       pointBorderColor: '#d8b37a',
-      appBgColor: '#0e0a08',
-      panelBgColor: '#17100c',
-      accentColor: '#c99352',
     },
     previewSwatches: ['#1f130c', '#b99b72', '#7a3e1f'],
   },
@@ -108,9 +102,6 @@ export const SKIN_CATALOG: readonly SkinCatalogItem[] = [
       evenPointColor: '#102e20',
       oddPointColor: '#b5894b',
       pointBorderColor: '#e6c88a',
-      appBgColor: '#091812',
-      panelBgColor: '#0e2219',
-      accentColor: '#d9b466',
     },
     previewSwatches: ['#1b4a33', '#b5894b', '#102e20'],
   },
@@ -129,9 +120,6 @@ export const SKIN_CATALOG: readonly SkinCatalogItem[] = [
       evenPointColor: '#4c161b',
       oddPointColor: '#8d302b',
       pointBorderColor: '#e7c995',
-      appBgColor: '#140809',
-      panelBgColor: '#1f0d0f',
-      accentColor: '#deb26a',
     },
     previewSwatches: ['#4c161b', '#cbb092', '#8d302b'],
   },
@@ -446,7 +434,14 @@ export function applyEquippedSkinsToTheme(
     boardSkin.boardPatch &&
     (boardSkin.isDefault || ownedSet.has(boardSkin.id))
   ) {
-    next = { ...next, ...boardSkin.boardPatch };
+    next = {
+      ...next,
+      ...boardSkin.boardPatch,
+      // Board skins never override the global app UI theme colors
+      appBgColor: baseTheme.appBgColor,
+      panelBgColor: baseTheme.panelBgColor,
+      accentColor: baseTheme.accentColor,
+    };
   }
 
   const checkerSkin = getSkinCatalogItem(equipped.checkers);

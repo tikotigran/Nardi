@@ -63,7 +63,7 @@ const CompactUserAvatar: React.FC<CompactUserAvatarProps> = ({
 
   return (
     <div
-      className={`relative shrink-0 overflow-hidden border border-[#e5b869]/80 ring-1 ring-[#e5b869]/35 bg-gradient-to-br from-[#3a2617] to-[#1d120a] flex items-center justify-center font-bold text-[#f3d48c] shadow-sm ${sizeClass}`}
+      className={`relative shrink-0 overflow-hidden border border-[var(--color-accent)]/80 ring-1 ring-[var(--color-accent)]/35 bg-gradient-to-br from-[var(--color-surface-active)] to-[var(--color-bg-deep)] flex items-center justify-center font-bold text-[var(--color-accent-hover)] shadow-sm ${sizeClass}`}
       data-testid="account-compact-avatar"
     >
       {showImg && candidateUrl ? (
@@ -208,19 +208,19 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     >
       <div className="max-w-4xl mx-auto space-y-2.5 sm:space-y-3">
         {/* Top Navigation Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 px-3 py-2 sm:px-4 sm:py-2.5 shadow-lg">
+        <header className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 px-3 py-2 sm:px-4 sm:py-2.5 shadow-lg">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={onBack}
               data-testid="account-back-btn"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#4e3421] bg-[#241810] hover:bg-[#322116] text-xs font-semibold text-[#f3ead8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5 text-[#d4a359]" />
+              <ArrowLeft className="w-3.5 h-3.5 text-[var(--color-accent)]" />
               <span>{t('backToLobby')}</span>
             </button>
             <div className="min-w-0">
-              <h1 className="font-display text-base sm:text-lg font-bold text-[#faf2e4] truncate leading-tight">
+              <h1 className="font-display text-base sm:text-lg font-bold text-[var(--color-text)] truncate leading-tight">
                 {t('accountTitle')}
               </h1>
             </div>
@@ -238,7 +238,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 type="button"
                 onClick={onOpenAdmin}
                 data-testid="account-admin-panel-btn"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#72512f] bg-[#2c1d11] hover:bg-[#3a2617] text-[11px] sm:text-xs font-bold text-[#e5b869] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] hover:bg-[var(--color-surface-hover)] text-[11px] sm:text-xs font-bold text-[var(--color-accent)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>{t('lobbyAdminPanel')}</span>
@@ -246,7 +246,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             )}
 
             <div
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/35 font-mono-tabular text-xs font-bold text-emerald-200 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/45 bg-[var(--color-surface-elevated)] font-mono-tabular text-xs font-bold text-emerald-200 whitespace-nowrap shrink-0"
               data-testid="account-wallet-balance"
               title="Купюры для ставок в комнатах (credits)"
             >
@@ -260,7 +260,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 onClick={onOpenShop}
                 data-testid="account-shop-btn"
                 title="Монеты магазина скинов (coins) — открыть магазин"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-500/45 bg-amber-950/35 hover:bg-amber-900/45 font-mono-tabular text-xs font-bold text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-500/50 bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] font-mono-tabular text-xs font-bold text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ShoppingBag className="w-3.5 h-3.5 text-amber-300" />
                 <span>{formatShopCoins(getShopCoinsBalance(wallet))}</span>
@@ -284,7 +284,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 disabled={busy}
                 onClick={() => void onSignInGoogle()}
                 data-testid="account-header-login-btn"
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:opacity-50 text-xs font-bold text-[var(--app-accent-text,#1a1008)] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-xs font-bold text-[var(--color-accent-text)] transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>{t('authSignInGoogle')}</span>
@@ -295,7 +295,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
         {/* Sub-navigation Tabs */}
         <div
-          className="inline-flex items-center gap-1 p-1 rounded-xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 shadow-md"
+          className="inline-flex items-center gap-1 p-1 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 shadow-md"
           role="tablist"
           aria-label={t('accountTitle')}
         >
@@ -307,11 +307,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             data-testid="account-tab-profile"
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'profile'
-                ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
             }`}
           >
-            <UserCheck className="w-3.5 h-3.5 text-[#d4a359]" />
+            <UserCheck className="w-3.5 h-3.5 text-[var(--color-accent)]" />
             <span>{t('accountTabProfile')}</span>
           </button>
           <button
@@ -322,11 +322,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             data-testid="account-tab-wallet"
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'wallet'
-                ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
             }`}
           >
-            <Wallet className="w-3.5 h-3.5 text-[#d4a359]" />
+            <Wallet className="w-3.5 h-3.5 text-[var(--color-accent)]" />
             <span>{t('accountTabWallet')}</span>
           </button>
         </div>
@@ -355,7 +355,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
             {/* Left Column: Account Status + Match Stats */}
             <div className="lg:col-span-5 space-y-3">
-              <section className="rounded-xl border border-[#4a311e] bg-[#1a110b]/95 p-3.5 space-y-2.5 shadow-xl">
+              <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-3.5 space-y-2.5 shadow-xl">
                 <div className="flex items-center gap-3">
                   <CompactUserAvatar
                     avatar={profile.avatar}
@@ -365,12 +365,12 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-1.5 min-w-0">
-                      <span className="text-base font-bold text-[#faf2e4] truncate shrink-0 max-w-[55%] leading-tight">
+                      <span className="text-base font-bold text-[var(--color-text)] truncate shrink-0 max-w-[55%] leading-tight">
                         {profile.name}
                       </span>
                       {accountIdentifier && (
                         <span
-                          className="text-[11px] text-[#9f8669] truncate min-w-0"
+                          className="text-[11px] text-[var(--color-text-dim)] truncate min-w-0"
                           title={accountIdentifier}
                           data-testid="account-inline-email"
                         >
@@ -379,11 +379,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                       )}
                     </div>
                     {profile.country && (
-                      <div className="text-[11px] text-[#bfa98a] truncate mt-0.5">
+                      <div className="text-[11px] text-[var(--color-text-muted)] truncate mt-0.5">
                         {profile.country}
                       </div>
                     )}
-                    <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#261910] border border-[#4c3422] text-[11px] font-semibold text-[#e5b869] font-mono-tabular">
+                    <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--color-surface-elevated)] border border-[var(--color-border)] text-[11px] font-semibold text-[var(--color-accent)] font-mono-tabular">
                       <Trophy className="w-3 h-3" />
                       <span>
                         {t('accountRatingBadge', {
@@ -408,12 +408,12 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 )}
 
                 {!authUser && (
-                  <div className="rounded-lg border border-[#4c3422] bg-[#21160f] p-2.5 space-y-2">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#e5b869]">
+                  <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-2.5 space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--color-accent)]">
                       <UserCheck className="w-3.5 h-3.5 shrink-0" />
                       <span>{t('accountGuestTitle')}</span>
                     </div>
-                    <p className="text-[10px] text-[#bfa98a] leading-snug">
+                    <p className="text-[10px] text-[var(--color-text-muted)] leading-snug">
                       {t('accountGuestDesc')}
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -422,7 +422,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                         disabled={busy}
                         onClick={() => void onRegisterGoogle()}
                         data-testid="account-register-google-btn"
-                        className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] text-xs font-bold text-[#1a1008] transition-colors cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] text-xs font-bold text-[var(--color-accent-text)] transition-colors cursor-pointer"
                       >
                         <UserPlus className="w-3.5 h-3.5" />
                         <span>{t('accountRegisterBtn')}</span>
@@ -432,9 +432,9 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                         disabled={busy}
                         onClick={() => void onSignInGoogle()}
                         data-testid="account-login-google-btn"
-                        className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#5d4024] bg-[#2e1f14] hover:bg-[#3b281a] text-xs font-semibold text-[#faf2e4] transition-colors cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text)] transition-colors cursor-pointer"
                       >
-                        <LogIn className="w-3.5 h-3.5 text-[#e5b869]" />
+                        <LogIn className="w-3.5 h-3.5 text-[var(--color-accent)]" />
                         <span>{t('accountLoginGoogleShort')}</span>
                       </button>
                     </div>
@@ -450,16 +450,16 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
               {/* Full Statistics Card */}
               <section
-                className="rounded-xl border border-[#4a311e] bg-[#1a110b]/95 p-3.5 space-y-2.5 shadow-xl"
+                className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-3.5 space-y-2.5 shadow-xl"
                 data-testid="account-stats-card"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-xs sm:text-sm font-bold text-[#faf2e4] tracking-wide">
+                  <h2 className="text-xs sm:text-sm font-bold text-[var(--color-text)] tracking-wide">
                     {t('accountStatsTitle')}
                   </h2>
                   {statsReady ? (
                     <span
-                      className="text-[11px] font-mono-tabular text-[#d4a359]"
+                      className="text-[11px] font-mono-tabular text-[var(--color-accent)]"
                       data-testid="account-winrate-badge"
                     >
                       {t('accountWinrate', { pct: winRate })}
@@ -488,52 +488,52 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 )}
 
                 <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
-                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#faf2e4] leading-tight">
+                  <div className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-2 text-center">
+                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[var(--color-text)] leading-tight">
                       {statsReady ? profile.stats.matchesPlayed : '—'}
                     </div>
-                    <div className="text-[10px] text-[#9f8669] mt-0.5 truncate">
+                    <div className="text-[10px] text-[var(--color-text-dim)] mt-0.5 truncate">
                       {t('statMatches')}
                     </div>
                   </div>
-                  <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
+                  <div className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-2 text-center">
                     <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#4ade80] leading-tight">
                       {statsReady ? profile.stats.wins : '—'}
                     </div>
-                    <div className="text-[10px] text-[#9f8669] mt-0.5 truncate">
+                    <div className="text-[10px] text-[var(--color-text-dim)] mt-0.5 truncate">
                       {t('statWins')}
                     </div>
                   </div>
-                  <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
+                  <div className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-2 text-center">
                     <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#f87171] leading-tight">
                       {statsReady ? profile.stats.losses : '—'}
                     </div>
-                    <div className="text-[10px] text-[#9f8669] mt-0.5 truncate">
+                    <div className="text-[10px] text-[var(--color-text-dim)] mt-0.5 truncate">
                       {t('statLosses')}
                     </div>
                   </div>
-                  <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
-                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#e5b869] leading-tight">
+                  <div className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-2 text-center">
+                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[var(--color-accent)] leading-tight">
                       {statsReady ? profile.stats.marsWins : '—'}
                     </div>
-                    <div className="text-[10px] text-[#9f8669] mt-0.5 flex items-center justify-center gap-0.5 truncate">
+                    <div className="text-[10px] text-[var(--color-text-dim)] mt-0.5 flex items-center justify-center gap-0.5 truncate">
                       <Award className="w-2.5 h-2.5 shrink-0" />
                       <span>{t('statMars')}</span>
                     </div>
                   </div>
-                  <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
-                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#faf2e4] leading-tight">
+                  <div className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-2 text-center">
+                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[var(--color-text)] leading-tight">
                       {statsReady ? profile.stats.currentStreak : '—'}
                     </div>
-                    <div className="text-[10px] text-[#9f8669] mt-0.5 truncate">
+                    <div className="text-[10px] text-[var(--color-text-dim)] mt-0.5 truncate">
                       {t('statStreak')}
                     </div>
                   </div>
-                  <div className="rounded-lg border border-[#382517] bg-[#140d09] p-2 text-center">
-                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#e5b869] leading-tight">
+                  <div className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-2 text-center">
+                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[var(--color-accent)] leading-tight">
                       {statsReady ? profile.stats.bestStreak : '—'}
                     </div>
-                    <div className="text-[10px] text-[#9f8669] mt-0.5 flex items-center justify-center gap-0.5 truncate">
+                    <div className="text-[10px] text-[var(--color-text-dim)] mt-0.5 flex items-center justify-center gap-0.5 truncate">
                       <Flame className="w-2.5 h-2.5 shrink-0" />
                       <span>{t('statRecord')}</span>
                     </div>
@@ -543,8 +543,8 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             </div>
 
             {/* Right Column: Compact Profile Settings Form */}
-            <section className="lg:col-span-7 rounded-xl border border-[#4a311e] bg-[#1a110b]/95 p-3.5 sm:p-4 shadow-xl">
-              <h2 className="font-display text-base sm:text-lg font-bold text-[#faf2e4] mb-2.5">
+            <section className="lg:col-span-7 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-3.5 sm:p-4 shadow-xl">
+              <h2 className="font-display text-base sm:text-lg font-bold text-[var(--color-text)] mb-2.5">
                 {t('accountFormTitle')}
               </h2>
 
@@ -554,7 +554,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   <div>
                     <label
                       htmlFor="account-name-input"
-                      className="block text-[11px] font-semibold tracking-wider text-[#b99f7d] mb-1"
+                      className="block text-[11px] font-semibold tracking-wider text-[var(--color-text-muted)] mb-1"
                     >
                       {t('accountNameLabel')}
                     </label>
@@ -566,14 +566,14 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                       onChange={(e) => setName(e.target.value)}
                       placeholder={t('accountNamePlaceholder')}
                       data-testid="account-name-input"
-                      className="w-full px-3 py-1.5 rounded-lg border border-[#4a311f] bg-[#140d09] text-xs sm:text-sm text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                      className="w-full px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs sm:text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)]"
                     />
                   </div>
 
                   <div>
                     <label
                       htmlFor="account-country-input"
-                      className="block text-[11px] font-semibold tracking-wider text-[#b99f7d] mb-1"
+                      className="block text-[11px] font-semibold tracking-wider text-[var(--color-text-muted)] mb-1"
                     >
                       {t('accountCountryLabel')}
                     </label>
@@ -585,7 +585,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                       onChange={(e) => setCountry(e.target.value)}
                       placeholder={t('accountCountryPlaceholder')}
                       data-testid="account-country-input"
-                      className="w-full px-3 py-1.5 rounded-lg border border-[#4a311f] bg-[#140d09] text-xs sm:text-sm text-[#faf2e4] placeholder:text-[#7c644c] focus:outline-none focus:border-[#d4a359]"
+                      className="w-full px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs sm:text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)]"
                     />
                   </div>
                 </div>
@@ -599,18 +599,18 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#322115]">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--color-border-subtle)]">
                   <button
                     type="button"
                     onClick={onBack}
-                    className="px-3.5 py-1.5 sm:py-2 rounded-lg border border-[#4a311f] bg-[#241810] hover:bg-[#312016] text-xs sm:text-sm font-semibold text-[#dfcfae] transition-colors cursor-pointer"
+                    className="px-3.5 py-1.5 sm:py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs sm:text-sm font-semibold text-[var(--color-text-secondary)] transition-colors cursor-pointer"
                   >
                     {t('accountBackToGame')}
                   </button>
                   <button
                     type="submit"
                     data-testid="account-save-btn"
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 sm:py-2 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] text-xs sm:text-sm font-bold text-[#1a1008] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 sm:py-2 rounded-lg bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] text-xs sm:text-sm font-bold text-[var(--color-accent-text)] transition-colors cursor-pointer"
                   >
                     <Check className="w-3.5 h-3.5" />
                     <span>{t('accountSaveChanges')}</span>

@@ -13,6 +13,7 @@ import {
   setDoc,
   writeBatch,
 } from 'firebase/firestore';
+import { getShopCoinsBalance } from '../game/skinShop';
 import {
   AdminAuditLogEntry,
   AdminDiceRollMeta,
@@ -21,6 +22,7 @@ import {
   GameState,
   PlatformLedgerEntry,
   Player,
+  ShopCurrency,
   WalletDoc,
   WalletTransactionDoc,
 } from '../game/types';
@@ -33,6 +35,7 @@ import {
   validateDieValue,
 } from './adminDiceLogic';
 import { packagesArrayToMap, sanitizeCoinToCreditPackages } from '../game/economyPackages';
+import { extractFirestoreErrorCode } from './walletLogic';
 import {
   DEFAULT_ECONOMY_CONFIG,
   createAdminAuditLogPayload,
@@ -436,7 +439,9 @@ export async function adminAdjustPlayerBalance(params: {
   targetUid: string;
   delta: number;
   comment: string;
+  currency?: ShopCurrency;
 }): Promise<WalletDoc> {
+  const currency: ShopCurrency = params.currency === 'coins' ? 'coins' : 'credits';
   const delta = Math.round(params.delta);
   if (!Number.isFinite(delta) || delta === 0) {
     throw new Error('Укажите ненулевую сумму корректировки.');
@@ -452,6 +457,32 @@ export async function adminAdjustPlayerBalance(params: {
   const adminUid = auth.currentUser?.uid || 'admin';
   const adminEmail = auth.currentUser?.email ?? null;
 
+  const WALLET_ALLOWED_KEYS = new Set([
+    'uid',
+    'balance',
+    'frozen',
+    'shopCoinsBalance',
+    'lastRoomCode',
+    'lastRequestId',
+    'lastTxId',
+    'lastAction',
+    'createdAt',
+    'updatedAt',
+  ]);
+  const WALLET_REQUIRED_KEYS = [
+    'uid',
+    'balance',
+    'frozen',
+    'lastAction',
+    'createdAt',
+    'updatedAt',
+  ];
+  const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+  const VALID_ROOM_CODE_RE = /^[A-Z0-9-]{4,16}$/;
+
+  let diagWalletRaw: Record<string, unknown> | null = null;
+  let diagMeta: Record<string, unknown> | null = null;
+
   try {
     return await runTransaction(db, async (tx) => {
       const [snap, userSnap] = await Promise.all([
@@ -461,37 +492,145 @@ export async function adminAdjustPlayerBalance(params: {
       if (!snap.exists()) {
         throw new Error('Кошелёк игрока ещё не создан.');
       }
-      const wallet = snap.data() as WalletDoc;
-      const nextBalance = wallet.balance + delta;
-      if (nextBalance < 0) {
-        throw new Error(
-          `Недостаточно доступных монет для списания (доступно ${wallet.balance} 🪙).`
-        );
-      }
+      const rawWallet = snap.data() as Record<string, unknown>;
+      diagWalletRaw = rawWallet;
+      const wallet = rawWallet as unknown as WalletDoc;
+      const currentBalance = Math.max(0, Math.floor(Number(wallet.balance) || 0));
       const txId = `adm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const txRef = doc(db, 'wallets', params.targetUid, 'transactions', txId);
+
+      if (currency === 'coins') {
+        const previousShopCoins = getShopCoinsBalance(wallet);
+        const nextShopCoins = previousShopCoins + delta;
+        if (nextShopCoins < 0) {
+          throw new Error(
+            `Недостаточно монет магазина для списания (доступно ${previousShopCoins} 🪙).`
+          );
+        }
+        const audit = createAdminAuditLogPayload({
+          action: 'balance_adjust',
+          adminUid,
+          adminEmail,
+          targetUid: params.targetUid,
+          details: `Монеты (coins) ${delta > 0 ? `+${delta}` : delta} 🪙 (было ${previousShopCoins}, стало ${nextShopCoins}): ${cleanComment}`,
+          metadata: {
+            currency: 'coins',
+            delta,
+            previousShopCoins,
+            nextShopCoins,
+            txId,
+          },
+        });
+
+        const walletUpdate: Record<string, unknown> = {
+          balance: currentBalance,
+          shopCoinsBalance: nextShopCoins,
+          lastRoomCode: null,
+          lastTxId: txId,
+          lastAction: 'admin_adjustment',
+          updatedAt: serverTimestamp(),
+        };
+        if (rawWallet.frozen === undefined || rawWallet.frozen === null) {
+          walletUpdate.frozen = 0;
+        }
+
+        diagMeta = {
+          txId,
+          walletUpdateKeys: Object.keys(walletUpdate),
+          currentBalance,
+          rawBalance: rawWallet.balance,
+          rawFrozen: rawWallet.frozen,
+          rawShopCoins: rawWallet.shopCoinsBalance,
+          nextShopCoins,
+          txDescLen: cleanComment.length,
+          auditLogId: audit.logId,
+          auditDetailsLen: audit.details.length,
+        };
+
+        tx.update(walletRef, walletUpdate);
+
+        tx.set(txRef, {
+          txId,
+          uid: params.targetUid,
+          type: 'admin_adjustment',
+          currency: 'coins',
+          amount: Math.abs(delta),
+          signedDelta: delta,
+          roomCode: null,
+          stake: 0,
+          pot: 0,
+          rakeAmount: 0,
+          balanceAfter: currentBalance,
+          shopCoinsBalanceAfter: nextShopCoins,
+          description: cleanComment,
+          createdAt: serverTimestamp(),
+        });
+
+        tx.set(doc(db, 'adminAuditLog', audit.logId), {
+          ...audit,
+          createdAt: serverTimestamp(),
+        });
+
+        return {
+          ...wallet,
+          balance: currentBalance,
+          shopCoinsBalance: nextShopCoins,
+          lastRoomCode: null,
+          lastTxId: txId,
+          lastAction: 'admin_adjustment',
+          updatedAtMs: Date.now(),
+        };
+      }
+
+      const nextBalance = currentBalance + delta;
+      if (nextBalance < 0) {
+        throw new Error(
+          `Недостаточно доступных купюр для списания (доступно ${currentBalance} 💵).`
+        );
+      }
       const audit = createAdminAuditLogPayload({
         action: 'balance_adjust',
         adminUid,
         adminEmail,
         targetUid: params.targetUid,
-        details: `Баланс ${delta > 0 ? `+${delta}` : delta} 🪙 (было ${wallet.balance}, стало ${nextBalance}): ${cleanComment}`,
+        details: `Купюры (credits) ${delta > 0 ? `+${delta}` : delta} 💵 (было ${currentBalance}, стало ${nextBalance}): ${cleanComment}`,
         metadata: {
+          currency: 'credits',
           delta,
-          previousBalance: wallet.balance,
+          previousBalance: currentBalance,
           nextBalance,
           txId,
         },
       });
 
-      tx.update(walletRef, {
+      const walletUpdate: Record<string, unknown> = {
         balance: nextBalance,
         lastRoomCode: null,
         lastTxId: txId,
         lastAction: 'admin_adjustment',
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (rawWallet.frozen === undefined || rawWallet.frozen === null) {
+        walletUpdate.frozen = 0;
+      }
 
+      diagMeta = {
+        txId,
+        walletUpdateKeys: Object.keys(walletUpdate),
+        currentBalance,
+        nextBalance,
+        rawBalance: rawWallet.balance,
+        rawFrozen: rawWallet.frozen,
+        rawShopCoins: rawWallet.shopCoinsBalance,
+        txDescLen: cleanComment.length,
+        auditLogId: audit.logId,
+        auditDetailsLen: audit.details.length,
+        willUpdateUser: userSnap.exists(),
+      };
+
+      tx.update(walletRef, walletUpdate);
+
+      // Keep legacy users/{uid}.coinsBalance synchronized strictly with betting credits (wallet.balance).
       if (userSnap.exists()) {
         tx.update(userRef, {
           coinsBalance: nextBalance,
@@ -503,6 +642,7 @@ export async function adminAdjustPlayerBalance(params: {
         txId,
         uid: params.targetUid,
         type: 'admin_adjustment',
+        currency: 'credits',
         amount: Math.abs(delta),
         signedDelta: delta,
         roomCode: null,
@@ -536,6 +676,110 @@ export async function adminAdjustPlayerBalance(params: {
         error.message.includes('Кошелёк'))
     ) {
       throw error;
+    }
+    const code = extractFirestoreErrorCode(error);
+    if (code === 'permission-denied') {
+      const issues: string[] = [];
+      let walletKeys: string[] = [];
+      let unknownKeys: string[] = [];
+      let missingKeys: string[] = [];
+      let tokenEmail: unknown = null;
+      let tokenEmailVerified: unknown = null;
+
+      try {
+        const tokenRes = await auth.currentUser?.getIdTokenResult();
+        tokenEmail = tokenRes?.claims?.email ?? null;
+        tokenEmailVerified = tokenRes?.claims?.email_verified ?? null;
+      } catch {
+        // ignore token inspection failure
+      }
+
+      if (tokenEmailVerified !== true) {
+        issues.push(`token.email_verified=${String(tokenEmailVerified)}`);
+      }
+      if (!VALID_ID_RE.test(params.targetUid)) {
+        issues.push(`invalid targetUid=${params.targetUid}`);
+      }
+      if (diagWalletRaw) {
+        const raw = diagWalletRaw as Record<string, unknown>;
+        walletKeys = Object.keys(raw);
+        unknownKeys = walletKeys.filter((k) => !WALLET_ALLOWED_KEYS.has(k));
+        missingKeys = WALLET_REQUIRED_KEYS.filter((k) => !(k in raw));
+        if (unknownKeys.length > 0) {
+          issues.push(`лишние поля в wallets/${params.targetUid}: ${unknownKeys.join(', ')}`);
+        }
+        if (missingKeys.length > 0) {
+          issues.push(`нет полей в wallets/${params.targetUid}: ${missingKeys.join(', ')}`);
+        }
+        if (raw.uid !== params.targetUid) {
+          issues.push(`wallet.uid (${String(raw.uid)}) != targetUid`);
+        }
+        if (typeof raw.balance !== 'number' || !Number.isInteger(raw.balance) || raw.balance < 0) {
+          issues.push(`wallet.balance не int>=0 (${String(raw.balance)})`);
+        }
+        if (typeof raw.frozen !== 'number' || !Number.isInteger(raw.frozen) || raw.frozen < 0) {
+          issues.push(`wallet.frozen не int>=0 (${String(raw.frozen)})`);
+        }
+        if (
+          'shopCoinsBalance' in raw &&
+          (typeof raw.shopCoinsBalance !== 'number' ||
+            !Number.isInteger(raw.shopCoinsBalance) ||
+            raw.shopCoinsBalance < 0)
+        ) {
+          issues.push(`wallet.shopCoinsBalance не int>=0 (${String(raw.shopCoinsBalance)})`);
+        }
+        if (
+          'lastRoomCode' in raw &&
+          raw.lastRoomCode !== null &&
+          (typeof raw.lastRoomCode !== 'string' || !VALID_ROOM_CODE_RE.test(raw.lastRoomCode))
+        ) {
+          issues.push(`wallet.lastRoomCode invalid (${String(raw.lastRoomCode)})`);
+        }
+        if (
+          'lastRequestId' in raw &&
+          raw.lastRequestId !== null &&
+          (typeof raw.lastRequestId !== 'string' || !VALID_ID_RE.test(raw.lastRequestId))
+        ) {
+          issues.push(`wallet.lastRequestId invalid (${String(raw.lastRequestId)})`);
+        }
+        if (
+          'lastTxId' in raw &&
+          raw.lastTxId !== null &&
+          (typeof raw.lastTxId !== 'string' || !VALID_ID_RE.test(raw.lastTxId))
+        ) {
+          issues.push(`wallet.lastTxId invalid (${String(raw.lastTxId)})`);
+        }
+      }
+
+      console.error('[adminAdjustPlayerBalance] permission-denied:', {
+        targetUid: params.targetUid,
+        currency,
+        adminUid,
+        adminEmail,
+        tokenEmail,
+        tokenEmailVerified,
+        code,
+        walletKeys,
+        unknownKeys,
+        missingKeys,
+        issues,
+        diagMeta,
+      });
+
+      if (issues.length > 0) {
+        throw new Error(
+          `Отказано Firestore (${currency}): обнаружена проблема данных/токена — ${issues.join('; ')}.`
+        );
+      }
+
+      if (currency === 'coins') {
+        throw new Error(
+          `Отказано правилами Firestore при корректировке монет (coins). Документ wallets/${params.targetUid} соответствует схеме; проверьте в Firebase Console (inardi-df7fc → (default) → Rules), что опубликованы именно актуальные строки firestore.rules (612, 1517–1518, 1868) и нажата кнопка Publish.`
+        );
+      }
+      throw new Error(
+        `Отказано правилами Firestore при корректировке купюр (credits). Документ wallets/${params.targetUid} соответствует схеме; проверьте права администратора и публикацию актуальных правил firestore.rules.`
+      );
     }
     handleFirestoreError(error, OperationType.UPDATE, walletPath);
   }
@@ -721,7 +965,7 @@ export async function adminForceCloseRoom(roomCode: string): Promise<{
         adminUid,
         adminEmail,
         roomCode: cleanCode,
-        details: `Принудительное закрытие стола ${cleanCode} (ставка ${stake} 🪙, возврат: ${refundedAny ? 'да' : 'нет'})`,
+        details: `Принудительное закрытие стола ${cleanCode} (ставка ${stake} 💵, возврат: ${refundedAny ? 'да' : 'нет'})`,
         metadata: {
           previousStatus: existing.status,
           stake,

@@ -39,9 +39,9 @@ export const RescueRefillCard: React.FC<RescueRefillCardProps> = ({
       'rounded-xl border p-4',
       rescueStatus.isBelowThreshold
         ? rescueStatus.canClaim
-          ? 'border-emerald-500/45 bg-gradient-to-br from-emerald-950/45 to-[#16100a]'
-          : 'border-amber-500/35 bg-gradient-to-br from-amber-950/30 to-[#16100a]'
-        : 'border-[#4a311e] bg-[#1a110b]/80',
+          ? 'border-emerald-500/45 bg-gradient-to-br from-emerald-500/15 to-[var(--color-surface-subtle)]'
+          : 'border-amber-500/35 bg-gradient-to-br from-amber-500/12 to-[var(--color-surface-subtle)]'
+        : 'border-[var(--color-border)] bg-[var(--color-surface-elevated)]/80',
       className,
     ]
       .filter(Boolean)
@@ -53,16 +53,16 @@ export const RescueRefillCard: React.FC<RescueRefillCardProps> = ({
           className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
             rescueStatus.isBelowThreshold
               ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
-              : 'border-[#5c3e26] bg-[#2a1b12] text-[#a78f70]'
+              : 'border-[var(--color-border)] bg-[var(--color-surface-active)] text-[var(--color-text-muted)]'
           }`}
         >
           <LifeBuoy className="h-4 w-4" />
         </div>
         <div className="min-w-0">
-          <h3 className="text-sm font-bold text-[#f3e5ce]">
+          <h3 className="text-sm font-bold text-[var(--color-text)]">
             Спасательный круг (+{RESCUE_AMOUNT} 🪙)
           </h3>
-          <p className="mt-0.5 text-xs text-[#c7b08e]">
+          <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
             {rescueStatus.isBelowThreshold
               ? rescueStatus.canClaim
                 ? `Баланс ниже ${RESCUE_THRESHOLD} очков — вы можете забрать бесплатное пополнение!`
@@ -112,7 +112,7 @@ export const RescueRefillCard: React.FC<RescueRefillCardProps> = ({
           </span>
         </div>
       ) : (
-        <div className="rounded-lg border border-[#4a311e] bg-black/20 px-3 py-2 text-center text-[11px] text-[#a99375]">
+        <div className="rounded-lg border border-[var(--color-border-subtle)] bg-black/20 px-3 py-2 text-center text-[11px] text-[var(--color-text-muted)]">
           Сейчас у вас достаточно очков для игры (минимум {MIN_TABLE_STAKE} 🪙).
         </div>
       )}
@@ -142,21 +142,21 @@ export const CoinPacksSection: React.FC<CoinPacksSectionProps> = ({
     <div className={className} data-testid="coin-packs-section">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-bold text-[#f3e5ce]">Докупка очков</h3>
-          <p className="text-[11px] text-[#b49d7d]">
+          <h3 className="text-sm font-bold text-[var(--color-text)]">Докупка очков</h3>
+          <p className="text-[11px] text-[var(--color-text-muted)]">
             Тестовый модуль заявки (для будущего подключения оплаты)
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl border border-[#4a311e] bg-[#140c07] p-0.5 text-[11px]">
+        <div className="inline-flex rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-0.5 text-[11px]">
           <button
             type="button"
             onClick={() => setPaymentMethod('telegram_stars')}
             data-testid="pack-method-stars"
             className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold transition cursor-pointer ${
               paymentMethod === 'telegram_stars'
-                ? 'bg-[#d4a359]/25 text-[#f6d388]'
-                : 'text-[#a89274] hover:text-[#e6d3b3]'
+                ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
             }`}
           >
             <Star className="h-3.5 w-3.5" />
@@ -168,8 +168,8 @@ export const CoinPacksSection: React.FC<CoinPacksSectionProps> = ({
             data-testid="pack-method-usdt"
             className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold transition cursor-pointer ${
               paymentMethod === 'usdt_ton'
-                ? 'bg-[#d4a359]/25 text-[#f6d388]'
-                : 'text-[#a89274] hover:text-[#e6d3b3]'
+                ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
             }`}
           >
             <Wallet className="h-3.5 w-3.5" />
@@ -193,10 +193,10 @@ export const CoinPacksSection: React.FC<CoinPacksSectionProps> = ({
               className={[
                 'relative flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border p-3.5 transition',
                 pack.badge === 'popular'
-                  ? 'border-[#d4a359]/70 bg-gradient-to-b from-[#332013] to-[#1a100a]'
+                  ? 'border-[var(--color-accent-border)] bg-gradient-to-b from-[var(--color-accent-soft)] to-[var(--color-surface-subtle)]'
                   : pack.badge === 'best'
-                  ? 'border-amber-400/60 bg-gradient-to-b from-[#392412] to-[#1a100a]'
-                  : 'border-[#4a311e] bg-[#1a110b]/90',
+                  ? 'border-amber-400/60 bg-gradient-to-b from-amber-500/15 to-[var(--color-surface-subtle)]'
+                  : 'border-[var(--color-border)] bg-[var(--color-surface-elevated)]/90',
               ].join(' ')}
             >
               <div className="min-w-0">
@@ -205,7 +205,7 @@ export const CoinPacksSection: React.FC<CoinPacksSectionProps> = ({
                     <span
                       className={`inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide whitespace-nowrap ${
                         pack.badge === 'popular'
-                          ? 'bg-[#d4a359]/25 text-[#f8d78e]'
+                          ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
                           : 'bg-amber-500/20 text-amber-200'
                       }`}
                     >
@@ -213,16 +213,16 @@ export const CoinPacksSection: React.FC<CoinPacksSectionProps> = ({
                       <span>{pack.label}</span>
                     </span>
                   ) : (
-                    <span className="text-xs font-semibold text-[#d7c2a3] whitespace-nowrap">
+                    <span className="text-xs font-semibold text-[var(--color-text-secondary)] whitespace-nowrap">
                       {pack.label}
                     </span>
                   )}
                 </div>
 
-                <div className="font-mono text-lg font-bold text-[#f7e5c3] tabular-nums">
+                <div className="font-mono text-lg font-bold text-[var(--color-text)] tabular-nums">
                   +{pack.coins.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')}
                 </div>
-                <div className="text-[11px] text-[#b49d7d]">очков</div>
+                <div className="text-[11px] text-[var(--color-text-muted)]">очков</div>
               </div>
 
               <button
@@ -230,7 +230,7 @@ export const CoinPacksSection: React.FC<CoinPacksSectionProps> = ({
                 disabled={Boolean(packBusyId)}
                 onClick={() => onRequestCoinPack(pack, paymentMethod)}
                 data-testid={`coin-pack-btn-${pack.id}`}
-                className="mt-3 w-full rounded-lg border border-[#b98948]/60 bg-[#3a2515] px-2.5 py-2 text-xs font-bold text-[#f5d899] transition hover:border-[#f0c879] hover:bg-[#4b311d] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+                className="mt-3 w-full rounded-lg border border-[var(--color-accent-border)] bg-[var(--color-surface-active)] px-2.5 py-2 text-xs font-bold text-[var(--color-accent)] transition hover:border-[var(--color-accent)] hover:bg-[var(--color-surface-hover)] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
               >
                 {isBusy ? 'Отправляем...' : priceLabel}
               </button>
@@ -251,13 +251,13 @@ export const CoinPacksSection: React.FC<CoinPacksSectionProps> = ({
       {packNotice && (
         <div
           data-testid="coin-pack-notice"
-          className="mt-2.5 rounded-lg border border-[#d4a359]/45 bg-[#2d1e12] px-3 py-2 text-xs text-[#f3dfb8]"
+          className="mt-2.5 rounded-lg border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] px-3 py-2 text-xs text-[var(--color-text)]"
         >
           {packNotice}
         </div>
       )}
 
-      <p className="mt-2 text-[11px] text-[#9b8466]">
+      <p className="mt-2 text-[11px] text-[var(--color-text-dim)]">
         Режим заглушки: заявка сохраняется со статусом «ожидает оплаты», автоматического списания и начисления пока нет.
       </p>
     </div>
@@ -331,8 +331,8 @@ export const AdRewardCard: React.FC<AdRewardCardProps> = ({
       className={[
         'rounded-xl border p-4',
         status.canClaim
-          ? 'border-emerald-500/45 bg-gradient-to-br from-emerald-950/35 to-[#16100a]'
-          : 'border-[#4a311e] bg-[#1a110b]/85',
+          ? 'border-emerald-500/45 bg-gradient-to-br from-emerald-500/15 to-[var(--color-surface-subtle)]'
+          : 'border-[var(--color-border)] bg-[var(--color-surface-elevated)]/85',
         className,
       ]
         .filter(Boolean)
@@ -344,16 +344,16 @@ export const AdRewardCard: React.FC<AdRewardCardProps> = ({
             className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
               status.canClaim
                 ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300'
-                : 'border-[#5c3e26] bg-[#2a1b12] text-[#a78f70]'
+                : 'border-[var(--color-border)] bg-[var(--color-surface-active)] text-[var(--color-text-muted)]'
             }`}
           >
             <Clapperboard className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <h3 className="text-sm font-bold text-[#f3e5ce]">
+            <h3 className="text-sm font-bold text-[var(--color-text)]">
               +{formatCredits(status.rewardCredits)} за просмотр рекламы
             </h3>
-            <p className="mt-0.5 text-[11px] text-[#c7b08e]">
+            <p className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">
               Кулдаун {cooldownMinutes} мин · Сегодня осталось: {status.dailyRemaining} из{' '}
               {status.dailyLimit}
             </p>
@@ -370,7 +370,7 @@ export const AdRewardCard: React.FC<AdRewardCardProps> = ({
             <span>Просмотр рекламного ролика (превью)...</span>
             <span className="font-mono tabular-nums">{watchingSecLeft} сек</span>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-[#24180f]">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--color-surface-active)]">
             <div
               className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-300 transition-all duration-1000 ease-linear"
               style={{ width: `${watchProgressPct}%` }}
@@ -410,7 +410,7 @@ export const AdRewardCard: React.FC<AdRewardCardProps> = ({
             <span>Начисление через {watchingSecLeft} сек...</span>
           </button>
         ) : status.isDailyLimitReached ? (
-          <div className="rounded-lg border border-[#4a311e] bg-black/25 px-3 py-2 text-center text-xs text-[#b49d7d]">
+          <div className="rounded-lg border border-[var(--color-border-subtle)] bg-black/25 px-3 py-2 text-center text-xs text-[var(--color-text-muted)]">
             Дневной лимит ({status.dailyLimit}/{status.dailyLimit}) исчерпан. Возвращайтесь завтра!
           </div>
         ) : status.isOnCooldown ? (
@@ -442,7 +442,7 @@ export const AdRewardCard: React.FC<AdRewardCardProps> = ({
         )}
       </div>
 
-      <p className="mt-2 text-[10px] text-[#9b8466]">
+      <p className="mt-2 text-[10px] text-[var(--color-text-dim)]">
         Защита от накрутки: кулдаун и дневной лимит проверяются транзакцией и правилами Firestore. Сейчас используется таймер-превью ({AD_WATCH_DURATION_SEC} сек) до подключения рекламного SDK.
       </p>
     </div>

@@ -26,12 +26,12 @@ test('all skin catalog items use yellow coins exclusively and match firestore.ru
     if (!item.isDefault && item.priceCoins > 0) {
       assert.match(
         rules,
-        new RegExp(`'${item.id}'\\s*\\?\\s*${item.priceCoins}`),
+        new RegExp(`'${item.id}'\\s*:\\s*${item.priceCoins}\\b`),
         `firestore.rules skinPriceCoins must match price ${item.priceCoins} for ${item.id}`
       );
       assert.match(
         rules,
-        new RegExp(`'${item.id}'\\s*\\?\\s*'${item.category}'`),
+        new RegExp(`'${item.id}'\\s*:\\s*'${item.category}'`),
         `firestore.rules skinCategory must match category ${item.category} for ${item.id}`
       );
     }
@@ -140,9 +140,20 @@ test('applyEquippedSkinsToTheme applies only owned or default skins and ignores 
     ['board_royal_emerald', 'checkers_amber_obsidian', 'dice_dark_gold']
   );
   assert.equal(appliedOwned.fieldColor, '#1b4a33');
+  assert.equal(appliedOwned.appBgColor, DEFAULT_BOARD_THEME.appBgColor);
+  assert.equal(appliedOwned.panelBgColor, DEFAULT_BOARD_THEME.panelBgColor);
+  assert.equal(appliedOwned.accentColor, DEFAULT_BOARD_THEME.accentColor);
   assert.equal(appliedOwned.checkerStyle, 'premium');
   assert.equal(appliedOwned.whiteCheckerColor, '#f3d08a');
   assert.equal(appliedOwned.diceStyle, 'dark_gold');
+
+  for (const item of SKIN_CATALOG) {
+    if (item.category === 'board' && item.boardPatch) {
+      assert.equal('appBgColor' in item.boardPatch, false, `${item.id} must not set appBgColor`);
+      assert.equal('panelBgColor' in item.boardPatch, false, `${item.id} must not set panelBgColor`);
+      assert.equal('accentColor' in item.boardPatch, false, `${item.id} must not set accentColor`);
+    }
+  }
 
   const appliedDefault = applyEquippedSkinsToTheme(
     DEFAULT_BOARD_THEME,

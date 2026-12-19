@@ -557,6 +557,7 @@ function buildFirebaseTxPayload(params: {
   txId: string;
   uid: string;
   type: WalletTransactionType;
+  currency?: 'credits' | 'coins';
   amount: number;
   signedDelta: number;
   roomCode: string | null;
@@ -570,6 +571,7 @@ function buildFirebaseTxPayload(params: {
     txId: params.txId,
     uid: params.uid,
     type: params.type,
+    ...(params.currency ? { currency: params.currency } : {}),
     amount: Math.round(params.amount),
     signedDelta: Math.round(params.signedDelta),
     roomCode: params.roomCode,
@@ -1261,6 +1263,7 @@ export async function claimDailyBonus(
         txId,
         uid,
         type: 'daily_bonus',
+        currency: 'credits',
         amount: reward,
         signedDelta: reward,
         roomCode: null,
@@ -1268,7 +1271,7 @@ export async function claimDailyBonus(
         pot: 0,
         rakeAmount: 0,
         balanceAfter: nextBalance,
-        description: `Ежедневный бонус (День ${nextStreak}): +${reward}`,
+        description: `Ежедневный бонус (День ${nextStreak}, credits): +${reward} 💵`,
         createdAtMs: nowMs,
       })
     );
@@ -1512,6 +1515,7 @@ export async function claimDailyBonus(
         txId,
         uid,
         type: 'daily_bonus',
+        currency: 'credits',
         amount: expectedReward,
         signedDelta: expectedReward,
         roomCode: null,
@@ -1519,7 +1523,7 @@ export async function claimDailyBonus(
         pot: 0,
         rakeAmount: 0,
         balanceAfter: nextBalance,
-        description: `Ежедневный бонус (День ${nextStreak}): +${expectedReward}`,
+        description: `Ежедневный бонус (День ${nextStreak}, credits): +${expectedReward} 💵`,
       });
 
       lastTxSteps = [

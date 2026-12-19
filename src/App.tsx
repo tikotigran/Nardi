@@ -390,9 +390,21 @@ export default function App() {
     [boardTheme, equippedSkins, ownedSkinIds]
   );
   const appThemeVars = useMemo(
-    () => deriveAppThemeCssVars(effectiveBoardTheme),
-    [effectiveBoardTheme]
+    () => deriveAppThemeCssVars(boardTheme),
+    [boardTheme]
   );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    for (const [key, value] of Object.entries(appThemeVars)) {
+      root.style.setProperty(key, value);
+    }
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta && appThemeVars['--color-bg']) {
+      themeMeta.setAttribute('content', appThemeVars['--color-bg']);
+    }
+  }, [appThemeVars]);
   const [rescueBusy, setRescueBusy] = useState(false);
   const [rescueError, setRescueError] = useState<string | null>(null);
   const [rescueNotice, setRescueNotice] = useState<string | null>(null);
@@ -2105,6 +2117,14 @@ export default function App() {
           ownedSkinIds,
         });
         setEquippedSkins(next);
+        setProfile((prev) => ({
+          ...prev,
+          ...(category === 'board'
+            ? { equippedBoardSkinId: skinId }
+            : category === 'checkers'
+            ? { equippedCheckerSkinId: skinId }
+            : { equippedDiceSkinId: skinId }),
+        }));
         const item = getSkinCatalogItem(skinId);
         setSkinShopNotice(
           item ? `Скин «${item.name}» применён к столу.` : 'Скин применён.'
@@ -2237,7 +2257,7 @@ export default function App() {
       });
       setEconomyNowMs(result.claimedAtMs);
       setDailyBonusSuccess(
-        `Начислено +${formatCoins(result.reward)} за День ${result.streak}!`
+        `Начислено +${formatCredits(result.reward)} (баланс ставок, credits) за День ${result.streak}!`
       );
     } catch (err) {
       setDailyBonusError(
@@ -2282,7 +2302,7 @@ export default function App() {
       });
       setEconomyNowMs(result.claimedAtMs);
       setRescueNotice(
-        `Спасательный круг активирован: +${formatCoins(result.amount)} на ваш баланс!`
+        `Спасательный круг активирован: +${formatCredits(result.amount)} (баланс ставок, credits)!`
       );
     } catch (err) {
       setRescueError(
@@ -3256,12 +3276,12 @@ export default function App() {
       <div
         className={
           screen === 'playing'
-            ? 'h-[100dvh] max-h-[100dvh] overflow-hidden overscroll-none touch-none select-none w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[calc(0.75rem+var(--app-safe-bottom))] lg:pb-0'
+            ? 'h-[100dvh] max-h-[100dvh] overflow-hidden overscroll-none touch-none select-none w-full wood-table-bg text-[var(--color-text)] flex flex-col pt-[var(--app-safe-top)] pb-[calc(0.75rem+var(--app-safe-bottom))] lg:pb-0'
             : isLobbyViewportLocked
-              ? 'h-[100dvh] max-h-[100dvh] overflow-hidden overscroll-none w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
+              ? 'h-[100dvh] max-h-[100dvh] overflow-hidden overscroll-none w-full wood-table-bg text-[var(--color-text)] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
               : inMiniApp
-                ? 'h-[100dvh] max-h-[100dvh] overflow-y-auto overscroll-contain touch-pan-y w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
-                : 'min-h-screen w-full wood-table-bg text-[#f3ead8] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
+                ? 'h-[100dvh] max-h-[100dvh] overflow-y-auto overscroll-contain touch-pan-y w-full wood-table-bg text-[var(--color-text)] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
+                : 'min-h-screen w-full wood-table-bg text-[var(--color-text)] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
         }
       >
       {showRegistrationGate ? (
@@ -3423,13 +3443,13 @@ export default function App() {
 
             {/* Compact Action Bar */}
             <div className="w-full max-w-[820px] shrink-0 flex flex-col">
-              <div className="w-full flex items-center justify-end gap-1.5 px-2 py-1 rounded-lg bg-[var(--app-panel-bg,#1b120c)]/95 border border-[var(--app-panel-border,#49301d)] shadow-md">
+              <div className="w-full flex items-center justify-end gap-1.5 px-2 py-1 rounded-lg bg-[var(--color-surface)]/95 border border-[var(--color-border)] shadow-md">
                 {gameState.turnPhase !== 'opening_roll' && (
                   <button
                     type="button"
                     onClick={handleUndo}
                     disabled={!isHumanTurn || isBoardAnimating || gameState.undoStack.length === 0}
-                    className="lg:hidden inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--app-panel-border,#4a311f)] bg-[var(--app-panel-surface,#261911)] hover:bg-[var(--app-panel-surface-hover,#332217)] disabled:opacity-40 text-[#ebdec9] font-semibold text-xs transition-colors whitespace-nowrap"
+                    className="lg:hidden inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] disabled:opacity-40 text-[var(--color-text)] font-semibold text-xs transition-colors whitespace-nowrap"
                   >
                     <Undo2 className="w-3.5 h-3.5" />
                     <span>{t('boardUndoShort')}</span>
@@ -3441,7 +3461,7 @@ export default function App() {
                   onClick={handleRollDice}
                   disabled={!canRollNow || isLocalDiceRolling || isBoardAnimating}
                   data-testid="roll-dice-btn"
-                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-1 sm:py-1.5 rounded-md bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:bg-[var(--app-panel-surface,#332216)] disabled:text-[#7c654d] text-[var(--app-accent-text,#1a1008)] font-bold text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-1 sm:py-1.5 rounded-md bg-[var(--color-accent)] hover:brightness-110 disabled:bg-[var(--color-surface-elevated)] disabled:text-[var(--color-text-dim)] text-[var(--color-accent-text)] font-bold text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Dices className="w-4 h-4" />
                   <span>

@@ -271,7 +271,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     >
       <div className="max-w-6xl w-full mx-auto flex-1 min-h-0 flex flex-col gap-2.5 sm:gap-4">
         {/* Minimalist Single-Row Top Bar: Brand left, Balance + Profile Menu right */}
-        <header className="shrink-0 touch-none flex items-center justify-between gap-2 sm:gap-4 rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 px-2.5 py-1.5 sm:px-5 sm:py-3 shadow-lg">
+        <header className="shrink-0 touch-none flex items-center justify-between gap-2 sm:gap-4 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 px-2.5 py-1.5 sm:px-5 sm:py-3 shadow-lg">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             <svg
               viewBox="0 0 56 56"
@@ -284,12 +284,12 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 width="52"
                 height="52"
                 rx="10"
-                fill="#29180e"
-                stroke="#d4a359"
+                fill="var(--color-surface-elevated)"
+                stroke="var(--color-accent)"
                 strokeWidth="2"
               />
-              <polygon points="12,10 22,10 17,32" fill="#9c4828" />
-              <polygon points="34,46 44,46 39,24" fill="#d4a359" />
+              <polygon points="12,10 22,10 17,32" fill="var(--color-accent-deep)" />
+              <polygon points="34,46 44,46 39,24" fill="var(--color-accent)" />
               <circle
                 cx="28"
                 cy="20"
@@ -307,7 +307,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 strokeWidth="1.2"
               />
             </svg>
-            <h1 className="font-display text-sm sm:text-xl font-bold text-[#faf2e4] whitespace-nowrap truncate">
+            <h1 className="font-display text-sm sm:text-xl font-bold text-[var(--color-text)] whitespace-nowrap truncate">
               {t('nardeUpper')}
             </h1>
           </div>
@@ -322,14 +322,14 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 title="Ежедневный бонус"
                 className={`relative inline-flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-xl border leading-none transition-colors shrink-0 cursor-pointer ${
                   dailyBonusClaimable
-                    ? 'border-[#e5b869]/80 bg-gradient-to-b from-[#d4a359]/30 to-[#7d501f]/25 text-[#ffe3a3] hover:brightness-110'
-                    : 'border-[#4b3320] bg-[#22170f] text-[#ccb79a] hover:bg-[#2d1e13]'
+                    ? 'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-accent)] hover:brightness-110'
+                    : 'border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)]'
                 }`}
               >
                 <Gift className="w-4 h-4 shrink-0" aria-hidden="true" />
                 {dailyBonusClaimable && (
                   <span
-                    className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border border-[#1a110b] bg-emerald-400"
+                    className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border border-[var(--color-surface)] bg-emerald-400"
                     aria-hidden="true"
                   />
                 )}
@@ -343,7 +343,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 data-testid="lobby-coins-btn"
                 aria-label="Монеты — покупка пакетов монет"
                 title="Монеты (coins) — покупка монет"
-                className="inline-flex items-center justify-center gap-1 h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl border border-amber-500/45 bg-amber-950/35 hover:bg-amber-900/45 text-[11px] sm:text-sm font-bold text-amber-200 leading-none transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1 h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl border border-amber-400/50 bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-[11px] sm:text-sm font-bold text-amber-200 leading-none transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span className="font-mono-tabular leading-none" data-testid="lobby-shop-coins-balance">
                   {getShopCoinsBalance(wallet).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')}
@@ -366,7 +366,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               data-testid="lobby-wallet-btn"
               aria-label="Кредиты для ставок — реклама и обмен монет"
               title="Кредиты (credits) — бесплатная реклама и обмен"
-              className="inline-flex items-center justify-center gap-1 h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl border border-emerald-500/45 bg-emerald-950/35 hover:bg-emerald-900/45 text-[11px] sm:text-sm font-bold text-emerald-200 leading-none transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1 h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl border border-emerald-400/50 bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-[11px] sm:text-sm font-bold text-emerald-200 leading-none transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span className="text-xs sm:text-sm leading-none shrink-0" aria-hidden="true">
                 💵
@@ -380,8 +380,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               <div
                 className={`inline-flex items-center h-9 sm:h-10 rounded-xl border transition-colors whitespace-nowrap shrink-0 ${
                   profileMenuOpen
-                    ? 'border-[#d4a359] bg-[#2e1f14] text-[#faf2e4]'
-                    : 'border-[#4b3320] bg-[#22170f] text-[#ecdcc4]'
+                    ? 'border-[var(--color-accent)] bg-[var(--color-surface-active)] text-[var(--color-text)]'
+                    : 'border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text)]'
                 }`}
               >
                 <button
@@ -397,7 +397,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   data-testid="lobby-player-profile-btn"
                   aria-label="Открыть профиль игрока"
                   title="Анкета и рейтинг игрока"
-                  className="inline-flex items-center gap-1.5 sm:gap-2 h-full pl-1 pr-2 sm:pl-1.5 sm:pr-2.5 rounded-l-xl hover:bg-[#2d1e13] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 sm:gap-2 h-full pl-1 pr-2 sm:pl-1.5 sm:pr-2.5 rounded-l-xl hover:bg-[var(--color-surface-hover)] transition-colors cursor-pointer"
                 >
                   <AvatarDisplay
                     avatar={profile.avatar}
@@ -416,11 +416,11 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   aria-haspopup="menu"
                   aria-expanded={profileMenuOpen}
                   aria-label="Открыть меню игрока"
-                  className="inline-flex items-center justify-center h-full px-1.5 sm:px-2 border-l border-[#3d291a] rounded-r-xl hover:bg-[#2d1e13] transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center h-full px-1.5 sm:px-2 border-l border-[var(--color-border-subtle)] rounded-r-xl hover:bg-[var(--color-surface-hover)] transition-colors cursor-pointer"
                 >
                   <ChevronDown
-                    className={`w-3.5 h-3.5 text-[#bfa98a] shrink-0 transition-transform duration-150 ${
-                      profileMenuOpen ? 'rotate-180 text-[#e5b869]' : ''
+                    className={`w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0 transition-transform duration-150 ${
+                      profileMenuOpen ? 'rotate-180 text-[var(--color-accent)]' : ''
                     }`}
                     aria-hidden="true"
                   />
@@ -432,7 +432,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   role="menu"
                   data-testid="lobby-profile-menu"
                   aria-label={profile.name}
-                  className="absolute right-0 top-[calc(100%+8px)] z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-[#563a23] bg-[#1a110b] shadow-[0_18px_48px_rgba(0,0,0,0.7)] py-1.5"
+                  className="absolute right-0 top-[calc(100%+8px)] z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] shadow-[0_18px_48px_rgba(0,0,0,0.7)] py-1.5"
                 >
                   {/* 1. Account / Profile */}
                   <button
@@ -443,9 +443,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       onOpenAccount();
                     }}
                     data-testid="lobby-account-shortcut-btn"
-                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-[#faf2e4] hover:bg-[#2a1c12] transition-colors cursor-pointer"
+                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] transition-colors cursor-pointer"
                   >
-                    <UserIcon className="w-4 h-4 text-[#d4a359] shrink-0" />
+                    <UserIcon className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
                     <span className="truncate">{t('lobbyMenuProfile')}</span>
                   </button>
 
@@ -458,9 +458,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       onOpenWallet();
                     }}
                     data-testid="lobby-menu-cashier-btn"
-                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-[#faf2e4] hover:bg-[#2a1c12] transition-colors cursor-pointer"
+                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] transition-colors cursor-pointer"
                   >
-                    <Wallet className="w-4 h-4 text-[#4ade80] shrink-0" />
+                    <Wallet className="w-4 h-4 text-emerald-400 shrink-0" />
                     <span className="truncate">{t('lobbyMenuCashier')}</span>
                   </button>
 
@@ -473,7 +473,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         onOpenShop();
                       }}
                       data-testid="lobby-menu-shop-btn"
-                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-amber-200 hover:bg-[#2a1c12] transition-colors cursor-pointer"
+                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-amber-200 hover:bg-[var(--color-surface-hover)] transition-colors cursor-pointer"
                     >
                       <ShoppingBag className="w-4 h-4 text-amber-300 shrink-0" />
                       <span className="truncate">Магазин</span>
@@ -489,23 +489,23 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       onOpenRules();
                     }}
                     data-testid="lobby-rules-btn"
-                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-[#faf2e4] hover:bg-[#2a1c12] transition-colors cursor-pointer"
+                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] transition-colors cursor-pointer"
                   >
-                    <BookOpen className="w-4 h-4 text-[#d4a359] shrink-0" />
+                    <BookOpen className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
                     <span className="truncate">{t('lobbyMenuRules')}</span>
                   </button>
 
                   {/* 4. Language selector inside profile dropdown */}
                   <div
-                    className="mt-1 pt-1.5 pb-1.5 px-3.5 border-t border-[#342215] flex items-center justify-between gap-2"
+                    className="mt-1 pt-1.5 pb-1.5 px-3.5 border-t border-[var(--color-border-subtle)] flex items-center justify-between gap-2"
                     data-testid="lobby-language-switcher"
                   >
-                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#ccb79a] shrink-0">
-                      <Globe className="w-4 h-4 text-[#d4a359] shrink-0" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--color-text-secondary)] shrink-0">
+                      <Globe className="w-4 h-4 text-[var(--color-accent)] shrink-0" aria-hidden="true" />
                       <span>Язык</span>
                     </span>
                     <div
-                      className="inline-flex items-center gap-0.5 rounded-lg border border-[#3d291a] bg-[#140d09] p-0.5"
+                      className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-0.5"
                       role="group"
                       aria-label="Выбор языка"
                     >
@@ -524,8 +524,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                             data-lang-option={opt.code}
                             className={`px-2 py-1 rounded-md text-[11px] font-bold tracking-wide leading-none transition-colors cursor-pointer ${
                               active
-                                ? 'bg-[#d4a359] text-[#1a1008]'
-                                : 'text-[#bfa98a] hover:bg-[#2a1c12] hover:text-[#faf2e4]'
+                                ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)]'
+                                : 'text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]'
                             }`}
                           >
                             {opt.shortLabel}
@@ -545,15 +545,15 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         onOpenAdmin();
                       }}
                       data-testid="admin-panel-btn"
-                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-bold text-[#e5b869] bg-[#25190f]/75 hover:bg-[#342214] transition-colors cursor-pointer"
+                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-bold text-[var(--color-accent)] bg-[var(--color-surface-elevated)]/85 hover:bg-[var(--color-surface-hover)] transition-colors cursor-pointer"
                     >
-                      <ShieldCheck className="w-4 h-4 text-[#e5b869] shrink-0" />
+                      <ShieldCheck className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
                       <span className="truncate">{t('lobbyAdminPanel')}</span>
                     </button>
                   )}
 
                   {/* 6. Divider + Sign Out / Sign In */}
-                  <div className="mt-1 pt-1 border-t border-[#342215]">
+                  <div className="mt-1 pt-1 border-t border-[var(--color-border-subtle)]">
                     {authUser ? (
                       <button
                         type="button"
@@ -563,7 +563,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                           void onSignOutGoogle();
                         }}
                         data-testid="lobby-logout-btn"
-                        className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-[#f87171] hover:bg-[#2d1513] transition-colors cursor-pointer"
+                        className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-rose-400 hover:bg-rose-950/35 transition-colors cursor-pointer"
                       >
                         <LogOut className="w-4 h-4 shrink-0" />
                         <span className="truncate">{t('lobbySignOut')}</span>
@@ -577,9 +577,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                           onOpenAuth();
                         }}
                         data-testid="lobby-google-signin-btn"
-                        className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-[#f5d597] hover:bg-[#2a1c12] transition-colors cursor-pointer"
+                        className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold text-[var(--color-accent)] hover:bg-[var(--color-surface-hover)] transition-colors cursor-pointer"
                       >
-                        <LogIn className="w-4 h-4 text-[#e5b869] shrink-0" />
+                        <LogIn className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
                         <span className="truncate">{t('authSignInGoogle')}</span>
                       </button>
                     )}
@@ -591,14 +591,14 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
         </header>
 
         {/* Lobby Workspace: Title + Actions, Mode Filter + Refresh, Open Tables */}
-        <section className="rounded-2xl border border-[var(--app-panel-border,#4a311e)] bg-[var(--app-panel-bg,#1a110b)]/95 p-3 sm:p-5 gap-2.5 sm:gap-3.5 shadow-xl flex-1 min-h-0 flex flex-col overflow-hidden">
+        <section className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-3 sm:p-5 gap-2.5 sm:gap-3.5 shadow-xl flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* Panel Header Row 1: Title + Meta on left, Bot & Create Table buttons on right */}
           <div className="shrink-0 touch-none flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
             <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-              <h2 className="font-display text-base sm:text-xl font-bold text-[#faf2e4] whitespace-nowrap">
+              <h2 className="font-display text-base sm:text-xl font-bold text-[var(--color-text)] whitespace-nowrap">
                 {t('lobbyOnlineTitle')}
               </h2>
-              <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-[#bfa98a]">
+              <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-[var(--color-text-muted)]">
                 <span className="tabular-nums">
                   {t('lobbyOpenTablesCount', { count: visibleTables.length })}
                 </span>
@@ -617,9 +617,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 disabled={busy}
                 onClick={() => openSetupModal('ai')}
                 data-testid="open-bot-match-btn"
-                className="inline-flex items-center justify-center gap-1.5 h-9 sm:h-10 px-2.5 sm:px-4 rounded-xl border border-[#624328] bg-[#2b1c12] hover:bg-[#3a2618] disabled:opacity-50 text-xs sm:text-sm font-semibold text-[#faf2e4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 h-9 sm:h-10 px-2.5 sm:px-4 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50 text-xs sm:text-sm font-semibold text-[var(--color-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Cpu className="w-4 h-4 text-[#d4a359] shrink-0" />
+                <Cpu className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
                 <span className="truncate">{t('lobbyPlayBot')}</span>
               </button>
 
@@ -628,7 +628,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 disabled={busy || isBanned}
                 onClick={() => openSetupModal('online')}
                 data-testid="open-create-table-btn"
-                className="inline-flex items-center justify-center gap-1.5 h-9 sm:h-10 px-2.5 sm:px-4 rounded-xl bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--app-accent-text,#1a1008)] shadow-[0_6px_18px_rgba(212,163,89,0.2)] transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                className="inline-flex items-center justify-center gap-1.5 h-9 sm:h-10 px-2.5 sm:px-4 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--color-accent-text)] shadow-md transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
               >
                 <Plus className="w-4 h-4 shrink-0" />
                 <span className="truncate">{t('lobbyCreateTable')}</span>
@@ -637,9 +637,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
           </div>
 
           {/* Panel Header Row 2: Mode Filter + Refresh */}
-          <div className="shrink-0 touch-none flex items-center justify-between gap-2 pb-2.5 sm:pb-3.5 border-b border-[#342215]">
+          <div className="shrink-0 touch-none flex items-center justify-between gap-2 pb-2.5 sm:pb-3.5 border-b border-[var(--color-border-subtle)]">
             <div
-              className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#120b07] border border-[#3a2618] overflow-x-auto"
+              className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--color-surface-subtle)] border border-[var(--color-border-subtle)] overflow-x-auto"
               role="group"
               aria-label={t('lobbyOnlineTitle')}
             >
@@ -657,8 +657,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   data-lobby-filter={item.id}
                   className={`px-3 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     filter === item.id
-                      ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                      : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                      ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                   }`}
                 >
                   {item.label}
@@ -673,10 +673,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               data-testid="lobby-refresh-btn"
               aria-label={t('lobbyRefresh')}
               title={t('lobbyRefresh')}
-              className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-[#4c3320] bg-[#241810] hover:bg-[#312016] text-xs font-semibold text-[#f3ead8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 text-[#d4a359] ${
+                className={`w-3.5 h-3.5 text-[var(--color-accent)] ${
                   loadingTables ? 'animate-spin' : ''
                 }`}
               />
@@ -707,19 +707,19 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
           )}
 
           {/* Open Tables Scrollable Area */}
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y flex flex-col">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y flex flex-col theme-scrollbar">
           {visibleTables.length === 0 ? (
             <div
               className="flex-1 min-h-0 flex flex-col items-center justify-center text-center py-4 sm:py-10 px-2.5 sm:px-4 touch-none"
               data-testid="lobby-empty-state"
             >
-              <div className="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-[#261910] border border-[#4c3422] flex items-center justify-center mb-2.5 sm:mb-3.5 shrink-0">
-                <Users className="w-5 h-5 sm:w-7 sm:h-7 text-[#d4a359]" />
+              <div className="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-[var(--color-surface-elevated)] border border-[var(--color-border)] flex items-center justify-center mb-2.5 sm:mb-3.5 shrink-0">
+                <Users className="w-5 h-5 sm:w-7 sm:h-7 text-[var(--color-accent)]" />
               </div>
-              <h3 className="font-display text-xl sm:text-2xl font-bold text-[#faf2e4] leading-tight">
+              <h3 className="font-display text-xl sm:text-2xl font-bold text-[var(--color-text)] leading-tight">
                 {filter === 'all' ? t('lobbyEmptyAll') : t('lobbyEmptyFiltered')}
               </h3>
-              <p className="mt-1 sm:mt-1.5 text-xs sm:text-sm text-[#bfa98a] max-w-md leading-snug">
+              <p className="mt-1 sm:mt-1.5 text-xs sm:text-sm text-[var(--color-text-muted)] max-w-md leading-snug">
                 {t('lobbyEmptyDesc')}
               </p>
               <div className="mt-3.5 sm:mt-5 grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-center gap-2 sm:gap-3 w-full max-w-sm sm:max-w-none">
@@ -728,7 +728,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   disabled={busy || isBanned}
                   onClick={() => openSetupModal('online')}
                   data-testid="empty-create-table-btn"
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--app-accent-text,#1a1008)] transition-all whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--color-accent-text)] transition-all whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Plus className="w-4 h-4 shrink-0" />
                   <span className="truncate">{t('lobbyCreateTable')}</span>
@@ -738,9 +738,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   disabled={busy}
                   onClick={() => openSetupModal('ai')}
                   data-testid="empty-play-bot-btn"
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:px-5 sm:py-2.5 rounded-xl border border-[#5d4024] bg-[#261910] hover:bg-[#332216] text-xs sm:text-sm font-semibold text-[#faf2e4] transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:px-5 sm:py-2.5 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs sm:text-sm font-semibold text-[var(--color-text)] transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  <Cpu className="w-4 h-4 text-[#d4a359] shrink-0" />
+                  <Cpu className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
                   <span className="truncate">{t('lobbyPlayBot')}</span>
                 </button>
               </div>
@@ -764,7 +764,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     data-testid="open-table-card"
                     data-table-mode={table.mode}
                     data-table-stake={tableStake}
-                    className="rounded-xl border border-[#46301e] bg-[#21160f] p-4 flex flex-col justify-between gap-3.5 hover:border-[#6c4a2e] transition-colors"
+                    className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-4 flex flex-col justify-between gap-3.5 hover:border-[var(--color-border-strong)] transition-colors"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
@@ -775,10 +775,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                           activeRing
                         />
                         <div className="min-w-0">
-                          <h3 className="text-base font-bold text-[#faf2e4] truncate">
+                          <h3 className="text-base font-bold text-[var(--color-text)] truncate">
                             {creator.name}
                           </h3>
-                          <div className="text-xs text-[#bfa98a] tabular-nums truncate mt-0.5">
+                          <div className="text-xs text-[var(--color-text-muted)] tabular-nums truncate mt-0.5">
                             {t('lobbyRating', { rating: creator.rating })}
                             {creator.country ? ` · ${creator.country}` : ''}
                           </div>
@@ -786,7 +786,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       </div>
 
                       <div className="text-right shrink-0 whitespace-nowrap">
-                        <div className="text-xs text-[#d4a359] font-semibold">
+                        <div className="text-xs text-[var(--color-accent)] font-semibold">
                           {hostSide === 'white'
                             ? t('lobbyPlaysWhite')
                             : t('lobbyPlaysBlack')}
@@ -795,7 +795,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     </div>
 
                     {/* Stake & Pot Highlight Row */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-900/50 bg-[#121611] px-3 py-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-[var(--color-surface-subtle)] px-3 py-2 text-xs">
                       <div
                         className="inline-flex items-center gap-1.5 font-semibold"
                         data-testid="table-stake-badge"
@@ -803,14 +803,14 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       >
                         <Banknote
                           className={`w-3.5 h-3.5 ${
-                            tableStake > 0 ? 'text-emerald-400' : 'text-[#8e7456]'
+                            tableStake > 0 ? 'text-emerald-400' : 'text-[var(--color-text-dim)]'
                           }`}
                         />
                         <span
                           className={
                             tableStake > 0
                               ? 'text-emerald-200 font-mono-tabular'
-                              : 'text-[#bfa98a]'
+                              : 'text-[var(--color-text-muted)]'
                           }
                         >
                           {tableStake > 0
@@ -823,20 +823,20 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                           {t('lobbyPotTimer', { pot: formatCredits(tableStake * 2) })}
                         </div>
                       ) : (
-                        <div className="text-[11px] text-[#8e7456]">
+                        <div className="text-[11px] text-[var(--color-text-dim)]">
                           {t('lobbyNoCoinDeduction')}
                         </div>
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[#362417]">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-[#dfd1bc]">
-                        <span className="font-semibold text-[#faf2e4]">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[var(--color-border-subtle)]">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-secondary)]">
+                        <span className="font-semibold text-[var(--color-text)]">
                           {table.mode === 'short'
                             ? t('backgammonShort')
                             : t('backgammonLong')}
                         </span>
-                        <span aria-hidden="true" className="text-[#8e7456]">
+                        <span aria-hidden="true" className="text-[var(--color-text-dim)]">
                           ·
                         </span>
                         <span className="tabular-nums">
@@ -844,10 +844,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         </span>
                         {table.targetScore > 1 && (
                           <>
-                            <span aria-hidden="true" className="text-[#8e7456]">
+                            <span aria-hidden="true" className="text-[var(--color-text-dim)]">
                               ·
                             </span>
-                            <span className="text-[#bfa98a]">
+                            <span className="text-[var(--color-text-muted)]">
                               {table.scoringMode === 'wins'
                                 ? t('lobbyScoringWins')
                                 : t('lobbyScoringPoints')}
@@ -875,7 +875,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed ${
                           insufficientJoinBalance && onOpenBalanceModal
                             ? 'border border-amber-500/60 bg-amber-950/60 text-amber-100 hover:bg-amber-900/60'
-                            : 'bg-[var(--app-accent,#d4a359)] hover:brightness-110 disabled:bg-[var(--app-panel-surface,#332216)] disabled:text-[#9c8467] text-[var(--app-accent-text,#1a1008)]'
+                            : 'bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:bg-[var(--color-surface-active)] disabled:text-[var(--color-text-dim)] text-[var(--color-accent-text)]'
                         }`}
                       >
                         {insufficientJoinBalance && onOpenBalanceModal ? (
@@ -914,17 +914,17 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
           aria-labelledby="create-table-title"
           data-testid="create-table-modal"
         >
-          <div className="w-full max-w-md max-h-[92vh] overflow-y-auto overscroll-contain touch-pan-y rounded-2xl border border-[#6e4c2e] bg-[#1d130d] text-[#f3ead8] p-5 sm:p-6 shadow-2xl">
-            <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-[#342215]">
+          <div className="w-full max-w-md max-h-[92vh] overflow-y-auto overscroll-contain touch-pan-y theme-scrollbar rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] p-5 sm:p-6 shadow-2xl">
+            <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-[var(--color-border-subtle)]">
               <div className="flex items-center gap-2.5">
                 {setupTargetKind === 'ai' ? (
-                  <Cpu className="w-5 h-5 text-[#e5b869]" />
+                  <Cpu className="w-5 h-5 text-[var(--color-accent)]" />
                 ) : (
-                  <Layers className="w-5 h-5 text-[#e5b869]" />
+                  <Layers className="w-5 h-5 text-[var(--color-accent)]" />
                 )}
                 <h2
                   id="create-table-title"
-                  className="font-display text-2xl font-bold text-[#faf2e4]"
+                  className="font-display text-2xl font-bold text-[var(--color-text)]"
                 >
                   {setupTargetKind === 'ai'
                     ? t('setupTitleBot')
@@ -935,24 +935,24 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 type="button"
                 onClick={() => setSetupTargetKind(null)}
                 aria-label={t('close')}
-                className="p-1.5 rounded-lg border border-[#3e2919] bg-[#261910] hover:bg-[#332216] text-[#cbb699] cursor-pointer"
+                className="p-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-[var(--color-text-secondary)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 mt-4 p-1 rounded-xl bg-[#120b07] border border-[#3a2618]">
+            <div className="grid grid-cols-2 gap-1.5 mt-4 p-1 rounded-xl bg-[var(--color-surface-subtle)] border border-[var(--color-border-subtle)]">
               <button
                 type="button"
                 onClick={() => setSetupTargetKind('online')}
                 data-setup-kind="online"
                 className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   setupTargetKind === 'online'
-                    ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                    : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                    ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                 }`}
               >
-                <Globe className="w-3.5 h-3.5 text-[#d4a359]" />
+                <Globe className="w-3.5 h-3.5 text-[var(--color-accent)]" />
                 <span>{t('setupOnlineTab')}</span>
               </button>
               <button
@@ -961,11 +961,11 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 data-setup-kind="ai"
                 className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   setupTargetKind === 'ai'
-                    ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                    : 'text-[#bca587] hover:text-[#faf2e4] border border-transparent'
+                    ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                 }`}
               >
-                <Cpu className="w-3.5 h-3.5 text-[#d4a359]" />
+                <Cpu className="w-3.5 h-3.5 text-[var(--color-accent)]" />
                 <span>{t('setupAiTab')}</span>
               </button>
             </div>
@@ -976,7 +976,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             >
               {/* Game Mode */}
               <div>
-                <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5">
+                <div className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)] mb-1.5">
                   {t('setupGameMode')}
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -986,8 +986,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     data-create-mode="short"
                     className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       newMode === 'short'
-                        ? 'bg-[#362215] border-[#d4a359] text-[#faf2e4]'
-                        : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4]'
+                        ? 'bg-[var(--color-surface-active)] border-[var(--color-accent)] text-[var(--color-text)]'
+                        : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
                     }`}
                   >
                     {t('backgammonShort')}
@@ -998,8 +998,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     data-create-mode="long"
                     className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       newMode === 'long'
-                        ? 'bg-[#362215] border-[#d4a359] text-[#faf2e4]'
-                        : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4]'
+                        ? 'bg-[var(--color-surface-active)] border-[var(--color-accent)] text-[var(--color-text)]'
+                        : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
                     }`}
                   >
                     {t('backgammonLong')}
@@ -1009,7 +1009,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
 
               {/* Match Format */}
               <div>
-                <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5">
+                <div className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)] mb-1.5">
                   {t('setupMatchFormat')}
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -1021,8 +1021,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       data-create-target={opt.value}
                       className={`px-3 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                         newTarget === opt.value
-                          ? 'bg-[#362215] border-[#d4a359] text-[#faf2e4]'
-                          : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4]'
+                          ? 'bg-[var(--color-surface-active)] border-[var(--color-accent)] text-[var(--color-text)]'
+                          : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
                       }`}
                     >
                       {opt.label}
@@ -1033,7 +1033,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
 
               {/* Scoring Mode */}
               <div>
-                <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5">
+                <div className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)] mb-1.5">
                   {t('setupScoringMode')}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1044,10 +1044,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     data-create-scoring="wins"
                     className={`px-3 py-2 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap ${
                       newTarget === 1
-                        ? 'opacity-45 bg-[#150e09] border-[#2e1e13] text-[#8d765c] cursor-not-allowed'
+                        ? 'opacity-45 bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-dim)] cursor-not-allowed'
                         : newScoring === 'wins'
-                        ? 'bg-[#362215] border-[#d4a359] text-[#faf2e4] cursor-pointer'
-                        : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4] cursor-pointer'
+                        ? 'bg-[var(--color-surface-active)] border-[var(--color-accent)] text-[var(--color-text)] cursor-pointer'
+                        : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer'
                     }`}
                   >
                     {t('setupScoringWinsFull')}
@@ -1059,10 +1059,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     data-create-scoring="points"
                     className={`px-3 py-2 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap ${
                       newTarget === 1
-                        ? 'opacity-45 bg-[#150e09] border-[#2e1e13] text-[#8d765c] cursor-not-allowed'
+                        ? 'opacity-45 bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-dim)] cursor-not-allowed'
                         : newScoring === 'points'
-                        ? 'bg-[#362215] border-[#d4a359] text-[#faf2e4] cursor-pointer'
-                        : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4] cursor-pointer'
+                        ? 'bg-[var(--color-surface-active)] border-[var(--color-accent)] text-[var(--color-text)] cursor-pointer'
+                        : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer'
                     }`}
                   >
                     {t('setupScoringPointsFull')}
@@ -1073,7 +1073,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               {/* AI Difficulty */}
               {setupTargetKind === 'ai' && (
                 <div>
-                  <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5">
+                  <div className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)] mb-1.5">
                     {t('setupAiDifficulty')}
                   </div>
                   <div className="grid grid-cols-3 gap-2">
@@ -1085,8 +1085,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         data-ai-difficulty={opt.value}
                         className={`px-3 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                           newDifficulty === opt.value
-                            ? 'bg-[#362215] border-[#d4a359] text-[#faf2e4]'
-                            : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4]'
+                            ? 'bg-[var(--color-surface-active)] border-[var(--color-accent)] text-[var(--color-text)]'
+                            : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
                         }`}
                       >
                         {opt.label}
@@ -1100,7 +1100,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               {setupTargetKind === 'online' && (
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold tracking-wider text-[#b99f7d]">
+                    <span className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)]">
                       {t('setupStakeTitle')}
                     </span>
                     <span className="text-xs font-mono-tabular text-emerald-300">
@@ -1120,7 +1120,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         className={`px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                           normalizedStake === preset
                             ? 'bg-emerald-950/60 border-emerald-400/70 text-emerald-100'
-                            : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4]'
+                            : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
                         }`}
                       >
                         {formatCredits(preset)}
@@ -1131,7 +1131,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   <div>
                     <label
                       htmlFor="stake-custom-input"
-                      className="block text-[11px] font-medium text-[#9c8467] mb-1"
+                      className="block text-[11px] font-medium text-[var(--color-text-dim)] mb-1"
                     >
                       {t('setupStakeCustom')}
                     </label>
@@ -1151,7 +1151,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         )
                       }
                       data-testid="stake-custom-input"
-                      className="w-full px-3 py-2 rounded-xl border border-[#4a311f] bg-[#140d09] font-mono-tabular text-sm text-[#faf2e4] focus:outline-none focus:border-[#d4a359]"
+                      className="w-full px-3 py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
                     />
                   </div>
 
@@ -1167,7 +1167,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   {insufficientCreateBalance && (
                     <div className="space-y-2 rounded-xl border border-rose-500/35 bg-rose-950/30 p-2.5">
                       <p
-                        className="text-xs font-semibold text-[#fca5a5]"
+                        className="text-xs font-semibold text-rose-300"
                         data-testid="stake-balance-error"
                       >
                         {t('setupInsufficientCoins', {
@@ -1193,17 +1193,17 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
 
                   {normalizedStake > 0 && !insufficientCreateBalance && !stakeValidationError && (
                     <div
-                      className="rounded-xl border border-[#452e1d] bg-[#140d09] p-3 space-y-1 text-xs"
+                      className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 space-y-1 text-xs"
                       data-testid="stake-preview-box"
                     >
-                      <div className="flex items-center justify-between text-[#dfd1bc]">
+                      <div className="flex items-center justify-between text-[var(--color-text-secondary)]">
                         <span>{t('setupPotX2')}</span>
-                        <span className="font-mono-tabular font-bold text-[#faf2e4]">
+                        <span className="font-mono-tabular font-bold text-[var(--color-text)]">
                           {formatCredits(stakeSettlementPreview.pot)}
                         </span>
                       </div>
                       {PLATFORM_FEE_ENABLED && (
-                        <div className="flex items-center justify-between text-[#bfa98a]">
+                        <div className="flex items-center justify-between text-[var(--color-text-muted)]">
                           <span>
                             {t('setupPlatformFee', { percent: activeRakePercent })}
                           </span>
@@ -1212,13 +1212,13 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                           </span>
                         </div>
                       )}
-                      <div className="flex items-center justify-between text-[#86efac] font-semibold">
+                      <div className="flex items-center justify-between text-emerald-300 font-semibold">
                         <span>{t('setupWinnerPayout')}</span>
                         <span className="font-mono-tabular">
                           {formatCredits(stakeSettlementPreview.winAmount)}
                         </span>
                       </div>
-                      <div className="pt-1 border-t border-[#2d1e13] text-[11px] text-[#9c8467]">
+                      <div className="pt-1 border-t border-[var(--color-border-subtle)] text-[11px] text-[var(--color-text-dim)]">
                         {t('setupTimerRule')}
                       </div>
                     </div>
@@ -1228,7 +1228,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
 
               {/* Color Choice */}
               <div>
-                <div className="text-xs font-semibold tracking-wider text-[#b99f7d] mb-1.5">
+                <div className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)] mb-1.5">
                   {t('setupColorSide')}
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -1240,8 +1240,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       data-create-color={opt.value}
                       className={`px-3 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                         newColor === opt.value
-                          ? 'bg-[#362215] border-[#d4a359] text-[#faf2e4]'
-                          : 'bg-[#150e09] border-[#3a2618] text-[#bca587] hover:text-[#faf2e4]'
+                          ? 'bg-[var(--color-surface-active)] border-[var(--color-accent)] text-[var(--color-text)]'
+                          : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
                       }`}
                     >
                       {opt.label}
@@ -1250,11 +1250,11 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-[#342215] flex items-center justify-end gap-2.5">
+              <div className="pt-2 border-t border-[var(--color-border-subtle)] flex items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={() => setSetupTargetKind(null)}
-                  className="px-4 py-2.5 rounded-xl border border-[#4a311f] bg-[#241810] hover:bg-[#312016] text-xs sm:text-sm font-semibold text-[#dfcfae] transition-colors whitespace-nowrap cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs sm:text-sm font-semibold text-[var(--color-text-secondary)] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   {t('cancel')}
                 </button>
@@ -1262,7 +1262,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   type="submit"
                   disabled={busy || insufficientCreateBalance || Boolean(stakeValidationError)}
                   data-testid="confirm-create-table-btn"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#d4a359] hover:bg-[#e1b46c] disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-bold text-[#1a1008] transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-bold text-[var(--color-accent-text)] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   {setupTargetKind === 'ai' ? (
                     <>

@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
+  Banknote,
   Check,
-  Coins,
   Copy,
   Crown,
   Flame,
@@ -21,7 +21,7 @@ import {
   getPlayerRank,
   resolveProfileDisplayStats,
 } from '../services/playerStatsLogic';
-import { formatCoins } from '../services/walletLogic';
+import { formatCredits } from '../game/skinShop';
 import { AvatarDisplay } from './AvatarDisplay';
 
 interface PlayerProfileModalProps {
@@ -41,9 +41,9 @@ const RANK_STYLES: Record<
   { badgeClass: string; iconClass: string; barClass: string }
 > = {
   novice: {
-    badgeClass: 'border-[#6f5741]/70 bg-[#2b2017] text-[#d8c4a8]',
-    iconClass: 'text-[#bfa27d]',
-    barClass: 'from-[#8c6b49] to-[#c9a16d]',
+    badgeClass: 'border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] text-[var(--color-text-secondary)]',
+    iconClass: 'text-[var(--color-text-muted)]',
+    barClass: 'from-[var(--color-accent-deep)] to-[var(--color-accent)]',
   },
   player: {
     badgeClass: 'border-[#a5773c]/70 bg-[#362413] text-[#f3d18d]',
@@ -160,7 +160,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative max-h-[92vh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-2xl border border-[#8e6334]/65 bg-gradient-to-b from-[#2b1a10] via-[#1f130c] to-[#160d08] p-5 text-[#f3ead8] shadow-[0_24px_64px_rgba(0,0,0,0.72)] sm:p-6"
+        className="relative max-h-[92vh] w-full max-w-xl overflow-y-auto overscroll-contain theme-scrollbar rounded-2xl border border-[var(--color-border-strong)] bg-gradient-to-b from-[var(--color-surface-elevated)] via-[var(--color-surface)] to-[var(--color-bg-deep)] p-5 text-[var(--color-text)] shadow-[0_24px_64px_rgba(0,0,0,0.72)] sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -168,7 +168,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
           onClick={onClose}
           aria-label="Закрыть профиль"
           data-testid="player-profile-close-btn"
-          className="absolute right-3.5 top-3.5 rounded-lg border border-[#4a311e] bg-[#2a1b12]/90 p-1.5 text-[#c8b291] transition hover:border-[#b98948] hover:text-[#f4e7d3] cursor-pointer"
+          className="absolute right-3.5 top-3.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-1.5 text-[var(--color-text-secondary)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-text)] cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
@@ -177,14 +177,14 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
         <div className="pr-8">
           <h2
             id="player-profile-modal-title"
-            className="font-display text-2xl font-bold tracking-wide text-[#f6e8d2]"
+            className="font-display text-2xl font-bold tracking-wide text-[var(--color-text)]"
           >
             Анкета игрока
           </h2>
         </div>
 
         {/* Identity Header Card */}
-        <div className="mt-4 rounded-2xl border border-[#6f4b27]/70 bg-[#140c07]/90 p-4 sm:p-5">
+        <div className="mt-4 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)]/90 p-4 sm:p-5">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-3.5 min-w-0">
               <div className="relative shrink-0">
@@ -195,18 +195,18 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                   activeRing
                 />
                 <span
-                  className={`absolute -bottom-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-[#8e6334] bg-[#1e130c] shadow ${rankStyle.iconClass}`}
+                  className={`absolute -bottom-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-[var(--color-border-strong)] bg-[var(--color-surface)] shadow ${rankStyle.iconClass}`}
                 >
                   <RankIcon rankId={rank.id} className="h-3.5 w-3.5" />
                 </span>
               </div>
 
               <div className="min-w-0 flex-1">
-                <div className="truncate text-lg font-bold text-[#faf2e4]">
+                <div className="truncate text-lg font-bold text-[var(--color-text)]">
                   {profile.name}
                 </div>
                 {profile.country && (
-                  <div className="truncate text-xs text-[#bfa98a]">
+                  <div className="truncate text-xs text-[var(--color-text-muted)]">
                     {profile.country}
                   </div>
                 )}
@@ -218,13 +218,13 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                     onClick={() => void handleCopyId()}
                     data-testid="profile-copy-id-btn"
                     title="Скопировать ID игрока"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#4a311e] bg-[#21150e] px-2 py-1 font-mono-tabular text-[11px] font-semibold text-[#d7c2a3] transition hover:border-[#b98948] hover:text-[#faf2e4] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-2 py-1 font-mono-tabular text-[11px] font-semibold text-[var(--color-text-secondary)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-text)] cursor-pointer"
                   >
                     <span>ID {numericId}</span>
                     {copiedId ? (
                       <Check className="h-3 w-3 text-emerald-400" aria-hidden="true" />
                     ) : (
-                      <Copy className="h-3 w-3 text-[#d4a359]" aria-hidden="true" />
+                      <Copy className="h-3 w-3 text-[var(--color-accent)]" aria-hidden="true" />
                     )}
                   </button>
                   {copiedId && (
@@ -248,17 +248,17 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
             </div>
 
             {/* Balance with + button */}
-            <div className="flex items-center justify-between gap-2.5 rounded-xl border border-[#5f4124] bg-gradient-to-b from-[#2b1c11] to-[#1d120b] px-3.5 py-2.5 sm:flex-col sm:items-end sm:justify-center sm:min-w-[140px]">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#b99f7d]">
-                <Coins className="h-3.5 w-3.5 text-[#e5b869]" aria-hidden="true" />
-                <span>Баланс</span>
+            <div className="flex items-center justify-between gap-2.5 rounded-xl border border-emerald-500/35 bg-emerald-950/20 px-3.5 py-2.5 sm:flex-col sm:items-end sm:justify-center sm:min-w-[140px]">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-200/90">
+                <Banknote className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                <span>Ставки (credits)</span>
               </div>
               <div className="flex items-center gap-2">
                 <span
                   data-testid="profile-coins-balance"
-                  className="font-mono-tabular text-lg font-bold text-[#f5d080]"
+                  className="font-mono-tabular text-lg font-bold text-emerald-200"
                 >
-                  {formatCoins(coinsBalance)}
+                  {formatCredits(coinsBalance)}
                 </span>
                 <button
                   type="button"
@@ -269,7 +269,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                   aria-label="Пополнить баланс"
                   title="Пополнить баланс"
                   data-testid="profile-balance-plus-btn"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#e5b869]/60 bg-[#d4a359]/20 text-[#ffe19b] transition hover:bg-[#d4a359]/35 cursor-pointer"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-accent)] transition hover:brightness-110 cursor-pointer"
                 >
                   <Plus className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -280,7 +280,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
 
         {/* Mode Switcher Tabs */}
         <div
-          className="mt-4 grid grid-cols-3 gap-1 rounded-xl border border-[#3e2919] bg-[#120b07] p-1"
+          className="mt-4 grid grid-cols-3 gap-1 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-1"
           role="tablist"
           aria-label="Режим статистики"
         >
@@ -296,8 +296,8 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                 onClick={() => setStatsTab(tab.id)}
                 className={`rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'border border-[#d4a359]/65 bg-[#362215] text-[#faf2e4] shadow-sm'
-                    : 'border border-transparent text-[#bca587] hover:text-[#faf2e4]'
+                    ? 'border border-[var(--color-accent-border)] bg-[var(--color-surface-active)] text-[var(--color-text)] shadow-sm'
+                    : 'border border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
                 }`}
               >
                 {tab.label}
@@ -309,7 +309,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
         {/* Stats Grid */}
         {!statsReady && (
           <div
-            className="mt-3 rounded-xl border border-[#5d3a2c] bg-[#241611] px-3.5 py-2.5 text-center text-xs text-[#f1c4b2]"
+            className="mt-3 rounded-xl border border-rose-500/35 bg-rose-950/30 px-3.5 py-2.5 text-center text-xs text-rose-200"
             data-testid="player-profile-stats-unavailable"
           >
             {cloudProfileError === 'permission-denied'
@@ -319,27 +319,27 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
         )}
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           {/* Card 1: Rating */}
-          <div className="rounded-xl border border-[#5f4124]/80 bg-gradient-to-br from-[#281910] to-[#160e09] p-4">
+          <div className="rounded-xl border border-[var(--color-border)] bg-gradient-to-br from-[var(--color-surface-elevated)] to-[var(--color-surface-subtle)] p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#b99f7d]">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
                 Рейтинг (ELO)
               </span>
-              <Trophy className="h-4 w-4 text-[#e5b869]" aria-hidden="true" />
+              <Trophy className="h-4 w-4 text-[var(--color-accent)]" aria-hidden="true" />
             </div>
             <div
               data-testid="profile-rating-value"
-              className="mt-1.5 font-mono-tabular text-3xl font-bold text-[#f6d388]"
+              className="mt-1.5 font-mono-tabular text-3xl font-bold text-[var(--color-accent)]"
             >
               {statsReady ? Math.max(0, Math.round(profile.rating)) : '—'}
             </div>
             <div className="mt-2.5">
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#3a2618]">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-surface-active)]">
                 <div
                   className={`h-full rounded-full bg-gradient-to-r transition-all duration-300 ${rankStyle.barClass}`}
                   style={{ width: `${statsReady ? rank.progressPercent : 0}%` }}
                 />
               </div>
-              <div className="mt-1.5 text-[11px] text-[#b49d7d]">
+              <div className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
                 {!statsReady
                   ? 'Ожидание данных профиля'
                   : rank.nextRating !== null
@@ -350,41 +350,41 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
           </div>
 
           {/* Card 2: Played / Wins / Losses */}
-          <div className="rounded-xl border border-[#4a311e] bg-[#160e09]/95 p-4 flex flex-col justify-between">
-            <div className="text-xs font-semibold uppercase tracking-wider text-[#b99f7d]">
+          <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)]/95 p-4 flex flex-col justify-between">
+            <div className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
               Сыграно / Победы / Поражения
             </div>
             <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-lg border border-[#3a2618] bg-[#21150e] px-2 py-2.5">
+              <div className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-2 py-2.5">
                 <div
                   data-testid="profile-games-played"
-                  className="font-mono-tabular text-xl font-bold text-[#faf2e4]"
+                  className="font-mono-tabular text-xl font-bold text-[var(--color-text)]"
                 >
                   {statsReady ? stats.gamesPlayed : '—'}
                 </div>
-                <div className="mt-0.5 text-[10px] font-medium text-[#a99375]">
+                <div className="mt-0.5 text-[10px] font-medium text-[var(--color-text-muted)]">
                   Сыграно
                 </div>
               </div>
               <div className="rounded-lg border border-emerald-500/25 bg-emerald-950/25 px-2 py-2.5">
                 <div
                   data-testid="profile-wins"
-                  className="font-mono-tabular text-xl font-bold text-[#4ade80]"
+                  className="font-mono-tabular text-xl font-bold text-emerald-400"
                 >
                   {statsReady ? stats.wins : '—'}
                 </div>
-                <div className="mt-0.5 text-[10px] font-medium text-[#86efac]/80">
+                <div className="mt-0.5 text-[10px] font-medium text-emerald-300/80">
                   Победы
                 </div>
               </div>
               <div className="rounded-lg border border-rose-500/25 bg-rose-950/25 px-2 py-2.5">
                 <div
                   data-testid="profile-losses"
-                  className="font-mono-tabular text-xl font-bold text-[#f87171]"
+                  className="font-mono-tabular text-xl font-bold text-rose-400"
                 >
                   {statsReady ? stats.losses : '—'}
                 </div>
-                <div className="mt-0.5 text-[10px] font-medium text-[#fca5a5]/80">
+                <div className="mt-0.5 text-[10px] font-medium text-rose-300/80">
                   Поражения
                 </div>
               </div>
@@ -392,25 +392,25 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
           </div>
 
           {/* Card 3: Win Rate with Progress Bar */}
-          <div className="rounded-xl border border-[#4a311e] bg-[#160e09]/95 p-4">
+          <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)]/95 p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#b99f7d]">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
                 % побед
               </span>
               <span
                 data-testid="profile-winrate"
-                className="font-mono-tabular text-xl font-bold text-[#faf2e4]"
+                className="font-mono-tabular text-xl font-bold text-[var(--color-text)]"
               >
                 {statsReady ? `${stats.winRatePercent}%` : '—'}
               </span>
             </div>
-            <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full border border-[#3a2618] bg-[#241810]">
+            <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)]">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#b87f35] via-[#e5b869] to-[#4ade80] transition-all duration-300"
+                className="h-full rounded-full bg-gradient-to-r from-[var(--color-accent-deep)] via-[var(--color-accent)] to-[#4ade80] transition-all duration-300"
                 style={{ width: `${statsReady ? stats.winRatePercent : 0}%` }}
               />
             </div>
-            <div className="mt-2 text-[11px] text-[#a99375]">
+            <div className="mt-2 text-[11px] text-[var(--color-text-muted)]">
               {!statsReady
                 ? 'Статистика появится после загрузки профиля'
                 : stats.gamesPlayed > 0
@@ -420,25 +420,25 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
           </div>
 
           {/* Card 4: Best Win Streak */}
-          <div className="rounded-xl border border-[#4a311e] bg-[#160e09]/95 p-4 flex flex-col justify-between">
+          <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)]/95 p-4 flex flex-col justify-between">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#b99f7d]">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
                 Лучшая серия побед
               </span>
-              <Flame className="h-4 w-4 text-[#f59e0b]" aria-hidden="true" />
+              <Flame className="h-4 w-4 text-amber-500" aria-hidden="true" />
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
               <span
                 data-testid="profile-best-streak"
-                className="font-mono-tabular text-3xl font-bold text-[#f5d080]"
+                className="font-mono-tabular text-3xl font-bold text-[var(--color-accent)]"
               >
                 {statsReady ? stats.bestWinStreak : '—'}
               </span>
-              <span className="text-xs text-[#b49d7d]">подряд</span>
+              <span className="text-xs text-[var(--color-text-muted)]">подряд</span>
             </div>
-            <div className="mt-2 text-[11px] text-[#a99375]">
+            <div className="mt-2 text-[11px] text-[var(--color-text-muted)]">
               Текущая серия:{' '}
-              <span className="font-mono-tabular font-semibold text-[#f3ead8]">
+              <span className="font-mono-tabular font-semibold text-[var(--color-text)]">
                 {statsReady ? stats.currentWinStreak : '—'}
               </span>
             </div>
@@ -446,17 +446,17 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
         </div>
 
         {isModeEmpty && (
-          <div className="mt-3 rounded-xl border border-[#4a311e]/80 bg-[#1a110b]/80 px-3.5 py-2.5 text-center text-xs text-[#bfa98a]">
+          <div className="mt-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/80 px-3.5 py-2.5 text-center text-xs text-[var(--color-text-muted)]">
             В режиме «{statsTab === 'short' ? 'Короткие' : 'Длинные'}» пока нет завершённых онлайн-матчей.
           </div>
         )}
 
-        <p className="mt-3 text-center text-[11px] text-[#9b8466]">
+        <p className="mt-3 text-center text-[11px] text-[var(--color-text-dim)]">
           Рейтинг начисляется только за онлайн-матчи (+20 за победу, −15 за поражение, не ниже 0). Матчи против бота не влияют на рейтинг.
         </p>
 
         {/* Footer */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#4a311e] pt-3.5">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border-subtle)] pt-3.5">
           <button
             type="button"
             onClick={() => {
@@ -464,16 +464,16 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
               onEditProfile();
             }}
             data-testid="profile-edit-btn"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#5f4124] bg-[#261910] px-3.5 py-2 text-xs font-semibold text-[#f3ead8] transition hover:border-[#b98948] hover:bg-[#332215] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:bg-[var(--color-surface-hover)] cursor-pointer"
           >
-            <Pencil className="h-3.5 w-3.5 text-[#e5b869]" aria-hidden="true" />
+            <Pencil className="h-3.5 w-3.5 text-[var(--color-accent)]" aria-hidden="true" />
             <span>Редактировать анкету</span>
           </button>
 
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-[#5a3b24] bg-[#2a1b12] px-4 py-2 text-xs font-semibold text-[#efe0c8] transition hover:border-[#b98948] cursor-pointer"
+            className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-4 py-2 text-xs font-semibold text-[var(--color-text-secondary)] transition hover:bg-[var(--color-surface-hover)] cursor-pointer"
           >
             Закрыть
           </button>

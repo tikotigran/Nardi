@@ -78,7 +78,7 @@ const SkinThumbnail: React.FC<{ item: SkinCatalogItem }> = ({ item }) => {
 
   if (item.category === 'checkers') {
     return (
-      <div className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-lg border border-[#3a2617] bg-[#120b07]/90">
+      <div className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)]/90">
         <div className="flex items-center -space-x-2">
           <CheckerPiece
             owner="white"
@@ -100,7 +100,7 @@ const SkinThumbnail: React.FC<{ item: SkinCatalogItem }> = ({ item }) => {
   }
 
   return (
-    <div className="relative flex h-[48px] w-[48px] shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#3a2617] bg-[#120b07]/90">
+    <div className="relative flex h-[48px] w-[48px] shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)]/90">
       <div className="absolute left-0.5 top-0.5 origin-top-left scale-[0.66]">
         <DieFace value={6} compact diceStyle={item.diceStyle ?? 'classic'} />
       </div>
@@ -153,11 +153,11 @@ export const SkinShopModal: React.FC<SkinShopModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative flex max-h-[86vh] w-full max-w-[580px] flex-col overflow-hidden rounded-2xl border border-[#8e6334]/60 bg-gradient-to-b from-[#26170e] via-[#1a1009] to-[#120b07] shadow-2xl"
+        className="relative flex max-h-[86vh] w-full max-w-[580px] flex-col overflow-hidden rounded-2xl border border-[var(--color-border-strong)] bg-gradient-to-b from-[var(--color-surface-elevated)] via-[var(--color-surface)] to-[var(--color-bg-deep)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Compact Header */}
-        <div className="flex items-center justify-between gap-2.5 border-b border-[#3a2617] px-3.5 py-2.5 sm:px-4">
+        <div className="flex items-center justify-between gap-2.5 border-b border-[var(--color-border-subtle)] px-3.5 py-2.5 sm:px-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-400/50 bg-amber-500/15 text-amber-300">
               <ShoppingBag className="h-4 w-4" />
@@ -165,11 +165,11 @@ export const SkinShopModal: React.FC<SkinShopModalProps> = ({
             <div className="min-w-0">
               <h2
                 id="skin-shop-modal-title"
-                className="font-serif text-base font-bold leading-tight text-[#f6e8d2] sm:text-lg"
+                className="font-serif text-base font-bold leading-tight text-[var(--color-text)] sm:text-lg"
               >
                 Магазин
               </h2>
-              <p className="truncate text-[11px] leading-tight text-[#bda584]">
+              <p className="truncate text-[11px] leading-tight text-[var(--color-text-muted)]">
                 Оплата только жёлтыми монетами (coins)
               </p>
             </div>
@@ -179,14 +179,14 @@ export const SkinShopModal: React.FC<SkinShopModalProps> = ({
             onClick={onClose}
             aria-label="Закрыть магазин"
             data-testid="skin-shop-close-btn"
-            className="rounded-lg border border-[#4a311e] bg-[#24160e] p-1 text-[#c8b291] transition hover:border-[#b98948] hover:text-[#f4e7d3] cursor-pointer"
+            className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-1 text-[var(--color-text-secondary)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-text)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Compact Balance Bar + Category Tabs */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#322115] bg-[#140c07]/90 px-3.5 py-2 sm:px-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)]/90 px-3.5 py-2 sm:px-4">
           <div
             className="flex items-center gap-2 min-w-0"
             data-testid="shop-coins-balance-card"
@@ -211,8 +211,8 @@ export const SkinShopModal: React.FC<SkinShopModalProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center border-b border-[#322115] px-3.5 py-1.5 sm:px-4">
-          <div className="inline-flex rounded-lg border border-[#46301e] bg-[#140c07] p-0.5 text-[11px]">
+        <div className="flex items-center border-b border-[var(--color-border-subtle)] px-3.5 py-1.5 sm:px-4">
+          <div className="inline-flex rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-0.5 text-[11px]">
             {CATEGORY_TABS.map((tab) => (
               <button
                 key={tab.id}
@@ -221,8 +221,8 @@ export const SkinShopModal: React.FC<SkinShopModalProps> = ({
                 data-testid={`shop-tab-${tab.id}`}
                 className={`rounded-md px-2.5 py-1 font-semibold leading-none transition whitespace-nowrap cursor-pointer ${
                   activeTab === tab.id
-                    ? 'border border-[#d4a359]/55 bg-[#362215] text-[#faf2e4]'
-                    : 'border border-transparent text-[#b49d7d] hover:text-[#faf2e4]'
+                    ? 'border border-[var(--color-accent-border)] bg-[var(--color-surface-active)] text-[var(--color-text)]'
+                    : 'border border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
                 }`}
               >
                 {tab.label}
@@ -233,7 +233,7 @@ export const SkinShopModal: React.FC<SkinShopModalProps> = ({
 
         {/* Compact Scrollable List with Thin Scrollbar */}
         <div
-          className="flex-1 overflow-y-auto px-3 py-2 sm:px-4 sm:py-2.5 space-y-1.5 [scrollbar-width:thin] [scrollbar-color:#624328_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#624328] hover:[&::-webkit-scrollbar-thumb]:bg-[#8e6334]"
+          className="flex-1 overflow-y-auto px-3 py-2 sm:px-4 sm:py-2.5 space-y-1.5 theme-scrollbar"
           data-testid="shop-items-list"
         >
           {error && (
@@ -275,8 +275,8 @@ export const SkinShopModal: React.FC<SkinShopModalProps> = ({
                 data-currency="coins"
                 className={`flex items-center gap-2.5 rounded-xl border px-2.5 py-1.5 transition sm:gap-3 sm:px-3 ${
                   isEquipped
-                    ? 'border-[#e5b869]/85 bg-[#2a1c12]'
-                    : 'border-[#3f2b1b] bg-[#1a110b]/95 hover:border-[#6a482c]'
+                    ? 'border-[var(--color-accent)] bg-[var(--color-surface-active)]'
+                    : 'border-[var(--color-border)] bg-[var(--color-surface)]/95 hover:border-[var(--color-border-strong)]'
                 }`}
               >
                 {/* Left: Compact Preview Thumbnail */}
@@ -284,11 +284,11 @@ export const SkinShopModal: React.FC<SkinShopModalProps> = ({
 
                 {/* Center: Title + 1-line Description */}
                 <div className="min-w-0 flex-1">
-                  <h3 className="truncate text-[13px] font-bold leading-snug text-[#faf2e4]">
+                  <h3 className="truncate text-[13px] font-bold leading-snug text-[var(--color-text)]">
                     {item.name}
                   </h3>
                   <p
-                    className="truncate text-[11px] leading-snug text-[#b69f7f]"
+                    className="truncate text-[11px] leading-snug text-[var(--color-text-muted)]"
                     title={item.description}
                   >
                     {item.description}
@@ -314,7 +314,7 @@ export const SkinShopModal: React.FC<SkinShopModalProps> = ({
                       className={`inline-flex h-7 items-center justify-center gap-1 rounded-lg border px-2.5 text-[11px] font-bold leading-none whitespace-nowrap transition ${
                         isEquipped
                           ? 'border-emerald-500/45 bg-emerald-950/40 text-emerald-200 cursor-default'
-                          : 'border-[#b98948]/70 bg-[#2f1f13] text-[#f5d899] hover:bg-[#3f2a1a] cursor-pointer'
+                          : 'border-[var(--color-accent-border)] bg-[var(--color-surface-elevated)] text-[var(--color-accent)] hover:bg-[var(--color-surface-hover)] cursor-pointer'
                       }`}
                     >
                       {isEquipped ? (
@@ -344,7 +344,7 @@ export const SkinShopModal: React.FC<SkinShopModalProps> = ({
                       type="button"
                       disabled
                       data-testid={`skin-buy-btn-${item.id}`}
-                      className="inline-flex h-7 items-center justify-center rounded-lg border border-[#543722] bg-[#21150e] px-2 text-[10px] font-semibold leading-none text-[#c7a984] whitespace-nowrap cursor-not-allowed sm:text-[11px]"
+                      className="inline-flex h-7 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 text-[10px] font-semibold leading-none text-[var(--color-text-dim)] whitespace-nowrap cursor-not-allowed sm:text-[11px]"
                     >
                       Не хватает {check.missingCoins.toLocaleString('ru-RU')}
                     </button>

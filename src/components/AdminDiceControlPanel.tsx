@@ -116,7 +116,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
 
   return (
     <section
-      className={`rounded-xl border border-[#72512b] bg-[#1a110b] text-[#f4ead8] shadow-xl ${
+      className={`rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-xl ${
         compact ? 'p-3 space-y-2.5' : 'p-3.5 space-y-3'
       }`}
       data-testid="admin-dice-control-panel"
@@ -125,7 +125,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
       {/* Header / Drag Handle */}
       <div
         {...dragHandleProps}
-        className={`flex items-center justify-between gap-2 pb-2 border-b border-[#342215] ${
+        className={`flex items-center justify-between gap-2 pb-2 border-b border-[var(--color-border-subtle)] ${
           dragHandleProps
             ? isDragging
               ? 'cursor-grabbing select-none touch-none'
@@ -136,18 +136,18 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
         <div className="flex items-center gap-1.5 min-w-0">
           {dragHandleProps && (
             <GripHorizontal
-              className="w-3.5 h-3.5 text-[#9c8467] shrink-0"
+              className="w-3.5 h-3.5 text-[var(--color-text-dim)] shrink-0"
               aria-hidden="true"
             />
           )}
-          <ShieldCheck className="w-4 h-4 text-[#e5b869] shrink-0" />
-          <span className="text-xs font-bold text-[#faf2e4] truncate">
+          <ShieldCheck className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
+          <span className="text-xs font-bold text-[var(--color-text)] truncate">
             {t('adminDiceTitle')}
           </span>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className="text-[11px] font-semibold text-[#e5b869] whitespace-nowrap">
+          <span className="text-[11px] font-semibold text-[var(--color-accent)] whitespace-nowrap">
             {isOpeningRoll
               ? t('adminDiceOpeningLabel')
               : t('adminDiceTurnLabel', { side: activeSideLabel })}
@@ -159,7 +159,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
               onClick={onDockBack}
               data-testid="admin-dice-dock-btn"
               aria-label="Dock"
-              className="p-1 rounded-md text-[#bfa98a] hover:text-[#faf2e4] hover:bg-[#2a1b10] cursor-pointer"
+              className="p-1 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] cursor-pointer"
             >
               <Pin className="w-3.5 h-3.5" />
             </button>
@@ -171,7 +171,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
               onClick={onClose}
               data-testid="admin-dice-close-btn"
               aria-label={t('close')}
-              className="p-1 rounded-md text-[#bfa98a] hover:text-[#faf2e4] hover:bg-[#2a1b10] cursor-pointer"
+              className="p-1 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -182,16 +182,16 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
       {/* Opening roll winner side helper */}
       {isOpeningRoll && (
         <div className="flex items-center justify-between gap-2 text-[11px]">
-          <span className="text-[#bfa98a]">{t('adminDiceOpeningLabel')}:</span>
-          <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#120b07] border border-[#3a2618]">
+          <span className="text-[var(--color-text-muted)]">{t('adminDiceOpeningLabel')}:</span>
+          <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[var(--color-surface-subtle)] border border-[var(--color-border-subtle)]">
             <button
               type="button"
               disabled={isDisabled}
               onClick={() => setOpeningWinnerSide('white')}
               className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer ${
                 openingWinnerSide === 'white'
-                  ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                  : 'text-[#bfa98a] border border-transparent'
+                  ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                  : 'text-[var(--color-text-muted)] border border-transparent'
               }`}
             >
               {t('white')}
@@ -202,8 +202,8 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
               onClick={() => setOpeningWinnerSide('black')}
               className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer ${
                 openingWinnerSide === 'black'
-                  ? 'bg-[#362215] text-[#faf2e4] border border-[#d4a359]/60'
-                  : 'text-[#bfa98a] border border-transparent'
+                  ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
+                  : 'text-[var(--color-text-muted)] border border-transparent'
               }`}
             >
               {t('black')}
@@ -213,19 +213,19 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
       )}
 
       {/* Visual preview */}
-      <div className="flex items-center justify-between gap-2 rounded-lg border border-[#3a2618] bg-[#140d09] px-2.5 py-2">
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] px-2.5 py-2">
         <div className="flex items-center gap-2">
           <DieFace value={die1} compact />
           <DieFace value={die2} compact />
         </div>
         <div className="text-right">
           <div
-            className="font-mono-tabular text-sm font-bold text-[#faf2e4]"
+            className="font-mono-tabular text-sm font-bold text-[var(--color-text)]"
             data-testid="admin-dice-selected-preview"
           >
             {die1} – {die2}
           </div>
-          <div className="text-[10px] font-semibold text-[#bfa98a]">
+          <div className="text-[10px] font-semibold text-[var(--color-text-muted)]">
             {isDoubleSelected ? t('adminDiceDoubleInfo') : t('adminDiceNormalInfo')}
           </div>
         </div>
@@ -233,7 +233,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
 
       {/* Die 1 Selector */}
       <div className="space-y-1">
-        <div className="text-[11px] font-semibold text-[#bfa98a]">
+        <div className="text-[11px] font-semibold text-[var(--color-text-muted)]">
           {t('adminDiceDie1')}
         </div>
         <div className="grid grid-cols-6 gap-1">
@@ -249,8 +249,8 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
                 onClick={() => setDie1(val)}
                 className={`h-8 rounded-lg font-mono-tabular text-xs font-bold border transition-colors cursor-pointer disabled:opacity-45 ${
                   active
-                    ? 'bg-[#d4a359] text-[#1a1008] border-[#f0ca86] shadow-sm'
-                    : 'bg-[#241810] text-[#ebdec9] border-[#4a311f] hover:bg-[#322116]'
+                    ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent-hover)] shadow-sm'
+                    : 'bg-[var(--color-surface-elevated)] text-[var(--color-text-secondary)] border-[var(--color-border)] hover:bg-[var(--color-surface-hover)]'
                 }`}
               >
                 {val}
@@ -262,7 +262,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
 
       {/* Die 2 Selector */}
       <div className="space-y-1">
-        <div className="text-[11px] font-semibold text-[#bfa98a]">
+        <div className="text-[11px] font-semibold text-[var(--color-text-muted)]">
           {t('adminDiceDie2')}
         </div>
         <div className="grid grid-cols-6 gap-1">
@@ -278,8 +278,8 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
                 onClick={() => setDie2(val)}
                 className={`h-8 rounded-lg font-mono-tabular text-xs font-bold border transition-colors cursor-pointer disabled:opacity-45 ${
                   active
-                    ? 'bg-[#d4a359] text-[#1a1008] border-[#f0ca86] shadow-sm'
-                    : 'bg-[#241810] text-[#ebdec9] border-[#4a311f] hover:bg-[#322116]'
+                    ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent-hover)] shadow-sm'
+                    : 'bg-[var(--color-surface-elevated)] text-[var(--color-text-secondary)] border-[var(--color-border)] hover:bg-[var(--color-surface-hover)]'
                 }`}
               >
                 {val}
@@ -295,7 +295,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
         disabled={isDisabled}
         onClick={handleApplySelected}
         data-testid="admin-roll-selected-btn"
-        className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-[#d4a359] hover:bg-[#e1b46c] disabled:bg-[#332216] disabled:text-[#7c654d] text-[#1a1008] font-bold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
+        className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:bg-[var(--color-surface-active)] disabled:text-[var(--color-text-dim)] text-[var(--color-accent-text)] font-bold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
       >
         {busy ? (
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -306,9 +306,9 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
       </button>
 
       {/* Quick Doubles */}
-      <div className="pt-2 border-t border-[#342215] space-y-1.5">
+      <div className="pt-2 border-t border-[var(--color-border-subtle)] space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold text-[#e5b869]">
+          <span className="text-[11px] font-semibold text-[var(--color-accent)]">
             {t('adminDiceQuickDoubles')}
           </span>
         </div>
@@ -321,7 +321,7 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
               disabled={isDisabled}
               data-testid={`admin-double-${val}`}
               onClick={() => handleApplySpecificDouble(val)}
-              className="h-7 rounded-md border border-[#5a3b22] bg-[#2a1b10] hover:bg-[#3b2617] hover:border-[#d4a359] disabled:opacity-45 font-mono-tabular text-[11px] font-bold text-[#f3d193] transition-colors cursor-pointer disabled:cursor-not-allowed"
+              className="h-7 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] hover:border-[var(--color-accent)] disabled:opacity-45 font-mono-tabular text-[11px] font-bold text-[var(--color-accent)] transition-colors cursor-pointer disabled:cursor-not-allowed"
             >
               {val}-{val}
             </button>
@@ -333,9 +333,9 @@ export const AdminDiceControlPanel: React.FC<AdminDiceControlPanelProps> = ({
           disabled={isDisabled}
           onClick={handleApplyRandomDouble}
           data-testid="admin-random-double-btn"
-          className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg border border-[#d4a359]/60 bg-[#2a1b10] hover:bg-[#382416] disabled:opacity-45 text-xs font-bold text-[#f3d193] transition-colors cursor-pointer disabled:cursor-not-allowed"
+          className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] hover:bg-[var(--color-surface-hover)] disabled:opacity-45 text-xs font-bold text-[var(--color-accent)] transition-colors cursor-pointer disabled:cursor-not-allowed"
         >
-          <Sparkles className="w-3.5 h-3.5 text-[#e5b869]" />
+          <Sparkles className="w-3.5 h-3.5 text-[var(--color-accent)]" />
           <span>{t('adminDiceRandomDouble')}</span>
         </button>
       </div>

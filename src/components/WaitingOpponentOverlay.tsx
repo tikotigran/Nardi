@@ -28,28 +28,28 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
 
   return (
     <div
-      className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-[#110a06]/80 backdrop-blur-[2px] rounded-2xl"
+      className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-black/75 backdrop-blur-[2px] rounded-2xl"
       data-testid="waiting-opponent-screen"
     >
-      <div className="w-full max-w-md rounded-2xl border border-[#6e4c2e] bg-[#1c120c]/98 p-5 sm:p-6 shadow-2xl text-center space-y-5">
+      <div className="w-full max-w-md rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)]/98 p-5 sm:p-6 shadow-2xl text-center space-y-5">
         <div className="space-y-1.5">
-          <div className="inline-flex items-center justify-center gap-2 text-xs font-semibold text-[#e5b869]">
+          <div className="inline-flex items-center justify-center gap-2 text-xs font-semibold text-[var(--color-accent)]">
             <Loader2 className="w-4 h-4 animate-spin" />
             <span>{t('waitOpenInLobby')}</span>
           </div>
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#faf2e4]">
+          <h2 className="font-display text-2xl sm:text-3xl font-bold text-[var(--color-text)]">
             {t('waitTitle')}
           </h2>
-          <p className="text-xs sm:text-sm text-[#bfa98a]">
+          <p className="text-xs sm:text-sm text-[var(--color-text-muted)]">
             {room.mode === 'short' ? t('backgammonShort') : t('backgammonLong')} ·{' '}
             {formatLabel}
           </p>
           {(room.stake ?? 0) > 0 && (
             <div
-              className="mt-2 inline-flex flex-col items-center gap-1 rounded-xl border border-[#5b3f25] bg-[#241810] px-3.5 py-2 text-xs"
+              className="mt-2 inline-flex flex-col items-center gap-1 rounded-xl border border-[var(--color-accent-border)] bg-[var(--color-surface-elevated)] px-3.5 py-2 text-xs"
               data-testid="waiting-stake-info"
             >
-              <div className="inline-flex items-center gap-1.5 font-bold text-[#e5b869]">
+              <div className="inline-flex items-center gap-1.5 font-bold text-[var(--color-accent)]">
                 <Coins className="w-3.5 h-3.5" />
                 <span>
                   {t('waitStakeAfterJoin', {
@@ -58,7 +58,7 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
                   })}
                 </span>
               </div>
-              <div className="text-[11px] text-[#bfa98a]">
+              <div className="text-[11px] text-[var(--color-text-muted)]">
                 {t('waitTimerRefundHint')}
               </div>
             </div>
@@ -66,7 +66,7 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
         </div>
 
         {/* Two Seats Visual */}
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-xl border border-[#3a2618] bg-[#140d09] p-4">
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4">
           <div className="flex flex-col items-center gap-2 min-w-0">
             <AvatarDisplay
               avatar={me.avatar}
@@ -75,26 +75,26 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
               activeRing
             />
             <div className="min-w-0 w-full">
-              <div className="text-sm font-bold text-[#faf2e4] truncate">
+              <div className="text-sm font-bold text-[var(--color-text)] truncate">
                 {me.name}
               </div>
-              <div className="text-[11px] text-[#bfa98a]">
+              <div className="text-[11px] text-[var(--color-text-muted)]">
                 {localSide === 'white' ? t('white') : t('black')} · {me.rating}
               </div>
             </div>
           </div>
 
-          <div className="text-xs font-bold text-[#9c8467] px-1">VS</div>
+          <div className="text-xs font-bold text-[var(--color-text-dim)] px-1">VS</div>
 
           <div className="flex flex-col items-center gap-2 min-w-0">
-            <div className="relative w-14 h-14 rounded-full border-2 border-dashed border-[#6d4b2d] bg-[#21150e] flex items-center justify-center">
-              <UserRoundSearch className="w-6 h-6 text-[#d4a359] animate-pulse" />
+            <div className="relative w-14 h-14 rounded-full border-2 border-dashed border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] flex items-center justify-center">
+              <UserRoundSearch className="w-6 h-6 text-[var(--color-accent)] animate-pulse" />
             </div>
             <div className="min-w-0 w-full">
-              <div className="text-sm font-semibold text-[#e5b869] truncate">
+              <div className="text-sm font-semibold text-[var(--color-accent)] truncate">
                 {t('waitTitle')}
               </div>
-              <div className="text-[11px] text-[#9c8467]">
+              <div className="text-[11px] text-[var(--color-text-dim)]">
                 {oppSide === 'white' ? t('white') : t('black')}
               </div>
             </div>

@@ -67,18 +67,18 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
         data-testid={`${testId}-trigger`}
         className={`inline-flex items-center gap-1.5 rounded-xl border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
           open
-            ? 'border-[#d4a359] bg-[#2e1f14] text-[#faf2e4]'
-            : 'border-[#4b3320] bg-[#160f0a] text-[#ecdcc4] hover:border-[#8e6334] hover:bg-[#261910]'
+            ? 'border-[var(--color-accent)] bg-[var(--color-surface-active)] text-[var(--color-text)]'
+            : 'border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text-secondary)] hover:border-[var(--color-accent-border)] hover:bg-[var(--color-surface-hover)]'
         } ${compact ? 'h-8 px-2.5 text-[11px]' : 'h-9 sm:h-10 px-2.5 sm:px-3 text-xs'} font-bold tracking-wide`}
       >
         <Globe
-          className="w-3.5 h-3.5 text-[#d4a359] shrink-0"
+          className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0"
           aria-hidden="true"
         />
         <span>{currentOption.shortLabel}</span>
         <ChevronDown
-          className={`w-3.5 h-3.5 text-[#bfa98a] shrink-0 transition-transform duration-150 ${
-            open ? 'rotate-180 text-[#e5b869]' : ''
+          className={`w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0 transition-transform duration-150 ${
+            open ? 'rotate-180 text-[var(--color-accent)]' : ''
           }`}
           aria-hidden="true"
         />
@@ -89,7 +89,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
           role="menu"
           aria-label="Select language"
           data-testid={`${testId}-menu`}
-          className="absolute right-0 top-[calc(100%+6px)] z-50 w-40 rounded-xl border border-[#563a23] bg-[#1a110b] py-1 shadow-[0_14px_36px_rgba(0,0,0,0.72)]"
+          className="absolute right-0 top-[calc(100%+6px)] z-50 w-40 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] py-1 shadow-[0_14px_36px_rgba(0,0,0,0.72)]"
         >
           {SUPPORTED_LANGUAGES.map((opt) => {
             const active = language === opt.code;
@@ -103,18 +103,18 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
                 data-lang-option={opt.code}
                 className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#2e1f14] text-[#f5d080] font-bold'
-                    : 'text-[#dfd0b8] hover:bg-[#261a11] hover:text-[#faf2e4] font-medium'
+                    ? 'bg-[var(--color-surface-active)] text-[var(--color-accent-hover)] font-bold'
+                    : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] font-medium'
                 }`}
               >
                 <span className="flex items-center gap-2 min-w-0">
-                  <span className="font-mono text-[11px] font-bold tracking-wide text-[#d4a359] w-5 shrink-0">
+                  <span className="font-mono text-[11px] font-bold tracking-wide text-[var(--color-accent)] w-5 shrink-0">
                     {opt.shortLabel}
                   </span>
                   <span className="truncate">{opt.nativeLabel}</span>
                 </span>
                 {active && (
-                  <Check className="w-3.5 h-3.5 text-[#e5b869] shrink-0" aria-hidden="true" />
+                  <Check className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" aria-hidden="true" />
                 )}
               </button>
             );
