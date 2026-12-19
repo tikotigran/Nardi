@@ -18,6 +18,7 @@ import { AccountPage } from './components/AccountPage';
 import { AdminDashboard } from './components/AdminDashboard';
 import { BackgammonBoard } from './components/BackgammonBoard';
 import { BalanceModal, CoinPackPaymentMethod } from './components/BalanceModal';
+import { SplashScreen } from './components/SplashScreen';
 import { DailyBonusModal } from './components/DailyBonusModal';
 import { GameOverModal } from './components/GameOverModal';
 import { GameSidebar } from './components/GameSidebar';
@@ -261,6 +262,8 @@ export default function App() {
 
   const [lobbyTables, setLobbyTables] = useState<OnlineTableDoc[]>([]);
   const [lobbyLoading, setLobbyLoading] = useState(false);
+  const [initialLobbySettled, setInitialLobbySettled] = useState(false);
+  const [splashDismissed, setSplashDismissed] = useState(false);
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [accountInitialTab, setAccountInitialTab] = useState<
@@ -466,6 +469,25 @@ export default function App() {
   const isLobbyViewportLocked =
     !showRegistrationGate &&
     (screen === 'lobby' || (screen === 'admin' && !isAdmin));
+
+  const isWaitingForInitialApp =
+    authLoading ||
+    (Boolean(authUser) && !cloudProfileLoaded) ||
+    (!showRegistrationGate && screen === 'lobby' && !initialLobbySettled);
+
+  const showSplash = !splashDismissed && isWaitingForInitialApp;
+
+  useEffect(() => {
+    if (splashDismissed) return;
+    if (!isWaitingForInitialApp) {
+      setSplashDismissed(true);
+      return;
+    }
+    const timeoutId = window.setTimeout(() => {
+      setSplashDismissed(true);
+    }, 4000);
+    return () => window.clearTimeout(timeoutId);
+  }, [isWaitingForInitialApp, splashDismissed]);
 
   useEffect(() => {
     notifyTelegramWebAppReady(initialAppBgColorRef.current);
@@ -784,9 +806,11 @@ export default function App() {
         setLobbyTables(tables);
         setNowMs(Date.now());
         setLobbyLoading(false);
+        setInitialLobbySettled(true);
       },
       (err) => {
         setLobbyLoading(false);
+        setInitialLobbySettled(true);
         setOnlineError(
           err.message.includes('permission') ||
             err.message.includes('PERMISSION_DENIED')
@@ -2897,6 +2921,7 @@ export default function App() {
             onBackToMenu={handleBackToMenu}
           />
         )}
+      <SplashScreen visible={showSplash} />
     </div>
   );
 }

@@ -251,12 +251,26 @@
   animation: checker-flight-lift var(--checker-flight-ms, 280ms) cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes splash-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+.animate-splash-bar {
+  animation: splash-indeterminate 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-dice-roll-spin,
   .animate-dice-roll-bounce,
   .animate-dice-roll-shake,
   .animate-checker-arrive,
-  .animate-checker-flight-lift {
+  .animate-checker-flight-lift,
+  .animate-splash-bar {
     animation: none !important;
   }
 }
