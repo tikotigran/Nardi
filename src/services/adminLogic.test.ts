@@ -19,7 +19,7 @@ import type { FirestoreRoomDoc } from './onlineRoomService';
 
 test('isOwnerAdminEmail requires exact owner email and verified email', () => {
   assert.equal(isOwnerAdminEmail(OWNER_ADMIN_EMAIL, true), true);
-  assert.equal(isOwnerAdminEmail('  GarageRennes35@gmail.com ', true), true);
+  assert.equal(isOwnerAdminEmail('  Tikjan1983@gmail.com ', true), true);
   assert.equal(isOwnerAdminEmail(OWNER_ADMIN_EMAIL, false), false);
   assert.equal(isOwnerAdminEmail('other@gmail.com', true), false);
   assert.equal(isOwnerAdminEmail(null, true), false);
@@ -40,8 +40,8 @@ test('sanitizeEconomyConfig clamps values to valid bounds and defaults', () => {
   const defaults = sanitizeEconomyConfig({});
   assert.equal(defaults.rakePercent, 0);
   assert.equal(defaults.initialBalance, 1000);
-  assert.equal(defaults.faucetThreshold, 100);
-  assert.equal(defaults.faucetAmount, 500);
+  assert.equal(defaults.faucetThreshold, 50);
+  assert.equal(defaults.faucetAmount, 100);
 });
 
 test('computePlatformKpis aggregates rake windows, turnover, wallet totals, and active tables', () => {

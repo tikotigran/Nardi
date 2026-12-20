@@ -17,7 +17,7 @@ service cloud.firestore {
     function isUserDocOwnedByCaller(userData, userId) {
       return isSignedIn()
         && (
-          request.auth.uid == userId
+          (!isTelegramUserId(userId) && request.auth.uid == userId)
           || (
             isTelegramUserId(userId)
             && ('authUid' in userData)
@@ -30,7 +30,7 @@ service cloud.firestore {
       return isSignedIn()
         && isValidId(userId)
         && (
-          request.auth.uid == userId
+          (!isTelegramUserId(userId) && request.auth.uid == userId)
           || (
             isTelegramUserId(userId)
             && exists(/databases/$(database)/documents/users/$(userId))
@@ -44,7 +44,7 @@ service cloud.firestore {
       return isSignedIn()
         && isValidId(userId)
         && (
-          request.auth.uid == userId
+          (!isTelegramUserId(userId) && request.auth.uid == userId)
           || (
             isTelegramUserId(userId)
             && existsAfter(/databases/$(database)/documents/users/$(userId))
@@ -214,58 +214,52 @@ service cloud.firestore {
         : (pkgId == 'pkg_10000' ? 4150000 : 0)))));
     }
 
-    function hasLiveExchangePackagesMap() {
+    function liveEconomyData() {
       return exists(/databases/$(database)/documents/config/economy)
-        && ('coinToCreditPackages' in get(/databases/$(database)/documents/config/economy).data)
-        && get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages is map;
+        ? get(/databases/$(database)/documents/config/economy).data
+        : {};
+    }
+
+    function liveEconomyPackage(pkgId) {
+      let d = liveEconomyData();
+      return ('coinToCreditPackages' in d && d.coinToCreditPackages is map && pkgId in d.coinToCreditPackages && d.coinToCreditPackages[pkgId] is map)
+        ? d.coinToCreditPackages[pkgId]
+        : null;
     }
 
     function expectedCoinToCreditCost(pkgId) {
-      return hasLiveExchangePackagesMap()
-        ? (
-            pkgId in get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages
-            && get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages[pkgId] is map
-            && get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages[pkgId].coinsCost is int
-              ? get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages[pkgId].coinsCost
-              : 0
-          )
+      let pkg = liveEconomyPackage(pkgId);
+      return pkg != null
+        ? (('coinsCost' in pkg && pkg.coinsCost is int) ? pkg.coinsCost : 0)
         : defaultCoinToCreditCost(pkgId);
     }
 
     function expectedCoinToCreditReward(pkgId) {
-      return hasLiveExchangePackagesMap()
-        ? (
-            pkgId in get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages
-            && get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages[pkgId] is map
-            && get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages[pkgId].creditsReward is int
-              ? get(/databases/$(database)/documents/config/economy).data.coinToCreditPackages[pkgId].creditsReward
-              : 0
-          )
+      let pkg = liveEconomyPackage(pkgId);
+      return pkg != null
+        ? (('creditsReward' in pkg && pkg.creditsReward is int) ? pkg.creditsReward : 0)
         : defaultCoinToCreditReward(pkgId);
     }
 
     function expectedAdRewardCredits() {
-      return exists(/databases/$(database)/documents/config/economy)
-        && ('adRewardCredits' in get(/databases/$(database)/documents/config/economy).data)
-        && get(/databases/$(database)/documents/config/economy).data.adRewardCredits is int
-          ? get(/databases/$(database)/documents/config/economy).data.adRewardCredits
-          : 1450;
+      let d = liveEconomyData();
+      return ('adRewardCredits' in d && d.adRewardCredits is int)
+        ? d.adRewardCredits
+        : 1450;
     }
 
     function expectedAdRewardCooldownSec() {
-      return exists(/databases/$(database)/documents/config/economy)
-        && ('adRewardCooldownSec' in get(/databases/$(database)/documents/config/economy).data)
-        && get(/databases/$(database)/documents/config/economy).data.adRewardCooldownSec is int
-          ? get(/databases/$(database)/documents/config/economy).data.adRewardCooldownSec
-          : 3600;
+      let d = liveEconomyData();
+      return ('adRewardCooldownSec' in d && d.adRewardCooldownSec is int)
+        ? d.adRewardCooldownSec
+        : 3600;
     }
 
     function expectedAdRewardDailyLimit() {
-      return exists(/databases/$(database)/documents/config/economy)
-        && ('adRewardDailyLimit' in get(/databases/$(database)/documents/config/economy).data)
-        && get(/databases/$(database)/documents/config/economy).data.adRewardDailyLimit is int
-          ? get(/databases/$(database)/documents/config/economy).data.adRewardDailyLimit
-          : 5;
+      let d = liveEconomyData();
+      return ('adRewardDailyLimit' in d && d.adRewardDailyLimit is int)
+        ? d.adRewardDailyLimit
+        : 5;
     }
 
     function isValidHexColor(val) {
@@ -684,7 +678,7 @@ service cloud.firestore {
 
     function isValidWalletSkinPurchaseUpdate(userId) {
       let txAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId)).data;
-      let price = skinPriceCoins(txAfter.itemId);
+      let price = ('itemId' in txAfter && txAfter.itemId is string) ? skinPriceCoins(txAfter.itemId) : 0;
       return isActorOwner(userId)
         && isActorNotBanned(userId)
         && incoming().lastAction == 'skin_purchase'
@@ -736,8 +730,8 @@ service cloud.firestore {
     function isValidWalletExchangeToCreditsUpdate(userId) {
       let txAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId)).data;
       let userAfter = getAfter(/databases/$(database)/documents/users/$(userId)).data;
-      let cost = expectedCoinToCreditCost(txAfter.itemId);
-      let reward = expectedCoinToCreditReward(txAfter.itemId);
+      let cost = ('itemId' in txAfter && txAfter.itemId is string) ? expectedCoinToCreditCost(txAfter.itemId) : 0;
+      let reward = ('itemId' in txAfter && txAfter.itemId is string) ? expectedCoinToCreditReward(txAfter.itemId) : 0;
       return isActorOwner(userId)
         && isActorNotBanned(userId)
         && incoming().lastAction == 'exchange_to_credits'
@@ -803,7 +797,7 @@ service cloud.firestore {
         && (
           !incoming().diff(existing()).affectedKeys().hasAny(['dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt'])
           || (
-            !('coinsBalance' in existing())
+            (!('coinsBalance' in existing()) || existing().coinsBalance == null)
             && 'dailyBonusStreak' in incoming()
             && 'lastDailyBonusClaimAt' in incoming()
             && 'lastRescueClaimAt' in incoming()
@@ -963,6 +957,47 @@ service cloud.firestore {
             && incoming().coinsBalance == get(/databases/$(database)/documents/wallets/$(userId)).data.balance
           )
         );
+    }
+
+    function isValidUserProfileSelfEdit(userId) {
+      let next = incoming();
+      let changed = next.diff(existing()).affectedKeys();
+      return (
+          (!isTelegramUserId(userId) && request.auth.uid == userId)
+          || (
+            isTelegramUserId(userId)
+            && ('authUid' in next)
+            && next.authUid == request.auth.uid
+          )
+        )
+        && changed.hasOnly([
+          'uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar',
+          'equippedBoardSkinId', 'equippedCheckerSkinId', 'equippedDiceSkinId',
+          'telegramId', 'authUid', 'username', 'firstName', 'lastName',
+          'languageCode', 'provider', 'lastSeenAt',
+          'lastLoginAt', 'createdAt', 'updatedAt', 'preferredMode', 'id', 'phone'
+        ])
+        && !('preferredMode' in next)
+        && !('id' in next)
+        && !('phone' in next)
+        && (!('uid' in changed) || next.uid == userId)
+        && (!('name' in changed) || (next.name is string && next.name.size() >= 1 && next.name.size() <= 24))
+        && (!('country' in changed) || (next.country is string && next.country.size() <= 24))
+        && (!('preferredLanguage' in changed) || next.preferredLanguage == null || next.preferredLanguage in ['hy', 'ru', 'fr', 'en'])
+        && (!('email' in changed) || next.email == null || (next.email is string && next.email.size() <= 128))
+        && (!('avatar' in changed) || next.avatar is map)
+        && (!('equippedBoardSkinId' in changed) || next.equippedBoardSkinId == null || isValidId(next.equippedBoardSkinId))
+        && (!('equippedCheckerSkinId' in changed) || next.equippedCheckerSkinId == null || isValidId(next.equippedCheckerSkinId))
+        && (!('equippedDiceSkinId' in changed) || next.equippedDiceSkinId == null || isValidId(next.equippedDiceSkinId))
+        && (!('telegramId' in changed) || next.telegramId == null || (next.telegramId is int && next.telegramId > 0) || (next.telegramId is string && next.telegramId.size() <= 32 && next.telegramId.matches('^[0-9]+$')))
+        && (!('authUid' in changed) || next.authUid == null || isValidId(next.authUid))
+        && (!('username' in changed) || next.username == null || (next.username is string && next.username.size() <= 64))
+        && (!('firstName' in changed) || next.firstName == null || (next.firstName is string && next.firstName.size() <= 64))
+        && (!('lastName' in changed) || next.lastName == null || (next.lastName is string && next.lastName.size() <= 64))
+        && (!('languageCode' in changed) || next.languageCode == null || (next.languageCode is string && next.languageCode.size() <= 16))
+        && (!('provider' in changed) || next.provider == null || (next.provider is string && next.provider.size() <= 32))
+        && (!('lastSeenAt' in changed) || next.lastSeenAt == null || next.lastSeenAt is timestamp)
+        && (!('lastLoginAt' in changed) || next.lastLoginAt == null || next.lastLoginAt is timestamp);
     }
 
     function existingUserStat(data, key, fallbackKey) {
@@ -1406,212 +1441,209 @@ service cloud.firestore {
         );
     }
 
-    function isValidWalletTxCreate(userId, txId) {
-      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+    function isValidWalletTxEnvelope(userId, txId) {
       return isSignedIn()
         && isValidId(userId)
         && isValidId(txId)
         && isValidWalletTxDoc(incoming(), userId, txId)
         && incoming().createdAt == request.time
-        && walletAfter.updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.updatedAt == request.time;
+    }
+
+    function isValidWalletTxZeroFee(walletAfter) {
+      return incoming().roomCode == null
+        && incoming().stake == 0
+        && incoming().pot == 0
+        && incoming().rakeAmount == 0
+        && incoming().balanceAfter == walletAfter.balance;
+    }
+
+    function isValidWalletTxAdRewardCreate(userId, txId) {
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      let userAfter = getAfter(/databases/$(database)/documents/users/$(userId)).data;
+      let adReward = expectedAdRewardCredits();
+      return incoming().type == 'ad_reward'
+        && txId.matches('^ad_[a-zA-Z0-9_\\-]+$')
+        && incoming().currency == 'credits'
+        && incoming().amount == adReward
+        && incoming().signedDelta == adReward
+        && walletAfter.lastAction == 'ad_reward'
+        && walletAfter.lastTxId == txId
+        && userAfter.lastAdRewardClaimAt == request.time
+        && incoming().shopCoinsBalanceAfter == existingShopCoins(walletAfter)
+        && isValidWalletTxZeroFee(walletAfter);
+    }
+
+    function isValidWalletTxDailyBonusCreate(userId, txId) {
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      let userAfter = getAfter(/databases/$(database)/documents/users/$(userId)).data;
+      return isValidWalletTxEnvelope(userId, txId)
+        && isActorOwner(userId)
+        && incoming().type == 'daily_bonus'
+        && txId.matches('^daily_[a-zA-Z0-9_\\-]+$')
+        && (!('currency' in incoming()) || incoming().currency == null || incoming().currency == 'credits')
+        && (!('shopCoinsBalanceAfter' in incoming()) || incoming().shopCoinsBalanceAfter == null || incoming().shopCoinsBalanceAfter == existingShopCoins(walletAfter))
+        && walletAfter.lastAction == 'daily_bonus'
+        && walletAfter.lastTxId == txId
+        && userAfter.lastDailyBonusClaimAt == request.time
+        && incoming().amount == dailyBonusRewardForStreak(userAfter.dailyBonusStreak)
+        && incoming().signedDelta == incoming().amount
+        && isValidWalletTxZeroFee(walletAfter);
+    }
+
+    function isValidWalletTxBonusOrMigrationCreate(userId, txId) {
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      let userAfter = getAfter(/databases/$(database)/documents/users/$(userId)).data;
+      return isValidWalletTxEnvelope(userId, txId)
+        && isActorOwner(userId)
         && (
           (
-            isActorOwner(userId)
-            && incoming().type == 'initial_bonus'
+            incoming().type == 'initial_bonus'
             && txId == ('init_' + userId)
+            && (!('currency' in incoming()) || incoming().currency == 'credits')
             && !exists(/databases/$(database)/documents/wallets/$(userId))
             && walletAfter.lastAction == 'init'
             && walletAfter.lastTxId == txId
-            && incoming().roomCode == null
             && incoming().amount == 1000
             && incoming().signedDelta == 1000
             && incoming().balanceAfter == 1000
-            && incoming().stake == 0
-            && incoming().pot == 0
-            && incoming().rakeAmount == 0
+            && isValidWalletTxZeroFee(walletAfter)
           )
           || (
-            isActorOwner(userId)
-            && incoming().type == 'initial_1000_migration'
+            incoming().type == 'initial_1000_migration'
             && txId == ('migrate_1000_' + userId)
+            && (!('currency' in incoming()) || incoming().currency == 'credits')
             && exists(/databases/$(database)/documents/wallets/$(userId))
             && get(/databases/$(database)/documents/wallets/$(userId)).data.balance < 1000
             && walletAfter.lastAction == 'initial_1000_migration'
             && walletAfter.lastTxId == txId
             && walletAfter.balance == 1000
-            && getAfter(/databases/$(database)/documents/users/$(userId)).data.initial1000Granted == true
-            && getAfter(/databases/$(database)/documents/users/$(userId)).data.initial1000GrantedAt == request.time
-            && incoming().roomCode == null
+            && userAfter.initial1000Granted == true
+            && userAfter.initial1000GrantedAt == request.time
             && incoming().amount == (1000 - get(/databases/$(database)/documents/wallets/$(userId)).data.balance)
             && incoming().signedDelta == incoming().amount
             && incoming().balanceAfter == 1000
-            && incoming().stake == 0
-            && incoming().pot == 0
-            && incoming().rakeAmount == 0
+            && isValidWalletTxZeroFee(walletAfter)
           )
           || (
-            isActorOwner(userId)
-            && incoming().type == 'daily_bonus'
-            && txId.matches('^daily_[a-zA-Z0-9_\\-]+$')
-            && walletAfter.lastAction == 'daily_bonus'
-            && walletAfter.lastTxId == txId
-            && getAfter(/databases/$(database)/documents/users/$(userId)).data.lastDailyBonusClaimAt == request.time
-            && incoming().roomCode == null
-            && incoming().amount == dailyBonusRewardForStreak(getAfter(/databases/$(database)/documents/users/$(userId)).data.dailyBonusStreak)
-            && incoming().signedDelta == incoming().amount
-            && incoming().balanceAfter == walletAfter.balance
-            && incoming().stake == 0
-            && incoming().pot == 0
-            && incoming().rakeAmount == 0
-          )
-          || (
-            isActorOwner(userId)
-            && incoming().type == 'rescue_refill'
+            incoming().type == 'rescue_refill'
             && txId.matches('^rescue_[a-zA-Z0-9_\\-]+$')
+            && (!('currency' in incoming()) || incoming().currency == 'credits')
+            && (!('shopCoinsBalanceAfter' in incoming()) || incoming().shopCoinsBalanceAfter == null || incoming().shopCoinsBalanceAfter == existingShopCoins(walletAfter))
             && walletAfter.lastAction == 'rescue_refill'
             && walletAfter.lastTxId == txId
-            && getAfter(/databases/$(database)/documents/users/$(userId)).data.lastRescueClaimAt == request.time
-            && incoming().roomCode == null
+            && userAfter.lastRescueClaimAt == request.time
             && incoming().amount == 100
             && incoming().signedDelta == 100
-            && incoming().balanceAfter == walletAfter.balance
-            && incoming().stake == 0
-            && incoming().pot == 0
-            && incoming().rakeAmount == 0
+            && isValidWalletTxZeroFee(walletAfter)
           )
-          || (
-            isActorOwner(userId)
-            && incoming().type == 'stake_lock'
-            && incoming().roomCode is string
-            && isValidRoomCode(incoming().roomCode)
-            && walletAfter.lastRoomCode == incoming().roomCode
-            && walletAfter.lastTxId == txId
-            && (
-              (walletAfter.lastAction == 'stake_lock_host' && txId == (incoming().roomCode + '_lock_host'))
-              || (walletAfter.lastAction == 'stake_lock_guest' && txId == (incoming().roomCode + '_lock_guest'))
-            )
-            && incoming().stake == getAfter(/databases/$(database)/documents/rooms/$(incoming().roomCode)).data.stake
-            && incoming().amount == incoming().stake
-            && incoming().signedDelta == -incoming().stake
-            && incoming().rakeAmount == 0
-          )
-          || (
-            incoming().type in ['win', 'rake', 'loss']
-            && isValidWalletTxRoomSettlement(userId, txId)
-          )
-          || (
-            incoming().type == 'stake_refund'
-            && isValidWalletTxRefund(userId, txId)
-          )
-          || (
-            incoming().type in ['withdraw_hold', 'withdraw_paid', 'withdraw_refund', 'deposit_confirm']
-            && isValidWalletTxCashier(userId, txId)
-          )
-          || (
-            isAdmin()
-            && incoming().type == 'admin_adjustment'
-            && walletAfter.lastAction == 'admin_adjustment'
-            && walletAfter.lastTxId == txId
-            && incoming().roomCode == null
-            && incoming().stake == 0
-            && incoming().pot == 0
-            && incoming().rakeAmount == 0
-            && incoming().balanceAfter == walletAfter.balance
-            && (!('currency' in incoming()) || incoming().currency == null || incoming().currency in ['credits', 'coins'])
-            && (!('shopCoinsBalanceAfter' in incoming()) || incoming().shopCoinsBalanceAfter == null || incoming().shopCoinsBalanceAfter == existingShopCoins(walletAfter))
-            && (!('currency' in incoming()) || incoming().currency != 'coins' || incoming().shopCoinsBalanceAfter == existingShopCoins(walletAfter))
-          )
-          || (
-            isActorOwner(userId)
-            && incoming().type == 'skin_purchase'
-            && txId.matches('^skin_[a-zA-Z0-9_\\-]+$')
-            && incoming().currency == 'coins'
-            && incoming().itemId is string
-            && skinPriceCoins(incoming().itemId) > 0
-            && walletAfter.lastAction == 'skin_purchase'
-            && walletAfter.lastTxId == txId
-            && incoming().roomCode == null
-            && incoming().amount == skinPriceCoins(incoming().itemId)
-            && incoming().signedDelta == -skinPriceCoins(incoming().itemId)
-            && incoming().balanceAfter == walletAfter.balance
-            && incoming().shopCoinsBalanceAfter == walletAfter.shopCoinsBalance
-            && incoming().stake == 0
-            && incoming().pot == 0
-            && incoming().rakeAmount == 0
-            && existsAfter(/databases/$(database)/documents/users/$(userId)/ownedSkins/$(incoming().itemId))
-          )
-          || (
-            isActorOwner(userId)
-            && incoming().type == 'currency_exchange'
-            && txId.matches('^exch_[a-zA-Z0-9_\\-]+$')
-            && incoming().currency == 'credits'
-            && incoming().amount is int
-            && incoming().amount >= 10
-            && incoming().amount <= 100000
-            && incoming().signedDelta == -incoming().amount
-            && walletAfter.lastAction == 'exchange_to_coins'
-            && walletAfter.lastTxId == txId
-            && incoming().roomCode == null
-            && incoming().balanceAfter == walletAfter.balance
-            && incoming().shopCoinsBalanceAfter == walletAfter.shopCoinsBalance
-            && incoming().stake == 0
-            && incoming().pot == 0
-            && incoming().rakeAmount == 0
-          )
-          || (
-            isActorOwner(userId)
-            && incoming().type == 'coins_to_credits_exchange'
-            && txId.matches('^c2cr_[a-zA-Z0-9_\\-]+$')
-            && incoming().currency == 'coins'
-            && incoming().itemId is string
-            && isValidId(incoming().itemId)
-            && expectedCoinToCreditCost(incoming().itemId) > 0
-            && expectedCoinToCreditReward(incoming().itemId) > 0
-            && incoming().amount == expectedCoinToCreditCost(incoming().itemId)
-            && incoming().signedDelta == -expectedCoinToCreditCost(incoming().itemId)
-            && walletAfter.lastAction == 'exchange_to_credits'
-            && walletAfter.lastTxId == txId
-            && incoming().roomCode == null
-            && incoming().balanceAfter == walletAfter.balance
-            && incoming().shopCoinsBalanceAfter == walletAfter.shopCoinsBalance
-            && incoming().stake == 0
-            && incoming().pot == 0
-            && incoming().rakeAmount == 0
-          )
-          || (
-            isActorOwner(userId)
-            && incoming().type == 'ad_reward'
-            && txId.matches('^ad_[a-zA-Z0-9_\\-]+$')
-            && incoming().currency == 'credits'
-            && incoming().amount == expectedAdRewardCredits()
-            && incoming().signedDelta == expectedAdRewardCredits()
-            && walletAfter.lastAction == 'ad_reward'
-            && walletAfter.lastTxId == txId
-            && incoming().roomCode == null
-            && incoming().balanceAfter == walletAfter.balance
-            && incoming().shopCoinsBalanceAfter == existingShopCoins(walletAfter)
-            && incoming().stake == 0
-            && incoming().pot == 0
-            && incoming().rakeAmount == 0
-          )
-          || (
-            isAdmin()
-            && incoming().type == 'coin_purchase'
-            && txId.matches('^cpur_[a-zA-Z0-9_\\-]+$')
-            && incoming().currency == 'coins'
-            && incoming().amount is int
-            && incoming().amount > 0
-            && incoming().signedDelta == incoming().amount
-            && walletAfter.lastAction == 'coin_purchase'
-            && walletAfter.lastTxId == txId
-            && incoming().roomCode == null
-            && incoming().balanceAfter == walletAfter.balance
-            && incoming().shopCoinsBalanceAfter == existingShopCoins(walletAfter)
-            && incoming().stake == 0
-            && incoming().pot == 0
-            && incoming().rakeAmount == 0
-          )
+          || isValidWalletTxAdRewardCreate(userId, txId)
         );
+    }
+
+    function isValidWalletTxSkinPurchaseCreate(userId, txId) {
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      let price = ('itemId' in incoming() && incoming().itemId is string) ? skinPriceCoins(incoming().itemId) : 0;
+      return isValidWalletTxEnvelope(userId, txId)
+        && isActorOwner(userId)
+        && incoming().type == 'skin_purchase'
+        && txId.matches('^skin_[a-zA-Z0-9_\\-]+$')
+        && incoming().currency == 'coins'
+        && incoming().itemId is string
+        && price > 0
+        && walletAfter.lastAction == 'skin_purchase'
+        && walletAfter.lastTxId == txId
+        && incoming().amount == price
+        && incoming().signedDelta == -price
+        && incoming().shopCoinsBalanceAfter == walletAfter.shopCoinsBalance
+        && isValidWalletTxZeroFee(walletAfter)
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/ownedSkins/$(incoming().itemId));
+    }
+
+    function isValidWalletTxCurrencyExchangeCreate(userId, txId) {
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      return isValidWalletTxEnvelope(userId, txId)
+        && isActorOwner(userId)
+        && incoming().type == 'currency_exchange'
+        && txId.matches('^exch_[a-zA-Z0-9_\\-]+$')
+        && incoming().currency == 'credits'
+        && incoming().amount is int
+        && incoming().amount >= 10
+        && incoming().amount <= 100000
+        && incoming().signedDelta == -incoming().amount
+        && walletAfter.lastAction == 'exchange_to_coins'
+        && walletAfter.lastTxId == txId
+        && incoming().shopCoinsBalanceAfter == walletAfter.shopCoinsBalance
+        && isValidWalletTxZeroFee(walletAfter);
+    }
+
+    function isValidWalletTxCoinsToCreditsCreate(userId, txId) {
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      let pkgCost = ('itemId' in incoming() && incoming().itemId is string) ? expectedCoinToCreditCost(incoming().itemId) : 0;
+      let pkgReward = ('itemId' in incoming() && incoming().itemId is string) ? expectedCoinToCreditReward(incoming().itemId) : 0;
+      return isValidWalletTxEnvelope(userId, txId)
+        && isActorOwner(userId)
+        && incoming().type == 'coins_to_credits_exchange'
+        && txId.matches('^c2cr_[a-zA-Z0-9_\\-]+$')
+        && incoming().currency == 'coins'
+        && incoming().itemId is string
+        && isValidId(incoming().itemId)
+        && pkgCost > 0
+        && pkgReward > 0
+        && incoming().amount == pkgCost
+        && incoming().signedDelta == -pkgCost
+        && walletAfter.lastAction == 'exchange_to_credits'
+        && walletAfter.lastTxId == txId
+        && incoming().shopCoinsBalanceAfter == walletAfter.shopCoinsBalance
+        && isValidWalletTxZeroFee(walletAfter);
+    }
+
+    function isValidWalletTxAdminAdjustmentCreate(userId, txId) {
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      return isValidWalletTxEnvelope(userId, txId)
+        && isAdmin()
+        && incoming().type == 'admin_adjustment'
+        && walletAfter.lastAction == 'admin_adjustment'
+        && walletAfter.lastTxId == txId
+        && isValidWalletTxZeroFee(walletAfter)
+        && (!('currency' in incoming()) || incoming().currency == null || incoming().currency in ['credits', 'coins'])
+        && (!('shopCoinsBalanceAfter' in incoming()) || incoming().shopCoinsBalanceAfter == null || incoming().shopCoinsBalanceAfter == existingShopCoins(walletAfter))
+        && (!('currency' in incoming()) || incoming().currency != 'coins' || incoming().shopCoinsBalanceAfter == existingShopCoins(walletAfter));
+    }
+
+    function isValidWalletTxCoinPurchaseCreate(userId, txId) {
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      return isValidWalletTxEnvelope(userId, txId)
+        && isAdmin()
+        && incoming().type == 'coin_purchase'
+        && txId.matches('^cpur_[a-zA-Z0-9_\\-]+$')
+        && incoming().currency == 'coins'
+        && incoming().amount is int
+        && incoming().amount > 0
+        && incoming().signedDelta == incoming().amount
+        && walletAfter.lastAction == 'coin_purchase'
+        && walletAfter.lastTxId == txId
+        && incoming().shopCoinsBalanceAfter == existingShopCoins(walletAfter)
+        && isValidWalletTxZeroFee(walletAfter);
+    }
+
+    function isValidWalletTxStakeLockCreate(userId, txId) {
+      let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
+      return isValidWalletTxEnvelope(userId, txId)
+        && isActorOwner(userId)
+        && incoming().type == 'stake_lock'
+        && incoming().roomCode is string
+        && isValidRoomCode(incoming().roomCode)
+        && walletAfter.lastRoomCode == incoming().roomCode
+        && walletAfter.lastTxId == txId
+        && (
+          (walletAfter.lastAction == 'stake_lock_host' && txId == (incoming().roomCode + '_lock_host'))
+          || (walletAfter.lastAction == 'stake_lock_guest' && txId == (incoming().roomCode + '_lock_guest'))
+        )
+        && incoming().stake == getAfter(/databases/$(database)/documents/rooms/$(incoming().roomCode)).data.stake
+        && incoming().amount == incoming().stake
+        && incoming().signedDelta == -incoming().stake
+        && incoming().rakeAmount == 0;
     }
 
     function isRoomClockTimedOut(winnerUid) {
@@ -1734,6 +1766,136 @@ service cloud.firestore {
 
       allow update: if isSignedIn()
         && isValidId(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'coinsBalance', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'updatedAt'
+        ])
+        && 'lastDailyBonusClaimAt' in incoming().diff(existing()).affectedKeys()
+        && incoming().coinsBalance is int
+        && incoming().coinsBalance >= 0
+        && incoming().dailyBonusStreak is int
+        && incoming().dailyBonusStreak >= 1
+        && incoming().dailyBonusStreak <= 7
+        && incoming().lastDailyBonusClaimAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (
+          (!('createdAt' in existing()) || existing().createdAt == null)
+            ? incoming().createdAt == request.time
+            : incoming().createdAt == existing().createdAt
+        )
+        && isValidUserDailyBonusClaim(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && 'initial1000Granted' in incoming().diff(existing()).affectedKeys()
+        && incoming().initial1000Granted == true
+        && incoming().initial1000GrantedAt == request.time
+        && incoming().coinsBalance is int
+        && incoming().coinsBalance >= 0
+        && incoming().updatedAt == request.time
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (
+          (!('createdAt' in existing()) || existing().createdAt == null)
+            ? incoming().createdAt == request.time
+            : incoming().createdAt == existing().createdAt
+        )
+        && isValidUserInitial1000Migration(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && !('coinsBalance' in existing())
+        && 'coinsBalance' in incoming()
+        && incoming().coinsBalance is int
+        && incoming().coinsBalance >= 0
+        && incoming().updatedAt == request.time
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (
+          (!('createdAt' in existing()) || existing().createdAt == null)
+            ? incoming().createdAt == request.time
+            : incoming().createdAt == existing().createdAt
+        )
+        && isValidUserLegacyEconomyInit(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'coinsBalance', 'lastRescueClaimAt', 'updatedAt'
+        ])
+        && 'lastRescueClaimAt' in incoming().diff(existing()).affectedKeys()
+        && incoming().coinsBalance is int
+        && incoming().coinsBalance >= 0
+        && incoming().lastRescueClaimAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (
+          (!('createdAt' in existing()) || existing().createdAt == null)
+            ? incoming().createdAt == request.time
+            : incoming().createdAt == existing().createdAt
+        )
+        && isValidUserRescueRefillClaim(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'coinsBalance', 'lastAdRewardClaimAt', 'adRewardDailyCount', 'adRewardDailyKey', 'updatedAt'
+        ])
+        && 'lastAdRewardClaimAt' in incoming().diff(existing()).affectedKeys()
+        && incoming().coinsBalance is int
+        && incoming().coinsBalance >= 0
+        && incoming().lastAdRewardClaimAt == request.time
+        && (!('adRewardDailyCount' in incoming()) || (incoming().adRewardDailyCount is int && incoming().adRewardDailyCount >= 0 && incoming().adRewardDailyCount <= 50))
+        && (!('adRewardDailyKey' in incoming()) || incoming().adRewardDailyKey == null || (incoming().adRewardDailyKey is string && incoming().adRewardDailyKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && incoming().updatedAt == request.time
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (
+          (!('createdAt' in existing()) || existing().createdAt == null)
+            ? incoming().createdAt == request.time
+            : incoming().createdAt == existing().createdAt
+        )
+        && isValidUserAdRewardClaim(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['coinsBalance', 'updatedAt'])
+        && incoming().coinsBalance is int
+        && incoming().coinsBalance >= 0
+        && incoming().updatedAt == request.time
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (
+          (!('createdAt' in existing()) || existing().createdAt == null)
+            ? incoming().createdAt == request.time
+            : incoming().createdAt == existing().createdAt
+        )
+        && isValidUserCoinsSyncFromWallet(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (
+          (!('createdAt' in existing()) || existing().createdAt == null)
+            ? incoming().createdAt == request.time
+            : incoming().createdAt == existing().createdAt
+        )
+        && incoming().updatedAt == request.time
+        && isValidUserProfileSelfEdit(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isBanned', 'bannedReason', 'bannedAt', 'updatedAt'])
+        && (!('isBanned' in incoming()) || incoming().isBanned is bool)
+        && (!('bannedReason' in incoming()) || incoming().bannedReason == null || (incoming().bannedReason is string && incoming().bannedReason.size() <= 200))
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (
+          (!('createdAt' in existing()) || existing().createdAt == null)
+            ? incoming().createdAt == request.time
+            : incoming().createdAt == existing().createdAt
+        )
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && 'lastRatedMatchKey' in incoming().diff(existing()).affectedKeys()
         && isValidUserProfileDoc(incoming(), userId)
         && (!('uid' in existing()) || incoming().uid == existing().uid)
         && (
@@ -1742,41 +1904,7 @@ service cloud.firestore {
             : incoming().createdAt == existing().createdAt
         )
         && incoming().updatedAt == request.time
-        && (
-          (
-            (
-              (!isTelegramUserId(userId) && request.auth.uid == userId)
-              || (
-                isTelegramUserId(userId)
-                && ('authUid' in incoming())
-                && incoming().authUid == request.auth.uid
-              )
-            )
-            && incoming().rating == existing().rating
-            && incoming().stats == existing().stats
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar',
-              'equippedBoardSkinId', 'equippedCheckerSkinId', 'equippedDiceSkinId',
-              'telegramId', 'authUid', 'username', 'firstName', 'lastName',
-              'languageCode', 'provider', 'lastSeenAt',
-              'lastLoginAt', 'createdAt', 'updatedAt', 'preferredMode', 'id', 'phone'
-            ])
-            && !('preferredMode' in incoming())
-            && !('id' in incoming())
-            && !('phone' in incoming())
-          )
-          || isValidUserLegacyEconomyInit(userId)
-          || isValidUserInitial1000Migration(userId)
-          || isValidUserDailyBonusClaim(userId)
-          || isValidUserRescueRefillClaim(userId)
-          || isValidUserAdRewardClaim(userId)
-          || isValidUserCoinsSyncFromWallet(userId)
-          || isValidUserOnlineMatchResultUpdate(userId)
-          || (
-            isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['isBanned', 'bannedReason', 'bannedAt', 'updatedAt'])
-          )
-        );
+        && isValidUserOnlineMatchResultUpdate(userId);
 
       allow delete: if false;
 
@@ -1862,35 +1990,179 @@ service cloud.firestore {
 
       allow update: if isSignedIn()
         && isValidId(userId)
+        && incoming().lastAction == 'daily_bonus'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastRoomCode', 'lastTxId', 'lastAction', 'updatedAt'])
         && isValidWalletDoc(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && isValidWalletDailyBonusUpdate(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction == 'rescue_refill'
+        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
         && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidWalletRescueRefillUpdate(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction == 'initial_1000_migration'
+        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidWalletInitial1000MigrationUpdate(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction == 'ad_reward'
+        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidWalletAdRewardUpdate(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction == 'skin_purchase'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidWalletSkinPurchaseUpdate(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction == 'exchange_to_coins'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidWalletExchangeToCoinsUpdate(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction == 'exchange_to_credits'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidWalletExchangeToCreditsUpdate(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction in ['stake_lock_host', 'stake_lock_guest']
+        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
         && (
-          !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
-          || incoming().lastAction in ['skin_purchase', 'exchange_to_coins', 'exchange_to_credits', 'coin_purchase', 'admin_adjustment']
-        )
-        && (
-          isValidWalletAdminAdjustmentUpdate(userId)
-          || isValidWalletSkinPurchaseUpdate(userId)
-          || isValidWalletDailyBonusUpdate(userId)
-          || isValidWalletRescueRefillUpdate(userId)
-          || isValidWalletInitial1000MigrationUpdate(userId)
-          || isValidWalletExchangeToCoinsUpdate(userId)
-          || isValidWalletExchangeToCreditsUpdate(userId)
-          || isValidWalletAdRewardUpdate(userId)
-          || isValidWalletCoinPurchaseConfirmUpdate(userId)
-          || isValidWalletHostLockUpdate(userId)
+          isValidWalletHostLockUpdate(userId)
           || isValidWalletGuestLockUpdate(userId)
-          || isValidWalletRefundUpdate(userId)
-          || isValidWalletSettleWinUpdate(userId)
-          || isValidWalletSettleLossUpdate(userId)
-          || isValidWalletDepositConfirmUpdate(userId)
-          || isValidWalletWithdrawHoldUpdate(userId)
-          || isValidWalletWithdrawPaidUpdate(userId)
-          || isValidWalletWithdrawRefundUpdate(userId)
         );
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction == 'stake_refund'
+        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidWalletRefundUpdate(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction in ['settle_win', 'settle_loss']
+        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isValidWalletSettleWinUpdate(userId)
+          || isValidWalletSettleLossUpdate(userId)
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction == 'admin_adjustment'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidWalletAdminAdjustmentUpdate(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction == 'coin_purchase'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidWalletCoinPurchaseConfirmUpdate(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction == 'deposit_confirm'
+        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidWalletDepositConfirmUpdate(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction == 'withdraw_hold'
+        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidWalletWithdrawHoldUpdate(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction == 'withdraw_paid'
+        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidWalletWithdrawPaidUpdate(userId);
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && incoming().lastAction == 'withdraw_refund'
+        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+        && isValidWalletDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidWalletWithdrawRefundUpdate(userId);
 
       allow delete: if false;
 
@@ -1904,7 +2176,42 @@ service cloud.firestore {
           && isValidId(userId)
           && (isActorOwner(userId) || isAdmin());
 
-        allow create: if isValidWalletTxCreate(userId, txId);
+        allow create: if isSignedIn()
+          && incoming().type == 'daily_bonus'
+          && isValidWalletTxDailyBonusCreate(userId, txId);
+        allow create: if isSignedIn()
+          && incoming().type == 'skin_purchase'
+          && isValidWalletTxSkinPurchaseCreate(userId, txId);
+        allow create: if isSignedIn()
+          && incoming().type == 'currency_exchange'
+          && isValidWalletTxCurrencyExchangeCreate(userId, txId);
+        allow create: if isSignedIn()
+          && incoming().type == 'coins_to_credits_exchange'
+          && isValidWalletTxCoinsToCreditsCreate(userId, txId);
+        allow create: if isSignedIn()
+          && incoming().type == 'admin_adjustment'
+          && isValidWalletTxAdminAdjustmentCreate(userId, txId);
+        allow create: if isSignedIn()
+          && incoming().type == 'coin_purchase'
+          && isValidWalletTxCoinPurchaseCreate(userId, txId);
+        allow create: if isSignedIn()
+          && incoming().type in ['initial_bonus', 'initial_1000_migration', 'rescue_refill', 'ad_reward']
+          && isValidWalletTxBonusOrMigrationCreate(userId, txId);
+        allow create: if isSignedIn()
+          && incoming().type == 'stake_lock'
+          && isValidWalletTxStakeLockCreate(userId, txId);
+        allow create: if isSignedIn()
+          && incoming().type in ['win', 'rake', 'loss']
+          && isValidWalletTxEnvelope(userId, txId)
+          && isValidWalletTxRoomSettlement(userId, txId);
+        allow create: if isSignedIn()
+          && incoming().type == 'stake_refund'
+          && isValidWalletTxEnvelope(userId, txId)
+          && isValidWalletTxRefund(userId, txId);
+        allow create: if isSignedIn()
+          && incoming().type in ['withdraw_hold', 'withdraw_paid', 'withdraw_refund', 'deposit_confirm']
+          && isValidWalletTxEnvelope(userId, txId)
+          && isValidWalletTxCashier(userId, txId);
 
         allow update, delete: if false;
       }

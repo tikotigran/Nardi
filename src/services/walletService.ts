@@ -1293,54 +1293,10 @@ export async function claimDailyBonus(
   const isTgActor = isTelegramActorId(uid);
 
   let activePath = walletPath;
-  let lastDiagnostic: Record<string, unknown> | null = null;
-  let lastObservedDocAuthUid: string | null = null;
-  let lastSchemaDiag = '';
-  let lastInitSyncErr = '';
-  let lastInitSyncErrInfo: {
-    code: string;
-    operationType: OperationType;
-    path: string;
-  } | null = null;
-  let lastTxSteps: {
-    step: number;
-    operationType: OperationType;
-    path: string;
-    payloadKeys: string[];
-  }[] = [];
   let shouldRunPostClaimUserSync = false;
 
-  const USER_ALLOWED_KEYS = new Set([
-    'uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar', 'rating', 'stats',
-    'gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak', 'modeStats',
-    'lastRatedRoomCode', 'lastRatedMatchKey',
-    'coinsBalance', 'initial1000Granted', 'initial1000GrantedAt', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt',
-    'lastAdRewardClaimAt', 'adRewardDailyCount', 'adRewardDailyKey',
-    'equippedBoardSkinId', 'equippedCheckerSkinId', 'equippedDiceSkinId',
-    'telegramId', 'authUid', 'username', 'firstName', 'lastName', 'languageCode', 'provider', 'lastSeenAt',
-    'isBanned', 'bannedReason', 'bannedAt', 'lastLoginAt', 'createdAt', 'updatedAt',
-  ]);
-  const WALLET_ALLOWED_KEYS = new Set([
-    'uid', 'balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'createdAt', 'updatedAt',
-  ]);
-
-  const formatClaimErrorWithDetails = (
-    err: unknown,
-    code: string | null
-  ): string => {
-    const base = formatWalletClaimErrorMessage(
-      err,
-      'Не удалось получить ежедневный бонус.'
-    );
-    const activeAuth = auth.currentUser?.uid ?? 'none';
-    const docAuth = lastObservedDocAuthUid ?? 'none';
-    const extra = lastSchemaDiag ? ` | ${lastSchemaDiag}` : '';
-    const stepsDiag =
-      lastTxSteps.length > 0
-        ? ` | steps=${lastTxSteps.map((s) => `${s.step}:${s.operationType}:${s.path}`).join(';')}`
-        : '';
-    return `${base} [${activePath} | uid=${uid} | auth=${activeAuth} | docAuth=${docAuth} | code=${code ?? 'unknown'}${extra}${stepsDiag}]`;
-  };
+  const formatClaimError = (err: unknown): string =>
+    formatWalletClaimErrorMessage(err, 'Не удалось получить ежедневный бонус.');
 
   const relinkTelegramIfNeeded = async (
     reason: string,
@@ -1359,7 +1315,6 @@ export async function claimDailyBonus(
       typeof data?.authUid === 'string' && data.authUid.trim()
         ? data.authUid.trim()
         : null;
-    lastObservedDocAuthUid = docAuthUid;
 
     if (force || !snap.exists() || docAuthUid !== activeAuthUid) {
       const tgUser = getTelegramUserContext();
@@ -1413,7 +1368,6 @@ export async function claimDailyBonus(
         typeof refreshedData?.authUid === 'string' && refreshedData.authUid.trim()
           ? refreshedData.authUid.trim()
           : null;
-      lastObservedDocAuthUid = refreshedAuthUid;
       return { activeAuthUid, docAuthUid: refreshedAuthUid };
     }
 
@@ -1444,7 +1398,6 @@ export async function claimDailyBonus(
         typeof userData.authUid === 'string' && userData.authUid.trim()
           ? userData.authUid.trim()
           : null;
-      lastObservedDocAuthUid = docAuthUid;
 
       if (isTgActor && (!authUid || docAuthUid !== authUid)) {
         const mismatchErr = new Error(
@@ -1484,20 +1437,6 @@ export async function claimDailyBonus(
       const expectedReward = getDailyBonusReward(nextStreak);
       const nextBalance = currentBalance + expectedReward;
 
-      const uExtra = Object.keys(userData).filter((k) => !USER_ALLOWED_KEYS.has(k));
-      const wExtra = Object.keys(wallet).filter((k) => !WALLET_ALLOWED_KEYS.has(k));
-      const hasInit = 'initial1000Granted' in userData ? String(userData.initial1000Granted) : 'missing';
-      const hasCoin = 'coinsBalance' in userData ? String(userData.coinsBalance) : 'missing';
-      const hasStrk = 'dailyBonusStreak' in userData ? String(userData.dailyBonusStreak) : 'missing';
-      const hasLastClm = 'lastDailyBonusClaimAt' in userData ? String(Boolean(userData.lastDailyBonusClaimAt)) : 'missing';
-      lastSchemaDiag =
-        `bal=${String(wallet.balance)}(${typeof wallet.balance}) frz=${String(wallet.frozen)}(${typeof wallet.frozen}) ` +
-        `wAct=${String(wallet.lastAction)} wTx=${String(wallet.lastTxId)} ` +
-        `uInit=${hasInit} uCoin=${hasCoin} uStrk=${hasStrk}->${nextStreak} uClm=${hasLastClm} ` +
-        `uBan=${String(userData.isBanned)} rwd=${expectedReward} ` +
-        `uExtra=${uExtra.join(',') || '-'} wExtra=${wExtra.join(',') || '-'} ` +
-        `syncErr=${lastInitSyncErr || '-'}`;
-
       const userUpdatePayload = {
         coinsBalance: nextBalance,
         dailyBonusStreak: nextStreak,
@@ -1526,49 +1465,6 @@ export async function claimDailyBonus(
         description: `Ежедневный бонус (День ${nextStreak}, credits): +${expectedReward} 💵`,
       });
 
-      lastTxSteps = [
-        {
-          step: 1,
-          operationType: OperationType.UPDATE,
-          path: walletPath,
-          payloadKeys: Object.keys(walletUpdatePayload),
-        },
-        {
-          step: 2,
-          operationType: OperationType.UPDATE,
-          path: userPath,
-          payloadKeys: Object.keys(userUpdatePayload),
-        },
-        {
-          step: 3,
-          operationType: OperationType.CREATE,
-          path: txPath,
-          payloadKeys: Object.keys(txCreatePayload),
-        },
-      ];
-
-      lastDiagnostic = {
-        authUid,
-        targetUserId: uid,
-        docAuthUid,
-        txId,
-        currentBalance,
-        expectedReward,
-        nextBalance,
-        nextStreak,
-        lastAction: 'daily_bonus',
-        lastRoomCode: null,
-        isTelegramActor: isTgActor,
-        txIdMatchesMask: /^daily_[a-zA-Z0-9_\-]+$/.test(txId),
-        txSteps: lastTxSteps,
-        syncErr: lastInitSyncErrInfo ?? null,
-        schema: lastSchemaDiag,
-      };
-      console.info('[dailyBonus] Executing runTransaction:', lastDiagnostic);
-      for (const s of lastTxSteps) {
-        console.info('[dailyBonus] Transaction step:', s);
-      }
-
       tx.update(walletRef, walletUpdatePayload);
       tx.update(userRef, userUpdatePayload);
       tx.set(txRef, txCreatePayload);
@@ -1592,17 +1488,11 @@ export async function claimDailyBonus(
   const runPostClaimUserSyncIfNeeded = () => {
     if (!shouldRunPostClaimUserSync) return;
     void ensureWalletInitialized('firebase', uid, undefined, (syncErr, ctx) => {
-      const sCode = extractFirestoreErrorCode(syncErr) ?? 'unknown';
-      const opType = ctx?.operationType ?? OperationType.UPDATE;
-      const opPath = ctx?.path ?? userPath;
-      lastInitSyncErrInfo = { code: sCode, operationType: opType, path: opPath };
-      lastInitSyncErr = `${sCode}@${opType}:${opPath}`;
-      console.error('[dailyBonus] Post-claim user syncErr:', {
-        code: sCode,
-        operationType: opType,
-        path: opPath,
-        message: syncErr instanceof Error ? syncErr.message : String(syncErr),
-      });
+      logFirestoreError(
+        syncErr,
+        ctx?.operationType ?? OperationType.UPDATE,
+        ctx?.path ?? userPath
+      );
     });
   };
 
@@ -1615,12 +1505,11 @@ export async function claimDailyBonus(
         activePath = stepPath;
       },
       (syncErr, ctx) => {
-        const sCode = extractFirestoreErrorCode(syncErr) ?? 'unknown';
-        const opType = ctx?.operationType ?? OperationType.UPDATE;
-        const opPath = ctx?.path ?? userPath;
-        lastInitSyncErrInfo = { code: sCode, operationType: opType, path: opPath };
-        lastInitSyncErr = `${sCode}@${opType}:${opPath}`;
-        console.error('[dailyBonus] syncErr captured:', lastInitSyncErrInfo);
+        logFirestoreError(
+          syncErr,
+          ctx?.operationType ?? OperationType.UPDATE,
+          ctx?.path ?? userPath
+        );
       },
       { deferUserEconomySync: true }
     );
@@ -1639,42 +1528,16 @@ export async function claimDailyBonus(
     );
 
     if (isTgActor && (errCode === 'tg-auth-mismatch' || errCode === 'permission-denied')) {
-      console.error('[dailyBonus] First attempt failed, attempting Telegram relink & retry:', {
-        code: errCode,
-        operationType: OperationType.WRITE,
-        path: activePath,
-        txSteps: lastTxSteps,
-        syncErr: lastInitSyncErrInfo ?? null,
-        diagnostic: lastDiagnostic,
-        message: error instanceof Error ? error.message : String(error),
-      });
       try {
         const relinkResult = await relinkTelegramIfNeeded(`retry_after_${errCode}`, true);
         if (relinkResult.activeAuthUid && relinkResult.docAuthUid === relinkResult.activeAuthUid) {
           const retryResult = await executeClaimTransaction();
-          console.info('[dailyBonus] Retry after Telegram relink succeeded:', {
-            targetUserId: uid,
-            authUid: relinkResult.activeAuthUid,
-            docAuthUid: relinkResult.docAuthUid,
-            txId,
-            txSteps: lastTxSteps,
-          });
           runPostClaimUserSyncIfNeeded();
           return retryResult;
         }
       } catch (retryError) {
-        const retryCode = extractFirestoreErrorCode(retryError);
-        console.error('[dailyBonus] Retry after Telegram relink failed:', {
-          code: retryCode,
-          operationType: OperationType.WRITE,
-          path: activePath,
-          txSteps: lastTxSteps,
-          syncErr: lastInitSyncErrInfo ?? null,
-          diagnostic: lastDiagnostic,
-          message: retryError instanceof Error ? retryError.message : String(retryError),
-        });
         logFirestoreError(retryError, OperationType.WRITE, activePath);
-        throw new Error(formatClaimErrorWithDetails(retryError, retryCode));
+        throw new Error(formatClaimError(retryError));
       }
     }
 
@@ -1687,17 +1550,8 @@ export async function claimDailyBonus(
     ) {
       throw error;
     }
-    console.error('[dailyBonus] Transaction failed:', {
-      code: errCode,
-      operationType: OperationType.WRITE,
-      path: activePath,
-      txSteps: lastTxSteps,
-      syncErr: lastInitSyncErrInfo ?? null,
-      diagnostic: lastDiagnostic,
-      message: error instanceof Error ? error.message : String(error),
-    });
     logFirestoreError(error, OperationType.WRITE, activePath);
-    throw new Error(formatClaimErrorWithDetails(error, errCode));
+    throw new Error(formatClaimError(error));
   }
 }
 
@@ -1747,6 +1601,7 @@ export async function claimRescueRefill(
         txId,
         uid,
         type: 'rescue_refill',
+        currency: 'credits',
         amount: RESCUE_AMOUNT,
         signedDelta: RESCUE_AMOUNT,
         roomCode: null,
@@ -1838,6 +1693,7 @@ export async function claimRescueRefill(
           txId,
           uid,
           type: 'rescue_refill',
+          currency: 'credits',
           amount: RESCUE_AMOUNT,
           signedDelta: RESCUE_AMOUNT,
           roomCode: null,

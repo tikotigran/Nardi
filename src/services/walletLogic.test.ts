@@ -606,3 +606,4 @@ test('planProfilePreparationForClaim handles missing Telegram profile, stale aut
     }
   );
 });
+
