@@ -387,6 +387,7 @@
             "room_force_close",
             "economy_update",
             "board_theme_update",
+            "shop_item_update",
             "payout_approve",
             "payout_paid",
             "payout_reject",
@@ -403,6 +404,32 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["logId", "action", "adminUid", "details", "createdAt"]
+    },
+    "ShopItem": {
+      "title": "ShopItem",
+      "description": "Dynamic skin shop catalog item (board, checkers, dice) priced strictly in yellow coins (currency: 'coins'). Readable by signed-in players (active only for non-admins); writable only by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]{2,64}$" },
+        "category": { "type": "string", "enum": ["board", "checkers", "dice"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 120 },
+        "priceCoins": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+        "currency": { "type": "string", "enum": ["coins"] },
+        "isActive": { "type": "boolean" },
+        "sortOrder": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "previewImageUrl": { "type": "string", "maxLength": 180000 },
+        "isDefault": { "type": "boolean" },
+        "boardPatch": { "type": "object" },
+        "checkerStyle": { "type": "string", "enum": ["classic", "smooth", "premium"] },
+        "checkerColors": { "type": "object" },
+        "diceStyle": { "type": "string", "enum": ["classic", "dark_gold", "tactile_3d"] },
+        "previewSwatches": { "type": "array", "items": { "type": "string" }, "minItems": 3, "maxItems": 3 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "category", "name", "description", "priceCoins", "currency", "isActive", "sortOrder", "updatedAt"]
     },
     "DepositRequest": {
       "title": "DepositRequest",
@@ -505,6 +532,10 @@
     "/config/boardTheme": {
       "schema": { "$ref": "#/entities/BoardThemeConfig" },
       "description": "Publicly readable board visual design settings writable only by administrators."
+    },
+    "/shop_items/{itemId}": {
+      "schema": { "$ref": "#/entities/ShopItem" },
+      "description": "Dynamic skin shop catalog managed by administrators and priced strictly in yellow coins."
     },
     "/config/admins": {
       "schema": { "$ref": "#/entities/AdminRecord" },

@@ -44,6 +44,550 @@ export interface SkinCatalogItem {
   diceStyle?: DiceStyle;
   // Preview swatches
   previewSwatches?: readonly [string, string, string];
+  // Dynamic Firestore catalog metadata
+  isActive?: boolean;
+  sortOrder?: number;
+  previewImageUrl?: string;
+  isCustom?: boolean;
+  updatedAtMs?: number;
+}
+
+export const SKIN_CATEGORIES: readonly SkinCategory[] = ['board', 'checkers', 'dice'];
+export const SKIN_ID_RE = /^[a-zA-Z0-9_-]{2,64}$/;
+export const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+export const MAX_SKIN_PRICE_COINS = 1_000_000;
+export const MAX_SKIN_SORT_ORDER = 10_000;
+export const MAX_SKIN_NAME_LEN = 60;
+export const MAX_SKIN_DESC_LEN = 120;
+export const MAX_PREVIEW_IMAGE_URL_LEN = 2048;
+export const MAX_PREVIEW_FILE_BYTES = 1024 * 1024; // 1 MB before compression
+export const MAX_PREVIEW_DATA_URL_LEN = 180_000;
+
+export interface PreviewCategorySpec {
+  allowedMimeTypes: readonly string[];
+  allowedExtensions: readonly string[];
+  acceptAttr: string;
+  formatLabel: string;
+  aspectLabel: string;
+  renderSizeLabel: string;
+  prefersAlpha: boolean;
+  minRatio: number;
+  maxRatio: number;
+  maxCompressWidth: number;
+  maxCompressHeight: number;
+}
+
+export const PREVIEW_CATEGORY_SPECS: Record<SkinCategory, PreviewCategorySpec> = {
+  board: {
+    allowedMimeTypes: ['image/png', 'image/webp', 'image/jpeg'],
+    allowedExtensions: ['.png', '.webp', '.jpg', '.jpeg'],
+    acceptAttr: 'image/png,image/webp,image/jpeg,.png,.webp,.jpg,.jpeg',
+    formatLabel: 'PNG, WEBP, JPG',
+    aspectLabel: 'горизонтальная (ratio ≥ 1.2)',
+    renderSizeLabel: '72×44 px',
+    prefersAlpha: false,
+    minRatio: 1.2,
+    maxRatio: 2.8,
+    maxCompressWidth: 288,
+    maxCompressHeight: 176,
+  },
+  checkers: {
+    allowedMimeTypes: ['image/png', 'image/webp'],
+    allowedExtensions: ['.png', '.webp'],
+    acceptAttr: 'image/png,image/webp,.png,.webp',
+    formatLabel: 'PNG (с альфа-каналом), WEBP',
+    aspectLabel: 'квадрат (ratio ≈ 1.0)',
+    renderSizeLabel: '48×48 px',
+    prefersAlpha: true,
+    minRatio: 0.85,
+    maxRatio: 1.15,
+    maxCompressWidth: 192,
+    maxCompressHeight: 192,
+  },
+  dice: {
+    allowedMimeTypes: ['image/png', 'image/webp'],
+    allowedExtensions: ['.png', '.webp'],
+    acceptAttr: 'image/png,image/webp,.png,.webp',
+    formatLabel: 'PNG (с альфа-каналом), WEBP',
+    aspectLabel: 'квадрат (ratio ≈ 1.0)',
+    renderSizeLabel: '48×48 px',
+    prefersAlpha: true,
+    minRatio: 0.85,
+    maxRatio: 1.15,
+    maxCompressWidth: 192,
+    maxCompressHeight: 192,
+  },
+};
+
+export interface SkinItemDraft {
+  id: string;
+  category: SkinCategory;
+  name: string;
+  description: string;
+  priceCoins: number | string;
+  currency?: 'coins';
+  isActive: boolean;
+  sortOrder: number | string;
+  previewImageUrl?: string;
+  isDefault?: boolean;
+  boardPatch?: SkinCatalogItem['boardPatch'];
+  checkerStyle?: CheckerStyle;
+  checkerColors?: SkinCatalogItem['checkerColors'];
+  diceStyle?: DiceStyle;
+  previewSwatches?: readonly [string, string, string];
+}
+
+export interface SkinItemValidationResult {
+  valid: boolean;
+  errors: string[];
+  sanitized: SkinCatalogItem | null;
+}
+
+const CYRILLIC_TRANSLIT: Record<string, string> = {
+  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z',
+  и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r',
+  с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch',
+  ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
+};
+
+export function isValidSkinId(id: string): boolean {
+  return typeof id === 'string' && SKIN_ID_RE.test(id);
+}
+
+export function slugifySkinId(category: SkinCategory, rawName: string): string {
+  const lowered = rawName.trim().toLowerCase();
+  let translit = '';
+  for (const ch of lowered) {
+    if (ch in CYRILLIC_TRANSLIT) {
+      translit += CYRILLIC_TRANSLIT[ch];
+    } else if (/[a-z0-9]/.test(ch)) {
+      translit += ch;
+    } else if (ch === ' ' || ch === '-' || ch === '_') {
+      translit += '_';
+    }
+  }
+  const cleaned = translit.replace(/_+/g, '_').replace(/^_+|_+$/g, '').slice(0, 42);
+  const candidate = cleaned ? `${category}_${cleaned}` : `${category}_custom_${Date.now().toString(36).slice(-4)}`;
+  return candidate.slice(0, 64);
+}
+
+export function validatePreviewFileMeta(
+  category: SkinCategory,
+  file: { name: string; type: string; size: number }
+): { valid: boolean; error: string | null } {
+  const spec = PREVIEW_CATEGORY_SPECS[category];
+  const lowerName = (file.name ?? '').trim().toLowerCase();
+  const lowerType = (file.type ?? '').trim().toLowerCase();
+
+  if (lowerType.includes('svg') || lowerName.endsWith('.svg') || lowerName.endsWith('.svgz')) {
+    return {
+      valid: false,
+      error: `Формат SVG запрещён. Допустимо для этой категории: ${spec.formatLabel}.`,
+    };
+  }
+
+  if (lowerType === 'image/gif' || lowerName.endsWith('.gif')) {
+    return {
+      valid: false,
+      error: `Формат GIF не поддерживается. Допустимо для этой категории: ${spec.formatLabel}.`,
+    };
+  }
+
+  if (!Number.isFinite(file.size) || file.size <= 0) {
+    return {
+      valid: false,
+      error: 'Файл пустой или повреждён.',
+    };
+  }
+
+  if (file.size > MAX_PREVIEW_FILE_BYTES) {
+    const mb = (file.size / (1024 * 1024)).toFixed(2);
+    return {
+      valid: false,
+      error: `Файл слишком большой (${mb} МБ). Максимальный размер до сжатия — 1 МБ.`,
+    };
+  }
+
+  const extAllowed = spec.allowedExtensions.some((ext) => lowerName.endsWith(ext));
+  const mimeAllowed = spec.allowedMimeTypes.includes(lowerType);
+
+  if (lowerType) {
+    if (!lowerType.startsWith('image/')) {
+      return {
+        valid: false,
+        error: `Выбран не файл изображения. Допустимо: ${spec.formatLabel}.`,
+      };
+    }
+    if (!mimeAllowed) {
+      return {
+        valid: false,
+        error:
+          category === 'board'
+            ? 'Для досок разрешены только форматы PNG, WEBP и JPG.'
+            : 'Для фишек и заров разрешены только форматы PNG и WEBP (JPG не поддерживает прозрачность).',
+      };
+    }
+  } else if (!extAllowed) {
+    return {
+      valid: false,
+      error: `Неподдерживаемый формат файла. Допустимо: ${spec.formatLabel}.`,
+    };
+  }
+
+  if (lowerName && lowerName.includes('.') && !extAllowed) {
+    return {
+      valid: false,
+      error:
+        category === 'board'
+          ? 'Для досок разрешены только расширения .png, .webp, .jpg, .jpeg.'
+          : 'Для фишек и заров разрешены только расширения .png и .webp.',
+    };
+  }
+
+  return { valid: true, error: null };
+}
+
+export function isValidPreviewImageUrl(url: string, category?: SkinCategory): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  if (trimmed.startsWith('https://')) {
+    if (trimmed.length > MAX_PREVIEW_IMAGE_URL_LEN) return false;
+    if (/^https:\/\/[^?#]*\.(svg|svgz|gif)([?#].*)?$/i.test(trimmed)) return false;
+    if (
+      (category === 'checkers' || category === 'dice') &&
+      /^https:\/\/[^?#]*\.(jpg|jpeg)([?#].*)?$/i.test(trimmed)
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (trimmed.startsWith('data:image/')) {
+    if (trimmed.length > MAX_PREVIEW_DATA_URL_LEN) return false;
+    if (category === 'checkers' || category === 'dice') {
+      return /^data:image\/(png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed);
+    }
+    return /^data:image\/(png|webp|jpeg|jpg);base64,[A-Za-z0-9+/=]+$/.test(trimmed);
+  }
+  return false;
+}
+
+export function validatePreviewAspectRatio(
+  category: SkinCategory,
+  width: number,
+  height: number
+): { valid: boolean; ratio: number; error: string | null } {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return {
+      valid: false,
+      ratio: 0,
+      error: 'Не удалось определить размеры изображения.',
+    };
+  }
+  const spec = PREVIEW_CATEGORY_SPECS[category];
+  const ratio = width / height;
+  if (category === 'board') {
+    if (width <= height || ratio < spec.minRatio || ratio > spec.maxRatio) {
+      return {
+        valid: false,
+        ratio,
+        error: `Для доски нужна горизонтальная картинка (ratio от ${spec.minRatio.toFixed(1)} до ${spec.maxRatio.toFixed(1)}, сейчас ${ratio.toFixed(2)}).`,
+      };
+    }
+    return { valid: true, ratio, error: null };
+  }
+  if (ratio < spec.minRatio || ratio > spec.maxRatio) {
+    return {
+      valid: false,
+      ratio,
+      error: `Для фишек и заров нужна квадратная картинка (ratio ≈ 1.0, от ${spec.minRatio.toFixed(2)} до ${spec.maxRatio.toFixed(2)}, сейчас ${ratio.toFixed(2)}).`,
+    };
+  }
+  return { valid: true, ratio, error: null };
+}
+
+function sanitizeColorPatch<T extends Record<string, unknown>>(
+  raw: T | undefined,
+  keys: readonly string[]
+): Partial<Record<string, string>> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, string> = {};
+  for (const key of keys) {
+    const val = raw[key];
+    if (typeof val === 'string' && HEX_COLOR_RE.test(val.trim())) {
+      out[key] = val.trim().toLowerCase();
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+const BOARD_PATCH_KEYS = [
+  'frameColor',
+  'barColor',
+  'grooveColor',
+  'fieldColor',
+  'evenPointColor',
+  'oddPointColor',
+  'pointBorderColor',
+] as const;
+
+const CHECKER_COLOR_KEYS = [
+  'whiteCheckerColor',
+  'whiteCheckerInnerColor',
+  'blackCheckerColor',
+  'blackCheckerInnerColor',
+] as const;
+
+const VALID_CHECKER_STYLES: readonly CheckerStyle[] = ['classic', 'smooth', 'premium'];
+const VALID_DICE_STYLES: readonly DiceStyle[] = ['classic', 'dark_gold', 'tactile_3d'];
+
+export function validateSkinItemDraft(draft: SkinItemDraft): SkinItemValidationResult {
+  const errors: string[] = [];
+  const id = String(draft.id ?? '').trim();
+  const category = draft.category;
+  const name = String(draft.name ?? '').trim();
+  const description = String(draft.description ?? '').trim();
+  const previewImageUrl = String(draft.previewImageUrl ?? '').trim();
+
+  if (!isValidSkinId(id)) {
+    errors.push('ID скина: от 2 до 64 символов (латиница, цифры, "_" или "-").');
+  }
+  if (!SKIN_CATEGORIES.includes(category)) {
+    errors.push('Категория должна быть одной из: доски, шашки, зары.');
+  }
+  if (!name || name.length > MAX_SKIN_NAME_LEN) {
+    errors.push(`Название должно быть от 1 до ${MAX_SKIN_NAME_LEN} символов.`);
+  }
+  if (description.length > MAX_SKIN_DESC_LEN) {
+    errors.push(`Описание не должно превышать ${MAX_SKIN_DESC_LEN} символов.`);
+  }
+
+  const rawPriceStr = String(draft.priceCoins ?? '').trim();
+  const priceNum = Number(rawPriceStr);
+  if (
+    rawPriceStr === '' ||
+    !Number.isFinite(priceNum) ||
+    !Number.isInteger(priceNum) ||
+    priceNum < 0 ||
+    priceNum > MAX_SKIN_PRICE_COINS
+  ) {
+    errors.push(`Цена должна быть целым числом от 0 до ${MAX_SKIN_PRICE_COINS.toLocaleString('ru-RU')} жёлтых монет.`);
+  }
+
+  if (draft.currency !== undefined && draft.currency !== 'coins') {
+    errors.push('Валюта магазина может быть только жёлтыми монетами (coins).');
+  }
+
+  const rawSortStr = String(draft.sortOrder ?? '0').trim();
+  const sortNum = Number(rawSortStr);
+  if (
+    rawSortStr === '' ||
+    !Number.isFinite(sortNum) ||
+    !Number.isInteger(sortNum) ||
+    sortNum < 0 ||
+    sortNum > MAX_SKIN_SORT_ORDER
+  ) {
+    errors.push(`Порядок сортировки: целое число от 0 до ${MAX_SKIN_SORT_ORDER}.`);
+  }
+
+  if (!isValidPreviewImageUrl(previewImageUrl, category)) {
+    const spec = PREVIEW_CATEGORY_SPECS[category];
+    errors.push(
+      `Недопустимое превью. Разрешено: ${spec ? spec.formatLabel : 'PNG, WEBP'} (SVG и GIF запрещены), либо ссылка https://... или сжатый файл до ${Math.round(MAX_PREVIEW_DATA_URL_LEN / 1000)} КБ.`
+    );
+  }
+
+  if (errors.length > 0) {
+    return { valid: false, errors, sanitized: null };
+  }
+
+  const builtIn = SKIN_CATALOG.find((s) => s.id === id);
+  const sanitized: SkinCatalogItem = {
+    id,
+    category,
+    name,
+    description,
+    priceCoins: Math.trunc(priceNum),
+    currency: 'coins',
+    isActive: Boolean(draft.isActive),
+    sortOrder: Math.trunc(sortNum),
+    isDefault: draft.isDefault ?? builtIn?.isDefault ?? false,
+    isCustom: !builtIn,
+  };
+
+  if (previewImageUrl) {
+    sanitized.previewImageUrl = previewImageUrl;
+  }
+
+  if (category === 'board') {
+    const patch = sanitizeColorPatch(
+      draft.boardPatch as Record<string, unknown> | undefined,
+      BOARD_PATCH_KEYS
+    ) as SkinCatalogItem['boardPatch'];
+    if (patch) sanitized.boardPatch = patch;
+    if (
+      Array.isArray(draft.previewSwatches) &&
+      draft.previewSwatches.length === 3 &&
+      draft.previewSwatches.every((c) => typeof c === 'string' && HEX_COLOR_RE.test(c.trim()))
+    ) {
+      sanitized.previewSwatches = [
+        draft.previewSwatches[0].trim().toLowerCase(),
+        draft.previewSwatches[1].trim().toLowerCase(),
+        draft.previewSwatches[2].trim().toLowerCase(),
+      ];
+    } else if (patch?.frameColor && patch?.fieldColor && patch?.oddPointColor) {
+      sanitized.previewSwatches = [patch.frameColor, patch.fieldColor, patch.oddPointColor];
+    } else if (builtIn?.previewSwatches) {
+      sanitized.previewSwatches = builtIn.previewSwatches;
+    }
+  } else if (category === 'checkers') {
+    if (draft.checkerStyle && VALID_CHECKER_STYLES.includes(draft.checkerStyle)) {
+      sanitized.checkerStyle = draft.checkerStyle;
+    } else {
+      sanitized.checkerStyle = builtIn?.checkerStyle ?? 'classic';
+    }
+    const colors = sanitizeColorPatch(
+      draft.checkerColors as Record<string, unknown> | undefined,
+      CHECKER_COLOR_KEYS
+    ) as SkinCatalogItem['checkerColors'];
+    if (colors) sanitized.checkerColors = colors;
+  } else if (category === 'dice') {
+    if (draft.diceStyle && VALID_DICE_STYLES.includes(draft.diceStyle)) {
+      sanitized.diceStyle = draft.diceStyle;
+    } else {
+      sanitized.diceStyle = builtIn?.diceStyle ?? 'classic';
+    }
+  }
+
+  return { valid: true, errors: [], sanitized };
+}
+
+export function sanitizeShopItemToCatalog(raw: unknown): SkinCatalogItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+  const category = obj.category as SkinCategory;
+  if (!isValidSkinId(id) || !SKIN_CATEGORIES.includes(category)) return null;
+
+  const builtIn = SKIN_CATALOG.find((s) => s.id === id);
+  const name =
+    typeof obj.name === 'string' && obj.name.trim()
+      ? obj.name.trim().slice(0, MAX_SKIN_NAME_LEN)
+      : builtIn?.name ?? id;
+  const description =
+    typeof obj.description === 'string'
+      ? obj.description.trim().slice(0, MAX_SKIN_DESC_LEN)
+      : builtIn?.description ?? '';
+  const priceCoins =
+    typeof obj.priceCoins === 'number' &&
+    Number.isInteger(obj.priceCoins) &&
+    obj.priceCoins >= 0 &&
+    obj.priceCoins <= MAX_SKIN_PRICE_COINS
+      ? obj.priceCoins
+      : builtIn?.priceCoins ?? 0;
+  const isActive = typeof obj.isActive === 'boolean' ? obj.isActive : true;
+  const sortOrder =
+    typeof obj.sortOrder === 'number' &&
+    Number.isInteger(obj.sortOrder) &&
+    obj.sortOrder >= 0 &&
+    obj.sortOrder <= MAX_SKIN_SORT_ORDER
+      ? obj.sortOrder
+      : 500;
+  const previewImageUrl =
+    typeof obj.previewImageUrl === 'string' && isValidPreviewImageUrl(obj.previewImageUrl, category)
+      ? obj.previewImageUrl.trim()
+      : '';
+
+  const item: SkinCatalogItem = {
+    ...(builtIn ?? {}),
+    id,
+    category,
+    name,
+    description,
+    priceCoins,
+    currency: 'coins',
+    isActive,
+    sortOrder,
+    isDefault: typeof obj.isDefault === 'boolean' ? obj.isDefault : Boolean(builtIn?.isDefault),
+    isCustom: !builtIn,
+  };
+
+  if (previewImageUrl) {
+    item.previewImageUrl = previewImageUrl;
+  } else {
+    delete item.previewImageUrl;
+  }
+
+  if (category === 'board') {
+    const patch = sanitizeColorPatch(
+      obj.boardPatch as Record<string, unknown> | undefined,
+      BOARD_PATCH_KEYS
+    ) as SkinCatalogItem['boardPatch'];
+    if (patch) item.boardPatch = { ...(builtIn?.boardPatch ?? {}), ...patch };
+    if (
+      Array.isArray(obj.previewSwatches) &&
+      obj.previewSwatches.length === 3 &&
+      obj.previewSwatches.every((c) => typeof c === 'string' && HEX_COLOR_RE.test(c.trim()))
+    ) {
+      item.previewSwatches = [
+        String(obj.previewSwatches[0]).trim().toLowerCase(),
+        String(obj.previewSwatches[1]).trim().toLowerCase(),
+        String(obj.previewSwatches[2]).trim().toLowerCase(),
+      ];
+    }
+  } else if (category === 'checkers') {
+    if (typeof obj.checkerStyle === 'string' && VALID_CHECKER_STYLES.includes(obj.checkerStyle as CheckerStyle)) {
+      item.checkerStyle = obj.checkerStyle as CheckerStyle;
+    }
+    const colors = sanitizeColorPatch(
+      obj.checkerColors as Record<string, unknown> | undefined,
+      CHECKER_COLOR_KEYS
+    ) as SkinCatalogItem['checkerColors'];
+    if (colors) item.checkerColors = { ...(builtIn?.checkerColors ?? {}), ...colors };
+  } else if (category === 'dice') {
+    if (typeof obj.diceStyle === 'string' && VALID_DICE_STYLES.includes(obj.diceStyle as DiceStyle)) {
+      item.diceStyle = obj.diceStyle as DiceStyle;
+    }
+  }
+
+  if (typeof obj.updatedAtMs === 'number' && Number.isFinite(obj.updatedAtMs)) {
+    item.updatedAtMs = obj.updatedAtMs;
+  }
+
+  return item;
+}
+
+export function mergeShopCatalog(
+  dynamicItems: readonly SkinCatalogItem[],
+  options?: { activeOnly?: boolean }
+): SkinCatalogItem[] {
+  const byId = new Map<string, SkinCatalogItem>();
+  SKIN_CATALOG.forEach((base, idx) => {
+    byId.set(base.id, {
+      ...base,
+      isActive: true,
+      sortOrder: base.sortOrder ?? (idx + 1) * 10,
+      isCustom: false,
+    });
+  });
+
+  for (const dyn of dynamicItems) {
+    const sanitized = sanitizeShopItemToCatalog(dyn);
+    if (!sanitized) continue;
+    byId.set(sanitized.id, sanitized);
+  }
+
+  const list = Array.from(byId.values()).sort((a, b) => {
+    const sa = a.sortOrder ?? 999;
+    const sb = b.sortOrder ?? 999;
+    if (sa !== sb) return sa - sb;
+    return a.name.localeCompare(b.name, 'ru');
+  });
+
+  if (options?.activeOnly) {
+    return list.filter((item) => item.isActive !== false);
+  }
+  return list;
 }
 
 export const DEFAULT_EQUIPPED_SKINS: EquippedSkinsState = {
@@ -218,8 +762,14 @@ export const SKIN_CATALOG: readonly SkinCatalogItem[] = [
   },
 ] as const;
 
-export function getSkinCatalogItem(skinId: string): SkinCatalogItem | null {
-  return SKIN_CATALOG.find((item) => item.id === skinId) ?? null;
+export function getSkinCatalogItem(
+  skinId: string,
+  catalog: readonly SkinCatalogItem[] = SKIN_CATALOG
+): SkinCatalogItem | null {
+  return (
+    catalog.find((item) => item.id === skinId) ??
+    (catalog !== SKIN_CATALOG ? SKIN_CATALOG.find((item) => item.id === skinId) ?? null : null)
+  );
 }
 
 export function getShopCoinsBalance(wallet: Pick<WalletDoc, 'shopCoinsBalance'> | null | undefined): number {
@@ -249,6 +799,7 @@ export interface SkinPurchaseCheckResult {
   reasonCode:
     | 'ok'
     | 'not_found'
+    | 'inactive'
     | 'already_owned'
     | 'wrong_currency'
     | 'insufficient_coins';
@@ -274,8 +825,9 @@ export function evaluateSkinPurchase(params: {
   shopCoinsBalance: number;
   roomCreditsBalance: number;
   ownedSkinIds: ReadonlySet<string> | readonly string[];
+  catalog?: readonly SkinCatalogItem[];
 }): SkinPurchaseCheckResult {
-  const item = getSkinCatalogItem(params.skinId);
+  const item = getSkinCatalogItem(params.skinId, params.catalog ?? SKIN_CATALOG);
   const currentCoins = Math.max(
     0,
     Math.floor(Number.isFinite(params.shopCoinsBalance) ? params.shopCoinsBalance : 0)
@@ -307,6 +859,18 @@ export function evaluateSkinPurchase(params: {
       allowed: false,
       reasonCode: 'already_owned',
       message: 'Этот скин уже доступен в вашем инвентаре.',
+      requiredCoins: item.priceCoins,
+      currentCoins,
+      currentCredits,
+      missingCoins: 0,
+    };
+  }
+
+  if (item.isActive === false) {
+    return {
+      allowed: false,
+      reasonCode: 'inactive',
+      message: 'Этот товар временно скрыт из магазина.',
       requiredCoins: item.priceCoins,
       currentCoins,
       currentCredits,
@@ -421,18 +985,19 @@ export function planCreditsToCoinsExchange(params: {
 export function applyEquippedSkinsToTheme(
   baseTheme: BoardThemeConfig,
   equipped: EquippedSkinsState,
-  ownedSkinIds: ReadonlySet<string> | readonly string[]
+  ownedSkinIds: ReadonlySet<string> | readonly string[],
+  catalog: readonly SkinCatalogItem[] = SKIN_CATALOG
 ): BoardThemeConfig {
   const ownedSet =
     ownedSkinIds instanceof Set ? ownedSkinIds : new Set(ownedSkinIds);
   let next: BoardThemeConfig = { ...baseTheme };
 
-  const boardSkin = getSkinCatalogItem(equipped.board);
+  const boardSkin = getSkinCatalogItem(equipped.board, catalog);
   if (
     boardSkin &&
     boardSkin.category === 'board' &&
     boardSkin.boardPatch &&
-    (boardSkin.isDefault || ownedSet.has(boardSkin.id))
+    (boardSkin.isDefault || boardSkin.priceCoins === 0 || ownedSet.has(boardSkin.id))
   ) {
     next = {
       ...next,
@@ -444,11 +1009,11 @@ export function applyEquippedSkinsToTheme(
     };
   }
 
-  const checkerSkin = getSkinCatalogItem(equipped.checkers);
+  const checkerSkin = getSkinCatalogItem(equipped.checkers, catalog);
   if (
     checkerSkin &&
     checkerSkin.category === 'checkers' &&
-    (checkerSkin.isDefault || ownedSet.has(checkerSkin.id))
+    (checkerSkin.isDefault || checkerSkin.priceCoins === 0 || ownedSet.has(checkerSkin.id))
   ) {
     if (checkerSkin.checkerStyle) {
       next = { ...next, checkerStyle: checkerSkin.checkerStyle };
@@ -458,12 +1023,12 @@ export function applyEquippedSkinsToTheme(
     }
   }
 
-  const diceSkin = getSkinCatalogItem(equipped.dice);
+  const diceSkin = getSkinCatalogItem(equipped.dice, catalog);
   if (
     diceSkin &&
     diceSkin.category === 'dice' &&
     diceSkin.diceStyle &&
-    (diceSkin.isDefault || ownedSet.has(diceSkin.id))
+    (diceSkin.isDefault || diceSkin.priceCoins === 0 || ownedSet.has(diceSkin.id))
   ) {
     next = { ...next, diceStyle: diceSkin.diceStyle };
   }

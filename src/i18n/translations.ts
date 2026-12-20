@@ -409,6 +409,7 @@ export const TRANSLATIONS = {
     adminTabPlayers: 'Игроки и балансы',
     adminTabTables: 'Столы и матчи',
     adminTabDesign: 'Дизайн доски',
+    adminTabShop: 'Магазин / Скины',
     adminTabEconomy: 'Настройки экономики',
     adminTabAudit: 'Журнал аудита',
 
@@ -435,6 +436,7 @@ export const TRANSLATIONS = {
     adminAuditCloseRoom: 'Закрытие стола',
     adminAuditEconomy: 'Экономика',
     adminAuditDesign: 'Дизайн доски',
+    adminAuditShop: 'Магазин скинов',
     adminAuditPayoutApprove: 'Одобрение вывода',
     adminAuditPayoutPaid: 'Выплата вывода',
     adminAuditPayoutReject: 'Возврат вывода',
@@ -899,6 +901,7 @@ export const TRANSLATIONS = {
     adminTabPlayers: 'Խաղացողներ',
     adminTabTables: 'Սեղաններ և խաղեր',
     adminTabDesign: 'Տախտակի դիզայն',
+    adminTabShop: 'Խանութ / Սկիններ',
     adminTabEconomy: 'Տնտեսության կարգավորում',
     adminTabAudit: 'Աուդիտի մատյան',
 
@@ -925,6 +928,7 @@ export const TRANSLATIONS = {
     adminAuditCloseRoom: 'Սեղանի փակում',
     adminAuditEconomy: 'Տնտեսություն',
     adminAuditDesign: 'Տախտակի դիզայն',
+    adminAuditShop: 'Սկինների խանութ',
     adminAuditPayoutApprove: 'Ելքագրման հաստատում',
     adminAuditPayoutPaid: 'Ելքագրման վճարում',
     adminAuditPayoutReject: 'Ելքագրման վերադարձ',
@@ -1390,6 +1394,7 @@ export const TRANSLATIONS = {
     adminTabPlayers: 'Joueurs & Soldes',
     adminTabTables: 'Tables & Matchs',
     adminTabDesign: 'Design du plateau',
+    adminTabShop: 'Boutique / Skins',
     adminTabEconomy: 'Économie',
     adminTabAudit: 'Journal d’audit',
 
@@ -1416,6 +1421,7 @@ export const TRANSLATIONS = {
     adminAuditCloseRoom: 'Fermeture table',
     adminAuditEconomy: 'Économie',
     adminAuditDesign: 'Design plateau',
+    adminAuditShop: 'Boutique skins',
     adminAuditPayoutApprove: 'Retrait approuvé',
     adminAuditPayoutPaid: 'Retrait payé',
     adminAuditPayoutReject: 'Retrait remboursé',
@@ -1882,6 +1888,7 @@ export const TRANSLATIONS = {
     adminTabPlayers: 'Players & Wallets',
     adminTabTables: 'Tables & Matches',
     adminTabDesign: 'Board Design',
+    adminTabShop: 'Shop / Skins',
     adminTabEconomy: 'Economy Config',
     adminTabAudit: 'Audit Log',
 
@@ -1908,6 +1915,7 @@ export const TRANSLATIONS = {
     adminAuditCloseRoom: 'Close Room',
     adminAuditEconomy: 'Economy',
     adminAuditDesign: 'Board Design',
+    adminAuditShop: 'Skin Shop',
     adminAuditPayoutApprove: 'Payout Approved',
     adminAuditPayoutPaid: 'Payout Paid',
     adminAuditPayoutReject: 'Payout Refunded',

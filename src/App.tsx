@@ -53,6 +53,7 @@ import { chooseAITurnMoves } from './game/ai';
 import { deriveAppThemeCssVars } from './game/boardTheme';
 import {
   DEFAULT_EQUIPPED_SKINS,
+  SkinCatalogItem,
   applyEquippedSkinsToTheme,
   formatCredits,
   formatShopCoins,
@@ -206,7 +207,9 @@ import {
   fetchOwnedSkinIds,
   loadLocalEquippedSkins,
   loadLocalOwnedSkinIds,
+  loadMergedShopCatalog,
   purchaseSkin,
+  subscribeToShopCatalog,
 } from './services/skinShopService';
 import {
   applyTelegramThemeColors,
@@ -373,6 +376,11 @@ export default function App() {
   const [exchangeError, setExchangeError] = useState<string | null>(null);
   const [exchangeNotice, setExchangeNotice] = useState<string | null>(null);
 
+  const [shopCatalog, setShopCatalog] = useState<SkinCatalogItem[]>(() =>
+    loadMergedShopCatalog()
+  );
+  const [shopCloudDocsCount, setShopCloudDocsCount] = useState(0);
+  const [shopCloudError, setShopCloudError] = useState<string | null>(null);
   const [skinShopOpen, setSkinShopOpen] = useState(false);
   const [skinShopInitialTab, setSkinShopInitialTab] = useState<SkinCategory>('board');
   const [ownedSkinIds, setOwnedSkinIds] = useState<string[]>(() =>
@@ -386,8 +394,8 @@ export default function App() {
   const [skinShopNotice, setSkinShopNotice] = useState<string | null>(null);
   const [skinShopRulesUnavailable, setSkinShopRulesUnavailable] = useState(false);
   const effectiveBoardTheme = useMemo(
-    () => applyEquippedSkinsToTheme(boardTheme, equippedSkins, ownedSkinIds),
-    [boardTheme, equippedSkins, ownedSkinIds]
+    () => applyEquippedSkinsToTheme(boardTheme, equippedSkins, ownedSkinIds, shopCatalog),
+    [boardTheme, equippedSkins, ownedSkinIds, shopCatalog]
   );
   const appThemeVars = useMemo(
     () => deriveAppThemeCssVars(boardTheme),
@@ -998,6 +1006,27 @@ export default function App() {
     };
   }, [authLoading, cloudProfileLoaded, cloudProfileSynced, currentActorId, economyConfig, lobbyTransport]);
 
+  // Subscribe to dynamic shop catalog (shop_items collection + built-in defaults)
+  useEffect(() => {
+    if (lobbyTransport === 'firebase' && authLoading) return;
+    if (lobbyTransport === 'firebase' && !authUser) {
+      setShopCatalog(loadMergedShopCatalog());
+      return;
+    }
+    const unsub = subscribeToShopCatalog(
+      lobbyTransport,
+      (mergedAll, cloudCount) => {
+        setShopCatalog(mergedAll);
+        setShopCloudDocsCount(cloudCount);
+        setShopCloudError(null);
+      },
+      (info) => {
+        setShopCloudError(info.message);
+      }
+    );
+    return () => unsub();
+  }, [authLoading, authUser, lobbyTransport]);
+
   // Load owned & equipped skins when player identity changes
   useEffect(() => {
     setOwnedSkinIds(loadLocalOwnedSkinIds(currentActorId));
@@ -1007,6 +1036,7 @@ export default function App() {
     if (lobbyTransport === 'firebase' && (!cloudProfileLoaded || !cloudProfileSynced)) return;
     let active = true;
     void fetchOwnedSkinIds(lobbyTransport, currentActorId, {
+      catalog: shopCatalog,
       onPermissionDenied: () => {
         if (active) setSkinShopRulesUnavailable(true);
       },
@@ -2077,6 +2107,7 @@ export default function App() {
           skinId,
           selectedCurrency,
           ownedSkinIds,
+          catalog: shopCatalog,
         });
         setWallet(res.wallet);
         setOwnedSkinIds(res.ownedSkinIds);
@@ -2085,7 +2116,7 @@ export default function App() {
             [res.tx, ...prev.filter((tx) => tx.txId !== res.tx.txId)].slice(0, 100)
           );
         }
-        const item = getSkinCatalogItem(res.skinId);
+        const item = getSkinCatalogItem(res.skinId, shopCatalog);
         setSkinShopNotice(
           item
             ? `Куплен скин «${item.name}» за ${formatShopCoins(res.priceCoins)}. Баланс комнат (${formatCredits(res.wallet.balance)}) не затронут.`
@@ -2099,7 +2130,7 @@ export default function App() {
         setSkinShopBusy(false);
       }
     },
-    [currentActorId, lobbyTransport, ownedSkinIds]
+    [currentActorId, lobbyTransport, ownedSkinIds, shopCatalog]
   );
 
   const handleEquipSkin = useCallback(
@@ -2115,6 +2146,7 @@ export default function App() {
           skinId,
           currentEquipped: equippedSkins,
           ownedSkinIds,
+          catalog: shopCatalog,
         });
         setEquippedSkins(next);
         setProfile((prev) => ({
@@ -2125,7 +2157,7 @@ export default function App() {
             ? { equippedCheckerSkinId: skinId }
             : { equippedDiceSkinId: skinId }),
         }));
-        const item = getSkinCatalogItem(skinId);
+        const item = getSkinCatalogItem(skinId, shopCatalog);
         setSkinShopNotice(
           item ? `Скин «${item.name}» применён к столу.` : 'Скин применён.'
         );
@@ -2137,7 +2169,7 @@ export default function App() {
         setSkinShopBusy(false);
       }
     },
-    [currentActorId, equippedSkins, lobbyTransport, ownedSkinIds]
+    [currentActorId, equippedSkins, lobbyTransport, ownedSkinIds, shopCatalog]
   );
 
   const handleExchangeCoinsToCredits = useCallback(
@@ -3301,10 +3333,14 @@ export default function App() {
           currentEmail={authUser?.email}
           economyConfig={economyConfig}
           boardTheme={boardTheme}
+          shopCatalog={shopCatalog}
+          shopCloudDocsCount={shopCloudDocsCount}
+          shopCloudError={shopCloudError}
           isFirebase={firebaseEnabled}
           onLanguageChange={handleLanguageChange}
           onEconomyConfigUpdated={setEconomyConfig}
           onBoardThemeUpdated={setBoardTheme}
+          onShopCatalogUpdated={setShopCatalog}
           onBackToLobby={() => setScreen('lobby')}
         />
       ) : screen === 'account' ? (
@@ -3573,6 +3609,7 @@ export default function App() {
         roomCreditsBalance={wallet.balance}
         ownedSkinIds={ownedSkinIds}
         equippedSkins={equippedSkins}
+        catalog={shopCatalog}
         busy={skinShopBusy}
         error={skinShopError}
         notice={skinShopNotice}

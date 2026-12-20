@@ -4,10 +4,12 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   runTransaction,
   serverTimestamp,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   OperationType,
@@ -18,13 +20,17 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
   DEFAULT_EQUIPPED_SKINS,
+  SKIN_CATALOG,
+  SkinCatalogItem,
   evaluateSkinPurchase,
   formatCredits,
   formatShopCoins,
   getRoomCreditsBalance,
   getShopCoinsBalance,
   getSkinCatalogItem,
+  mergeShopCatalog,
   planCreditsToCoinsExchange,
+  sanitizeShopItemToCatalog,
 } from '../game/skinShop';
 import {
   EquippedSkinsState,
@@ -42,10 +48,383 @@ import {
   writeLocalTxMap,
   writeLocalWalletMap,
 } from './walletService';
+import { createAdminAuditLogPayload, extractAnyTimestampMs } from './adminLogic';
 import { extractFirestoreErrorCode } from './walletLogic';
 
 const LOCAL_OWNED_SKINS_KEY = 'narde_owned_skins_v1';
 const LOCAL_EQUIPPED_SKINS_KEY = 'narde_equipped_skins_v1';
+const LOCAL_SHOP_ITEMS_KEY = 'narde_shop_items_v1';
+
+export function readLocalShopItems(): SkinCatalogItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(LOCAL_SHOP_ITEMS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((entry) => sanitizeShopItemToCatalog(entry))
+      .filter((item): item is SkinCatalogItem => Boolean(item));
+  } catch {
+    return [];
+  }
+}
+
+export function writeLocalShopItems(items: readonly SkinCatalogItem[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LOCAL_SHOP_ITEMS_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function loadMergedShopCatalog(options?: { activeOnly?: boolean }): SkinCatalogItem[] {
+  return mergeShopCatalog(readLocalShopItems(), options);
+}
+
+function buildShopItemFirestorePayload(
+  item: SkinCatalogItem,
+  adminUid: string,
+  includeCreatedAt: boolean
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    id: item.id,
+    category: item.category,
+    name: item.name.trim(),
+    description: item.description.trim(),
+    priceCoins: Math.trunc(item.priceCoins),
+    currency: 'coins',
+    isActive: item.isActive !== false,
+    sortOrder: Math.trunc(item.sortOrder ?? 100),
+    isDefault: Boolean(item.isDefault),
+    previewImageUrl: item.previewImageUrl ? item.previewImageUrl.trim() : '',
+    updatedBy: adminUid,
+    updatedAt: serverTimestamp(),
+  };
+  if (includeCreatedAt) {
+    payload.createdAt = serverTimestamp();
+  }
+  if (item.category === 'board') {
+    if (item.boardPatch && Object.keys(item.boardPatch).length > 0) {
+      payload.boardPatch = { ...item.boardPatch };
+    }
+    if (item.previewSwatches && item.previewSwatches.length === 3) {
+      payload.previewSwatches = [...item.previewSwatches];
+    }
+  } else if (item.category === 'checkers') {
+    if (item.checkerStyle) payload.checkerStyle = item.checkerStyle;
+    if (item.checkerColors && Object.keys(item.checkerColors).length > 0) {
+      payload.checkerColors = { ...item.checkerColors };
+    }
+  } else if (item.category === 'dice') {
+    if (item.diceStyle) payload.diceStyle = item.diceStyle;
+  }
+  return payload;
+}
+
+export function subscribeToShopCatalog(
+  transport: LobbyTransportKind,
+  onUpdate: (mergedAll: SkinCatalogItem[], cloudDocsCount: number) => void,
+  onError?: (info: { permissionDenied: boolean; message: string }) => void
+): () => void {
+  const initialLocal = readLocalShopItems();
+  onUpdate(mergeShopCatalog(initialLocal), initialLocal.length);
+
+  if (transport !== 'firebase') {
+    return () => {};
+  }
+
+  const path = 'shop_items';
+  const q = query(collection(db, path), limit(150));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const dynamicItems: SkinCatalogItem[] = [];
+      snapshot.forEach((docSnap) => {
+        const raw = docSnap.data() as Record<string, unknown>;
+        const updatedAtMs = extractAnyTimestampMs(raw.updatedAt);
+        const sanitized = sanitizeShopItemToCatalog({
+          ...raw,
+          id: typeof raw.id === 'string' && raw.id ? raw.id : docSnap.id,
+          updatedAtMs: updatedAtMs ?? undefined,
+        });
+        if (sanitized) dynamicItems.push(sanitized);
+      });
+      writeLocalShopItems(dynamicItems);
+      onUpdate(mergeShopCatalog(dynamicItems), dynamicItems.length);
+    },
+    (error) => {
+      const code = extractFirestoreErrorCode(error);
+      if (code === 'permission-denied') {
+        console.warn(
+          '[skinShop] shop_items subscription permission-denied; falling back to local/built-in catalog until firestore.rules are published.'
+        );
+        onError?.({
+          permissionDenied: true,
+          message:
+            'Каталог shop_items пока недоступен в облаке: опубликуйте обновлённые правила firestore.rules в Firebase Console (inardi-df7fc → (default) → Rules).',
+        });
+        return;
+      }
+      logFirestoreError(error, OperationType.LIST, path);
+      onError?.({
+        permissionDenied: false,
+        message: formatShopFirestoreError(error, 'Не удалось загрузить каталог магазина.'),
+      });
+    }
+  );
+}
+
+export async function adminSaveShopItem(params: {
+  item: SkinCatalogItem;
+  isNew: boolean;
+  isFirebase: boolean;
+  adminUid: string;
+  adminEmail?: string | null;
+}): Promise<{ savedItem: SkinCatalogItem; syncedToCloud: boolean; notice: string }> {
+  const nowMs = Date.now();
+  const savedItem: SkinCatalogItem = {
+    ...params.item,
+    currency: 'coins',
+    priceCoins: Math.trunc(params.item.priceCoins),
+    sortOrder: Math.trunc(params.item.sortOrder ?? 100),
+    isActive: params.item.isActive !== false,
+    updatedAtMs: nowMs,
+  };
+
+  // Always update local catalog cache so admin preview & offline fallback stay responsive
+  const existingLocal = readLocalShopItems();
+  const nextLocal = [
+    ...existingLocal.filter((entry) => entry.id !== savedItem.id),
+    savedItem,
+  ];
+
+  if (!params.isFirebase) {
+    writeLocalShopItems(nextLocal);
+    return {
+      savedItem,
+      syncedToCloud: false,
+      notice: params.isNew
+        ? `Скин «${savedItem.name}» добавлен локально.`
+        : `Скин «${savedItem.name}» обновлён локально.`,
+    };
+  }
+
+  const effectiveUid = auth.currentUser?.uid || params.adminUid;
+  const itemRef = doc(db, 'shop_items', savedItem.id);
+
+  try {
+    const existingSnap = await getDoc(itemRef);
+    const docExists = existingSnap.exists();
+    const payload = buildShopItemFirestorePayload(savedItem, effectiveUid, !docExists);
+    if (docExists) {
+      const prevCreated = existingSnap.data()?.createdAt;
+      if (prevCreated) {
+        payload.createdAt = prevCreated;
+      }
+    }
+
+    const operation = docExists ? 'update' : 'create';
+    const audit = createAdminAuditLogPayload({
+      action: 'shop_item_update',
+      adminUid: effectiveUid,
+      adminEmail: params.adminEmail ?? auth.currentUser?.email ?? null,
+      details: `${docExists ? 'Обновлён' : 'Добавлен'} скин «${savedItem.name}» (${savedItem.category}, ${savedItem.priceCoins} coins, ${savedItem.isActive ? 'активен' : 'скрыт'})`.slice(0, 240),
+      metadata: {
+        operation,
+        itemId: savedItem.id,
+        category: savedItem.category,
+        priceCoins: savedItem.priceCoins,
+        isActive: savedItem.isActive,
+        sortOrder: savedItem.sortOrder,
+      },
+    });
+
+    const batch = writeBatch(db);
+    batch.set(itemRef, payload);
+    batch.set(doc(db, 'adminAuditLog', audit.logId), {
+      ...audit,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    writeLocalShopItems(nextLocal);
+    return {
+      savedItem,
+      syncedToCloud: true,
+      notice: docExists
+        ? `Скин «${savedItem.name}» сохранён в Firestore.`
+        : `Скин «${savedItem.name}» добавлен в Firestore.`,
+    };
+  } catch (error) {
+    const code = extractFirestoreErrorCode(error);
+    if (code === 'permission-denied') {
+      throw new Error(
+        'Нет прав Firestore для записи в shop_items. Убедитесь, что вы вошли как администратор и опубликовали обновлённые правила firestore.rules в Firebase Console (inardi-df7fc → (default) → Rules).'
+      );
+    }
+    logFirestoreError(error, OperationType.WRITE, `shop_items/${savedItem.id}`);
+    throw new Error(formatShopFirestoreError(error, 'Не удалось сохранить скин в Firestore.'));
+  }
+}
+
+export async function adminDeleteShopItem(params: {
+  itemId: string;
+  itemName: string;
+  isFirebase: boolean;
+  adminUid: string;
+  adminEmail?: string | null;
+}): Promise<{ syncedToCloud: boolean; notice: string }> {
+  const isBuiltIn = SKIN_CATALOG.some((s) => s.id === params.itemId);
+  const nextLocal = readLocalShopItems().filter((entry) => entry.id !== params.itemId);
+
+  if (!params.isFirebase) {
+    writeLocalShopItems(nextLocal);
+    return {
+      syncedToCloud: false,
+      notice: isBuiltIn
+        ? `Локальные изменения для базового скина «${params.itemName}» сброшены.`
+        : `Скин «${params.itemName}» удалён локально.`,
+    };
+  }
+
+  const effectiveUid = auth.currentUser?.uid || params.adminUid;
+  const itemRef = doc(db, 'shop_items', params.itemId);
+  const audit = createAdminAuditLogPayload({
+    action: 'shop_item_update',
+    adminUid: effectiveUid,
+    adminEmail: params.adminEmail ?? auth.currentUser?.email ?? null,
+    details: `${isBuiltIn ? 'Сброшен' : 'Удалён'} скин «${params.itemName}» (${params.itemId})`.slice(0, 240),
+    metadata: {
+      operation: 'delete',
+      itemId: params.itemId,
+      wasBuiltIn: isBuiltIn,
+    },
+  });
+
+  try {
+    const batch = writeBatch(db);
+    batch.delete(itemRef);
+    batch.set(doc(db, 'adminAuditLog', audit.logId), {
+      ...audit,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    writeLocalShopItems(nextLocal);
+    return {
+      syncedToCloud: true,
+      notice: isBuiltIn
+        ? `Облачная запись для «${params.itemName}» удалена (возвращены стандартные настройки).`
+        : `Скин «${params.itemName}» удалён из Firestore.`,
+    };
+  } catch (error) {
+    const code = extractFirestoreErrorCode(error);
+    if (code === 'permission-denied') {
+      throw new Error(
+        'Нет прав Firestore для удаления из shop_items. Опубликуйте обновлённые правила firestore.rules в Firebase Console.'
+      );
+    }
+    logFirestoreError(error, OperationType.DELETE, `shop_items/${params.itemId}`);
+    throw new Error(formatShopFirestoreError(error, 'Не удалось удалить скин из Firestore.'));
+  }
+}
+
+export async function adminSeedDefaultShopItems(params: {
+  isFirebase: boolean;
+  adminUid: string;
+  adminEmail?: string | null;
+}): Promise<{ count: number; notice: string }> {
+  const existingLocal = readLocalShopItems();
+  const byId = new Map<string, SkinCatalogItem>();
+  for (const item of existingLocal) byId.set(item.id, item);
+
+  const toSeed: SkinCatalogItem[] = [];
+  SKIN_CATALOG.forEach((base, idx) => {
+    if (!byId.has(base.id)) {
+      toSeed.push({
+        ...base,
+        isActive: true,
+        sortOrder: (idx + 1) * 10,
+        isCustom: false,
+        updatedAtMs: Date.now(),
+      });
+    }
+  });
+
+  if (!params.isFirebase) {
+    if (toSeed.length > 0) {
+      writeLocalShopItems([...existingLocal, ...toSeed]);
+    }
+    return {
+      count: toSeed.length,
+      notice:
+        toSeed.length > 0
+          ? `Добавлено базовых скинов: ${toSeed.length}.`
+          : 'Все базовые скины уже присутствуют.',
+    };
+  }
+
+  const effectiveUid = auth.currentUser?.uid || params.adminUid;
+  try {
+    const snap = await getDocs(query(collection(db, 'shop_items'), limit(150)));
+    const cloudIds = new Set(snap.docs.map((d) => d.id));
+    const missingCloud: SkinCatalogItem[] = [];
+    SKIN_CATALOG.forEach((base, idx) => {
+      if (!cloudIds.has(base.id)) {
+        missingCloud.push({
+          ...base,
+          isActive: true,
+          sortOrder: (idx + 1) * 10,
+          isCustom: false,
+          updatedAtMs: Date.now(),
+        });
+      }
+    });
+
+    if (missingCloud.length === 0) {
+      return {
+        count: 0,
+        notice: 'Все базовые скины уже опубликованы в Firestore.',
+      };
+    }
+
+    const batch = writeBatch(db);
+    for (const item of missingCloud) {
+      batch.set(
+        doc(db, 'shop_items', item.id),
+        buildShopItemFirestorePayload(item, effectiveUid, true)
+      );
+    }
+    const audit = createAdminAuditLogPayload({
+      action: 'shop_item_update',
+      adminUid: effectiveUid,
+      adminEmail: params.adminEmail ?? auth.currentUser?.email ?? null,
+      details: `Опубликовано базовых скинов в shop_items: ${missingCloud.length}`.slice(0, 240),
+      metadata: {
+        operation: 'seed',
+        seededCount: missingCloud.length,
+      },
+    });
+    batch.set(doc(db, 'adminAuditLog', audit.logId), {
+      ...audit,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return {
+      count: missingCloud.length,
+      notice: `Опубликовано базовых скинов в Firestore: ${missingCloud.length}.`,
+    };
+  } catch (error) {
+    const code = extractFirestoreErrorCode(error);
+    if (code === 'permission-denied') {
+      throw new Error(
+        'Нет прав Firestore для публикации базового каталога в shop_items. Опубликуйте обновлённые правила firestore.rules.'
+      );
+    }
+    logFirestoreError(error, OperationType.WRITE, 'shop_items');
+    throw new Error(formatShopFirestoreError(error, 'Не удалось опубликовать базовые скины.'));
+  }
+}
 
 function readLocalOwnedSkinsMap(): Record<string, string[]> {
   if (typeof window === 'undefined') return {};
@@ -141,7 +520,11 @@ function formatShopFirestoreError(error: unknown, fallback: string): string {
 export async function fetchOwnedSkinIds(
   transport: LobbyTransportKind,
   uid: string,
-  options?: { onPermissionDenied?: () => void; onSuccess?: () => void }
+  options?: {
+    onPermissionDenied?: () => void;
+    onSuccess?: () => void;
+    catalog?: readonly SkinCatalogItem[];
+  }
 ): Promise<string[]> {
   if (transport !== 'firebase') {
     options?.onSuccess?.();
@@ -156,7 +539,7 @@ export async function fetchOwnedSkinIds(
         const data = d.data() as Partial<OwnedSkinDoc>;
         return typeof data.skinId === 'string' && data.skinId ? data.skinId : d.id;
       })
-      .filter((id) => Boolean(getSkinCatalogItem(id)));
+      .filter((id) => Boolean(id));
     const localMap = readLocalOwnedSkinsMap();
     const deduped = Array.from(new Set(ids));
     writeLocalOwnedSkinsMap({ ...localMap, [uid]: deduped });
@@ -194,9 +577,11 @@ export async function purchaseSkin(params: {
   skinId: string;
   selectedCurrency: ShopCurrency;
   ownedSkinIds: readonly string[];
+  catalog?: readonly SkinCatalogItem[];
 }): Promise<PurchaseSkinResult> {
   const { transport, uid, skinId, selectedCurrency } = params;
-  const item = getSkinCatalogItem(skinId);
+  const activeCatalog = params.catalog ?? loadMergedShopCatalog();
+  const item = getSkinCatalogItem(skinId, activeCatalog);
   if (!item) {
     throw new Error('Товар не найден в каталоге магазина.');
   }
@@ -223,6 +608,7 @@ export async function purchaseSkin(params: {
       shopCoinsBalance: shopCoins,
       roomCreditsBalance: roomCredits,
       ownedSkinIds: params.ownedSkinIds,
+      catalog: activeCatalog,
     });
     if (!check.allowed) {
       throw new Error(check.message ?? 'Невозможно выполнить покупку.');
@@ -309,16 +695,27 @@ export async function purchaseSkin(params: {
   let diagOwnedExists: boolean | null = null;
   let diagTxPayload: Record<string, unknown> | null = null;
 
+  const shopItemRef = doc(db, 'shop_items', item.id);
+
   try {
     return await runTransaction(db, async (tx) => {
-      const [walletSnap, ownedSnap] = await Promise.all([
+      const [walletSnap, ownedSnap, shopItemSnap] = await Promise.all([
         tx.get(walletRef),
         tx.get(ownedSkinRef),
+        tx.get(shopItemRef),
       ]);
       diagOwnedExists = ownedSnap.exists();
       if (!walletSnap.exists()) {
         throw new Error('Кошелёк игрока ещё не создан. Подождите пару секунд и повторите.');
       }
+
+      // Resolve authoritative item price/category/status from Firestore shop_items when present
+      const authoritativeItem = shopItemSnap.exists()
+        ? sanitizeShopItemToCatalog({
+            ...(shopItemSnap.data() as Record<string, unknown>),
+            id: item.id,
+          }) ?? item
+        : item;
 
       const rawWallet = walletSnap.data() as Record<string, unknown>;
       diagWalletRaw = rawWallet;
@@ -329,33 +726,35 @@ export async function purchaseSkin(params: {
 
       const ownedSet = new Set(params.ownedSkinIds);
       if (ownedSnap.exists()) {
-        ownedSet.add(item.id);
+        ownedSet.add(authoritativeItem.id);
       }
 
       const check = evaluateSkinPurchase({
-        skinId,
+        skinId: authoritativeItem.id,
         selectedCurrency: 'coins',
         shopCoinsBalance: shopCoins,
         roomCreditsBalance: roomCredits,
         ownedSkinIds: ownedSet,
+        catalog: [authoritativeItem],
       });
       if (!check.allowed) {
         throw new Error(check.message ?? 'Невозможно выполнить покупку.');
       }
 
-      const nextShopCoins = shopCoins - item.priceCoins;
-      const description = `Покупка скина «${item.name}»: -${formatShopCoins(item.priceCoins)}`.slice(0, 140);
+      const nextShopCoins = shopCoins - authoritativeItem.priceCoins;
+      const description = `Покупка скина «${authoritativeItem.name}»: -${formatShopCoins(authoritativeItem.priceCoins)}`.slice(0, 140);
 
       diagTxPayload = {
         txId,
-        skinId: item.id,
-        category: item.category,
-        priceCoins: item.priceCoins,
+        skinId: authoritativeItem.id,
+        category: authoritativeItem.category,
+        priceCoins: authoritativeItem.priceCoins,
         roomCredits,
         frozen,
         shopCoinsBefore: shopCoins,
         nextShopCoins,
         descriptionLen: description.length,
+        fromCloudShopItem: shopItemSnap.exists(),
       };
 
       // STRICT INVARIANT: `balance` and `frozen` are NEVER changed on skin purchase!
@@ -370,11 +769,11 @@ export async function purchaseSkin(params: {
       });
 
       tx.set(ownedSkinRef, {
-        skinId: item.id,
+        skinId: authoritativeItem.id,
         uid,
-        category: item.category,
+        category: authoritativeItem.category,
         currency: 'coins',
-        priceCoins: item.priceCoins,
+        priceCoins: authoritativeItem.priceCoins,
         txId,
         purchasedAt: serverTimestamp(),
       });
@@ -384,20 +783,20 @@ export async function purchaseSkin(params: {
         uid,
         type: 'skin_purchase',
         currency: 'coins',
-        amount: item.priceCoins,
-        signedDelta: -item.priceCoins,
+        amount: authoritativeItem.priceCoins,
+        signedDelta: -authoritativeItem.priceCoins,
         roomCode: null,
         stake: 0,
         pot: 0,
         rakeAmount: 0,
         balanceAfter: roomCredits,
         shopCoinsBalanceAfter: nextShopCoins,
-        itemId: item.id,
+        itemId: authoritativeItem.id,
         description,
         createdAt: serverTimestamp(),
       });
 
-      const nextOwned = Array.from(new Set([...ownedSet, item.id]));
+      const nextOwned = Array.from(new Set([...ownedSet, authoritativeItem.id]));
       const nextWallet: WalletDoc = {
         ...walletData,
         balance: roomCredits,
@@ -413,15 +812,15 @@ export async function purchaseSkin(params: {
         uid,
         type: 'skin_purchase',
         currency: 'coins',
-        amount: item.priceCoins,
-        signedDelta: -item.priceCoins,
+        amount: authoritativeItem.priceCoins,
+        signedDelta: -authoritativeItem.priceCoins,
         roomCode: null,
         stake: 0,
         pot: 0,
         rakeAmount: 0,
         balanceAfter: roomCredits,
         shopCoinsBalanceAfter: nextShopCoins,
-        itemId: item.id,
+        itemId: authoritativeItem.id,
         description,
         createdAtMs: nowMs,
       };
@@ -431,8 +830,8 @@ export async function purchaseSkin(params: {
 
       return {
         wallet: nextWallet,
-        skinId: item.id,
-        priceCoins: item.priceCoins,
+        skinId: authoritativeItem.id,
+        priceCoins: authoritativeItem.priceCoins,
         ownedSkinIds: nextOwned,
         tx: txDoc,
       };
@@ -830,13 +1229,15 @@ export async function equipSkin(params: {
   skinId: string;
   currentEquipped: EquippedSkinsState;
   ownedSkinIds: readonly string[];
+  catalog?: readonly SkinCatalogItem[];
 }): Promise<EquippedSkinsState> {
-  const item = getSkinCatalogItem(params.skinId);
+  const activeCatalog = params.catalog ?? loadMergedShopCatalog();
+  const item = getSkinCatalogItem(params.skinId, activeCatalog);
   if (!item || item.category !== params.category) {
     throw new Error('Выбранный скин не найден в этой категории.');
   }
   const ownedSet = new Set(params.ownedSkinIds);
-  if (!item.isDefault && !ownedSet.has(item.id)) {
+  if (!item.isDefault && item.priceCoins > 0 && !ownedSet.has(item.id)) {
     throw new Error('Сначала купите этот скин за жёлтые монеты (coins).');
   }
 

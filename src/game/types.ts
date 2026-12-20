@@ -231,6 +231,48 @@ export interface EquippedSkinsState {
   dice: string;
 }
 
+export interface ShopItemDoc {
+  id: string;
+  category: SkinCategory;
+  name: string;
+  description: string;
+  priceCoins: number;
+  currency: 'coins';
+  isActive: boolean;
+  sortOrder: number;
+  previewImageUrl?: string;
+  isDefault?: boolean;
+  boardPatch?: Partial<
+    Pick<
+      BoardThemeConfig,
+      | 'frameColor'
+      | 'barColor'
+      | 'grooveColor'
+      | 'fieldColor'
+      | 'evenPointColor'
+      | 'oddPointColor'
+      | 'pointBorderColor'
+    >
+  >;
+  checkerStyle?: CheckerStyle;
+  checkerColors?: Partial<
+    Pick<
+      BoardThemeConfig,
+      | 'whiteCheckerColor'
+      | 'whiteCheckerInnerColor'
+      | 'blackCheckerColor'
+      | 'blackCheckerInnerColor'
+    >
+  >;
+  diceStyle?: DiceStyle;
+  previewSwatches?: [string, string, string];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+  updatedBy?: string | null;
+}
+
 export type WalletTransactionType =
   | 'initial_bonus'
   | 'initial_1000_migration'
@@ -459,6 +501,7 @@ export type AdminAuditAction =
   | 'room_force_close'
   | 'economy_update'
   | 'board_theme_update'
+  | 'shop_item_update'
   | 'payout_approve'
   | 'payout_paid'
   | 'payout_reject'

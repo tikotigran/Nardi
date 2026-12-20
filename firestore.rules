@@ -156,6 +156,116 @@ service cloud.firestore {
       }.get(skinId, '');
     }
 
+    function hasDynamicShopItem(skinId) {
+      return exists(/databases/$(database)/documents/shop_items/$(skinId));
+    }
+
+    function resolveShopItemPriceCoins(skinId) {
+      return hasDynamicShopItem(skinId)
+        ? (
+            (get(/databases/$(database)/documents/shop_items/$(skinId)).data.isActive == true
+              && get(/databases/$(database)/documents/shop_items/$(skinId)).data.currency == 'coins'
+              && get(/databases/$(database)/documents/shop_items/$(skinId)).data.priceCoins is int)
+              ? get(/databases/$(database)/documents/shop_items/$(skinId)).data.priceCoins
+              : 0
+          )
+        : skinPriceCoins(skinId);
+    }
+
+    function resolveShopItemCategory(skinId) {
+      return hasDynamicShopItem(skinId)
+        ? get(/databases/$(database)/documents/shop_items/$(skinId)).data.category
+        : skinCategory(skinId);
+    }
+
+    function isValidPreviewImageUrl(val, category) {
+      return val is string
+        && (
+          val == ''
+          || (
+            val.size() <= 2048
+            && val.matches('^https://.*')
+            && !val.matches('^https://[^?#]*\\.(svg|SVG|svgz|SVGZ|gif|GIF)([?#].*)?$')
+            && (
+              category == 'board'
+              || !val.matches('^https://[^?#]*\\.(jpg|JPG|jpeg|JPEG)([?#].*)?$')
+            )
+          )
+          || (
+            val.size() <= 180000
+            && (
+              (category == 'board' && val.matches('^data:image/(png|webp|jpeg|jpg);base64,.*'))
+              || (category in ['checkers', 'dice'] && val.matches('^data:image/(png|webp);base64,.*'))
+            )
+          )
+        );
+    }
+
+    function isValidShopItemBoardPatch(patch) {
+      return patch is map
+        && patch.size() <= 7
+        && patch.keys().hasOnly([
+          'frameColor', 'barColor', 'grooveColor', 'fieldColor',
+          'evenPointColor', 'oddPointColor', 'pointBorderColor'
+        ])
+        && (!('frameColor' in patch) || isValidHexColor(patch.frameColor))
+        && (!('barColor' in patch) || isValidHexColor(patch.barColor))
+        && (!('grooveColor' in patch) || isValidHexColor(patch.grooveColor))
+        && (!('fieldColor' in patch) || isValidHexColor(patch.fieldColor))
+        && (!('evenPointColor' in patch) || isValidHexColor(patch.evenPointColor))
+        && (!('oddPointColor' in patch) || isValidHexColor(patch.oddPointColor))
+        && (!('pointBorderColor' in patch) || isValidHexColor(patch.pointBorderColor));
+    }
+
+    function isValidShopItemCheckerColors(colors) {
+      return colors is map
+        && colors.size() <= 4
+        && colors.keys().hasOnly([
+          'whiteCheckerColor', 'whiteCheckerInnerColor',
+          'blackCheckerColor', 'blackCheckerInnerColor'
+        ])
+        && (!('whiteCheckerColor' in colors) || isValidHexColor(colors.whiteCheckerColor))
+        && (!('whiteCheckerInnerColor' in colors) || isValidHexColor(colors.whiteCheckerInnerColor))
+        && (!('blackCheckerColor' in colors) || isValidHexColor(colors.blackCheckerColor))
+        && (!('blackCheckerInnerColor' in colors) || isValidHexColor(colors.blackCheckerInnerColor));
+    }
+
+    function isValidShopItemDoc(data, itemId) {
+      return data.keys().hasAll([
+          'id', 'category', 'name', 'description', 'priceCoins',
+          'currency', 'isActive', 'sortOrder', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'category', 'name', 'description', 'priceCoins',
+          'currency', 'isActive', 'sortOrder', 'previewImageUrl',
+          'isDefault', 'boardPatch', 'checkerStyle', 'checkerColors',
+          'diceStyle', 'previewSwatches', 'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && data.id == itemId
+        && itemId.matches('^[a-zA-Z0-9_-]{2,64}$')
+        && data.category in ['board', 'checkers', 'dice']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.description is string && data.description.size() <= 120
+        && data.priceCoins is int && data.priceCoins >= 0 && data.priceCoins <= 1000000
+        && data.currency == 'coins'
+        && data.isActive is bool
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && (!('previewImageUrl' in data) || isValidPreviewImageUrl(data.previewImageUrl, data.category))
+        && (!('isDefault' in data) || data.isDefault is bool)
+        && (!('boardPatch' in data) || isValidShopItemBoardPatch(data.boardPatch))
+        && (!('checkerStyle' in data) || data.checkerStyle in ['classic', 'smooth', 'premium'])
+        && (!('checkerColors' in data) || isValidShopItemCheckerColors(data.checkerColors))
+        && (!('diceStyle' in data) || data.diceStyle in ['classic', 'dark_gold', 'tactile_3d'])
+        && (!('previewSwatches' in data) || (
+          data.previewSwatches is list
+          && data.previewSwatches.size() == 3
+          && isValidHexColor(data.previewSwatches[0])
+          && isValidHexColor(data.previewSwatches[1])
+          && isValidHexColor(data.previewSwatches[2])
+        ))
+        && (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
     function expectedNextDailyStreak(prevStreak, lastClaim) {
       return (lastClaim == null || request.time > lastClaim + duration.value(48, 'h'))
         ? 1
@@ -501,6 +611,7 @@ service cloud.firestore {
         && data.action in [
           'force_dice', 'balance_adjust', 'player_ban', 'player_unban',
           'room_force_close', 'economy_update', 'board_theme_update',
+          'shop_item_update',
           'payout_approve', 'payout_paid', 'payout_reject',
           'deposit_confirm', 'deposit_reject'
         ]
@@ -678,7 +789,7 @@ service cloud.firestore {
 
     function isValidWalletSkinPurchaseUpdate(userId) {
       let txAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)/transactions/$(incoming().lastTxId)).data;
-      let price = ('itemId' in txAfter && txAfter.itemId is string) ? skinPriceCoins(txAfter.itemId) : 0;
+      let price = ('itemId' in txAfter && txAfter.itemId is string) ? resolveShopItemPriceCoins(txAfter.itemId) : 0;
       return isActorOwner(userId)
         && isActorNotBanned(userId)
         && incoming().lastAction == 'skin_purchase'
@@ -1543,7 +1654,7 @@ service cloud.firestore {
 
     function isValidWalletTxSkinPurchaseCreate(userId, txId) {
       let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
-      let price = ('itemId' in incoming() && incoming().itemId is string) ? skinPriceCoins(incoming().itemId) : 0;
+      let price = ('itemId' in incoming() && incoming().itemId is string) ? resolveShopItemPriceCoins(incoming().itemId) : 0;
       return isValidWalletTxEnvelope(userId, txId)
         && isActorOwner(userId)
         && incoming().type == 'skin_purchase'
@@ -1716,6 +1827,23 @@ service cloud.firestore {
         || (docId == 'admins' && isOwnerAdmin())
       );
       allow delete: if docId == 'boardTheme' && isAdmin();
+    }
+
+    match /shop_items/{itemId} {
+      allow get, list: if isSignedIn();
+      allow create: if isAdmin()
+        && isValidId(itemId)
+        && isValidShopItemDoc(incoming(), itemId)
+        && 'createdAt' in incoming()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(itemId)
+        && isValidShopItemDoc(incoming(), itemId)
+        && incoming().id == existing().id
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(itemId);
     }
 
     match /users/{userId} {
@@ -1949,10 +2077,10 @@ service cloud.firestore {
           && incoming().keys().hasOnly(['skinId', 'uid', 'category', 'currency', 'priceCoins', 'txId', 'purchasedAt'])
           && incoming().skinId == skinId
           && incoming().uid == userId
-          && incoming().category == skinCategory(skinId)
+          && incoming().category == resolveShopItemCategory(skinId)
           && incoming().currency == 'coins'
-          && skinPriceCoins(skinId) > 0
-          && incoming().priceCoins == skinPriceCoins(skinId)
+          && resolveShopItemPriceCoins(skinId) > 0
+          && incoming().priceCoins == resolveShopItemPriceCoins(skinId)
           && incoming().txId is string
           && isValidId(incoming().txId)
           && incoming().txId.matches('^skin_[a-zA-Z0-9_\\-]+$')
@@ -1962,7 +2090,7 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.lastTxId == incoming().txId
           && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.balance == get(/databases/$(database)/documents/wallets/$(userId)).data.balance
           && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.frozen == get(/databases/$(database)/documents/wallets/$(userId)).data.frozen
-          && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.shopCoinsBalance == existingShopCoins(get(/databases/$(database)/documents/wallets/$(userId)).data) - skinPriceCoins(skinId);
+          && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.shopCoinsBalance == existingShopCoins(get(/databases/$(database)/documents/wallets/$(userId)).data) - resolveShopItemPriceCoins(skinId);
 
         allow update, delete: if false;
       }

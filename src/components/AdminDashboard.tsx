@@ -19,6 +19,7 @@ import {
   ScrollText,
   Settings,
   ShieldCheck,
+  ShoppingBag,
   SlidersHorizontal,
   Trash2,
   TrendingUp,
@@ -80,6 +81,7 @@ import {
 } from '../services/cashierService';
 import { FirestoreRoomDoc } from '../services/onlineRoomService';
 import {
+  SkinCatalogItem,
   formatCredits,
   formatShopCoins,
   getShopCoinsBalance,
@@ -87,6 +89,7 @@ import {
 import { calculateMatchSettlement, formatCoins } from '../services/walletLogic';
 import { useI18n } from '../i18n/I18nContext';
 import { TranslationKey } from '../i18n/translations';
+import { AdminShopManager } from './AdminShopManager';
 import { AvatarDisplay } from './AvatarDisplay';
 import { BoardDesignCustomizer } from './BoardDesignCustomizer';
 import { LanguageSwitcher } from './LanguageSwitcher';
@@ -97,10 +100,14 @@ interface AdminDashboardProps {
   currentEmail?: string | null;
   economyConfig: EconomyConfigDoc;
   boardTheme: BoardThemeConfig;
+  shopCatalog: readonly SkinCatalogItem[];
+  shopCloudDocsCount: number;
+  shopCloudError: string | null;
   isFirebase: boolean;
   onLanguageChange?: (lang: AppLanguage) => void;
   onEconomyConfigUpdated?: (config: EconomyConfigDoc) => void;
   onBoardThemeUpdated?: (theme: BoardThemeConfig) => void;
+  onShopCatalogUpdated: (items: SkinCatalogItem[]) => void;
   onBackToLobby: () => void;
 }
 
@@ -110,6 +117,7 @@ type AdminTab =
   | 'players'
   | 'tables'
   | 'design'
+  | 'shop'
   | 'economy'
   | 'audit';
 
@@ -155,6 +163,11 @@ function getAuditActionMeta(
       return {
         label: t('adminAuditDesign'),
         className: 'bg-[#24182a] text-[#d8b4fe] border-[#523266]',
+      };
+    case 'shop_item_update':
+      return {
+        label: t('adminAuditShop'),
+        className: 'bg-[#291e10] text-amber-300 border-amber-500/45',
       };
     case 'payout_approve':
       return {
@@ -227,10 +240,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   currentEmail,
   economyConfig,
   boardTheme,
+  shopCatalog,
+  shopCloudDocsCount,
+  shopCloudError,
   isFirebase,
   onLanguageChange,
   onEconomyConfigUpdated,
   onBoardThemeUpdated,
+  onShopCatalogUpdated,
   onBackToLobby,
 }) => {
   const { t, intlLocale } = useI18n();
@@ -875,6 +892,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               { id: 'players', label: t('adminTabPlayers'), Icon: Users },
               { id: 'tables', label: t('adminTabTables'), Icon: Layers },
               { id: 'design', label: t('adminTabDesign'), Icon: Palette },
+              { id: 'shop', label: t('adminTabShop'), Icon: ShoppingBag },
               { id: 'economy', label: t('adminTabEconomy'), Icon: Settings },
               { id: 'audit', label: t('adminTabAudit'), Icon: ScrollText },
             ] as {
@@ -2123,6 +2141,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           />
         )}
 
+        {activeTab === 'shop' && (
+          <AdminShopManager
+            catalog={shopCatalog}
+            cloudDocsCount={shopCloudDocsCount}
+            cloudError={shopCloudError}
+            currentUid={currentUid}
+            currentEmail={currentEmail}
+            isFirebase={isFirebase}
+            onCatalogUpdated={onShopCatalogUpdated}
+          />
+        )}
+
         {activeTab === 'audit' && (
           <section
             className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5 space-y-4"
@@ -2160,6 +2190,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <option value="force_dice">{t('adminAuditForceDice')}</option>
                 <option value="economy_update">{t('adminAuditEconomy')}</option>
                 <option value="board_theme_update">{t('adminAuditDesign')}</option>
+                <option value="shop_item_update">{t('adminAuditShop')}</option>
               </select>
             </div>
 

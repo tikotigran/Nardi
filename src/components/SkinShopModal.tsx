@@ -27,6 +27,7 @@ interface SkinShopModalProps {
   roomCreditsBalance: number; // Kept for purchase evaluator compatibility
   ownedSkinIds: readonly string[];
   equippedSkins: EquippedSkinsState;
+  catalog?: readonly SkinCatalogItem[];
   busy: boolean;
   error: string | null;
   notice: string | null;
@@ -46,7 +47,38 @@ const CATEGORY_TABS: readonly {
   { id: 'dice', label: 'Зары' },
 ];
 
-const SkinThumbnail: React.FC<{ item: SkinCatalogItem }> = ({ item }) => {
+export const SkinThumbnail: React.FC<{ item: SkinCatalogItem }> = ({ item }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [item.previewImageUrl]);
+
+  if (item.previewImageUrl && !imgFailed) {
+    if (item.category === 'board') {
+      return (
+        <div className="h-[44px] w-[72px] shrink-0 overflow-hidden rounded-lg border border-black/45 bg-black/30 shadow-inner">
+          <img
+            src={item.previewImageUrl}
+            alt={item.name}
+            onError={() => setImgFailed(true)}
+            className="h-full w-full object-cover"
+          />
+        </div>
+      );
+    }
+    return (
+      <div className="h-[48px] w-[48px] shrink-0 overflow-hidden rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)]/90">
+        <img
+          src={item.previewImageUrl}
+          alt={item.name}
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      </div>
+    );
+  }
+
   if (item.category === 'board') {
     const [frame, field, point] = item.previewSwatches ?? ['#311c0f', '#d2b98e', '#804726'];
     return (
@@ -117,6 +149,7 @@ export const SkinShopModal: React.FC<SkinShopModalProps> = ({
   roomCreditsBalance,
   ownedSkinIds,
   equippedSkins,
+  catalog,
   busy,
   error,
   notice,
@@ -135,10 +168,14 @@ export const SkinShopModal: React.FC<SkinShopModalProps> = ({
   }, [initialTab, isOpen]);
 
   const ownedSet = useMemo(() => new Set(ownedSkinIds), [ownedSkinIds]);
+  const effectiveCatalog = catalog ?? SKIN_CATALOG;
 
   const itemsInCategory = useMemo(
-    () => SKIN_CATALOG.filter((item) => item.category === activeTab),
-    [activeTab]
+    () =>
+      effectiveCatalog.filter(
+        (item) => item.category === activeTab && item.isActive !== false
+      ),
+    [activeTab, effectiveCatalog]
   );
 
   if (!isOpen) return null;
@@ -256,6 +293,12 @@ export const SkinShopModal: React.FC<SkinShopModalProps> = ({
             </div>
           )}
 
+          {itemsInCategory.length === 0 && (
+            <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)]/70 px-4 py-8 text-center text-xs text-[var(--color-text-muted)]">
+              В этой категории пока нет доступных товаров.
+            </div>
+          )}
+
           {itemsInCategory.map((item) => {
             const isFree = Boolean(item.isDefault || item.priceCoins === 0);
             const isOwned = isFree || ownedSet.has(item.id);
@@ -266,6 +309,7 @@ export const SkinShopModal: React.FC<SkinShopModalProps> = ({
               shopCoinsBalance,
               roomCreditsBalance,
               ownedSkinIds,
+              catalog: effectiveCatalog,
             });
 
             return (
