@@ -252,6 +252,9 @@ export function recordMatchOutcome(
   outcome: {
     won: boolean;
     wonByMars: boolean;
+    marsWinsDelta?: number;
+    marsLossesDelta?: number;
+    roundsPlayedDelta?: number;
     mode?: GameMode;
     isOnline?: boolean;
   }
@@ -260,6 +263,19 @@ export function recordMatchOutcome(
     return profile;
   }
 
+  const marsWinsDelta =
+    typeof outcome.marsWinsDelta === 'number'
+      ? outcome.marsWinsDelta
+      : outcome.won && outcome.wonByMars
+      ? 1
+      : 0;
+  const marsLossesDelta =
+    typeof outcome.marsLossesDelta === 'number' ? outcome.marsLossesDelta : 0;
+  const roundsPlayedDelta =
+    typeof outcome.roundsPlayedDelta === 'number'
+      ? outcome.roundsPlayedDelta
+      : 1;
+
   const computed = computeNextOnlineMatchStats({
     rating: profile.rating,
     gamesPlayed: profile.gamesPlayed ?? profile.stats.matchesPlayed,
@@ -267,15 +283,13 @@ export function recordMatchOutcome(
     losses: profile.losses ?? profile.stats.losses,
     currentWinStreak: profile.currentWinStreak ?? profile.stats.currentStreak,
     bestWinStreak: profile.bestWinStreak ?? profile.stats.bestStreak,
-    stats: {
-      ...profile.stats,
-      marsWins:
-        profile.stats.marsWins +
-        (outcome.won && outcome.wonByMars ? 1 : 0),
-    },
+    stats: profile.stats,
     modeStats: sanitizePlayerModeStats(profile.modeStats),
     mode: outcome.mode ?? 'short',
     won: outcome.won,
+    marsWinsDelta,
+    marsLossesDelta,
+    roundsPlayedDelta,
   });
 
   const updated: PlayerProfile = {

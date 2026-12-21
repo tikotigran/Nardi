@@ -61,6 +61,10 @@ import {
   isTelegramActorId,
   resolveCurrentCanonicalActorId,
 } from './telegramAuth';
+import {
+  normalizeSeriesNumber,
+  sanitizeMarsCount,
+} from './playerStatsLogic';
 import { ensureWalletInitialized } from './walletService';
 
 export const HOST_ONLINE_TIMEOUT_MS = 90_000;
@@ -111,6 +115,8 @@ export interface FirestoreRoomDoc {
   players: Record<Player, MatchPlayer>;
   scores: Record<Player, number>;
   roundNumber: number;
+  seriesNumber?: number;
+  marsCount?: Record<Player, number>;
   lastRoundResult: RoundResult | null;
   nextRoundStarter?: Player | null;
   boardState: GameState;
@@ -435,6 +441,8 @@ export function firestoreDocToRoomState(
     players: docData.players,
     scores: docData.scores,
     roundNumber: docData.roundNumber,
+    seriesNumber: normalizeSeriesNumber(docData.seriesNumber),
+    marsCount: sanitizeMarsCount(docData.marsCount),
     lastRoundResult: docData.lastRoundResult,
     nextRoundStarter:
       docData.nextRoundStarter ?? docData.lastRoundResult?.winner ?? null,
@@ -519,6 +527,8 @@ export function buildNewOnlineRoomPayload(params: {
     players,
     scores: { white: 0, black: 0 },
     roundNumber: 1,
+    seriesNumber: 1,
+    marsCount: { white: 0, black: 0 },
     lastRoundResult: null,
     nextRoundStarter: null,
     boardState: sanitizeBoardStateForFirestore(
@@ -1273,6 +1283,9 @@ export async function pushOnlineRoundResolution(
     turnDeadline:
       room.turnDeadline === null ? null : Math.round(room.turnDeadline),
     status: room.status,
+    roundNumber: Math.max(1, Math.round(room.roundNumber)),
+    seriesNumber: normalizeSeriesNumber(room.seriesNumber),
+    marsCount: sanitizeMarsCount(room.marsCount),
     scores: {
       white: Math.round(room.scores.white),
       black: Math.round(room.scores.black),
@@ -1396,6 +1409,9 @@ export async function claimOnlineTimeoutVictory(
         turnStartedAt: null,
         turnStartedAtMs: null,
         status: 'match_over' as const,
+        roundNumber: Math.max(1, Math.round(nextRoom.roundNumber)),
+        seriesNumber: normalizeSeriesNumber(nextRoom.seriesNumber),
+        marsCount: sanitizeMarsCount(nextRoom.marsCount),
         scores: {
           white: Math.round(nextRoom.scores.white),
           black: Math.round(nextRoom.scores.black),
@@ -1477,6 +1493,8 @@ export async function pushOnlineNextRoundOrRematch(
       black: Math.round(room.scores.black),
     },
     roundNumber: Math.round(room.roundNumber),
+    seriesNumber: normalizeSeriesNumber(room.seriesNumber),
+    marsCount: sanitizeMarsCount(room.marsCount),
     lastRoundResult: null,
     nextRoundStarter: room.nextRoundStarter ?? null,
     boardState: sanitizeBoardStateForFirestore(room.boardState),

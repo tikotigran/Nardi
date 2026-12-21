@@ -487,7 +487,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   </p>
                 )}
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <div className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-2 text-center">
                     <div className="font-mono-tabular text-base sm:text-lg font-bold text-[var(--color-text)] leading-tight">
                       {statsReady ? profile.stats.matchesPlayed : '—'}
@@ -513,12 +513,28 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                     </div>
                   </div>
                   <div className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-2 text-center">
+                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[var(--color-text)] leading-tight">
+                      {statsReady ? profile.stats.roundsPlayed ?? 0 : '—'}
+                    </div>
+                    <div className="text-[10px] text-[var(--color-text-dim)] mt-0.5 truncate">
+                      Раундов
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-2 text-center">
                     <div className="font-mono-tabular text-base sm:text-lg font-bold text-[var(--color-accent)] leading-tight">
                       {statsReady ? profile.stats.marsWins : '—'}
                     </div>
                     <div className="text-[10px] text-[var(--color-text-dim)] mt-0.5 flex items-center justify-center gap-0.5 truncate">
                       <Award className="w-2.5 h-2.5 shrink-0" />
-                      <span>{t('statMars')}</span>
+                      <span>{t('statMars')} +</span>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-2 text-center">
+                    <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#f87171] leading-tight">
+                      {statsReady ? profile.stats.marsLosses ?? 0 : '—'}
+                    </div>
+                    <div className="text-[10px] text-[var(--color-text-dim)] mt-0.5 truncate">
+                      {t('statMars')} −
                     </div>
                   </div>
                   <div className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-2 text-center">

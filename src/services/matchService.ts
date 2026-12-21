@@ -175,6 +175,8 @@ export function createMatchRoom(
     players: buildMatchPlayers(params, humanSide),
     scores: { white: 0, black: 0 },
     roundNumber: 1,
+    seriesNumber: 1,
+    marsCount: { white: 0, black: 0 },
     lastRoundResult: null,
     nextRoundStarter: null,
     localSide: humanSide,
@@ -287,6 +289,15 @@ export function resolveRoundWin(
     [winInfo.winner]: room.scores[winInfo.winner] + pts,
   };
 
+  const prevMars = room.marsCount ?? { white: 0, black: 0 };
+  const nextMarsCount =
+    winInfo.rank === 'mars'
+      ? {
+          ...prevMars,
+          [winInfo.winner]: (prevMars[winInfo.winner] ?? 0) + 1,
+        }
+      : { white: prevMars.white ?? 0, black: prevMars.black ?? 0 };
+
   const matchOver = nextScores[winInfo.winner] >= room.targetScore;
   const roundResult: RoundResult = {
     roundNumber: room.roundNumber,
@@ -313,6 +324,7 @@ export function resolveRoundWin(
     ...room,
     status: matchOver ? 'match_over' : 'round_over',
     scores: nextScores,
+    marsCount: nextMarsCount,
     lastRoundResult: roundResult,
     nextRoundStarter: winInfo.winner,
     turnDeadline: null,
@@ -360,10 +372,19 @@ export function forfeitMatchByLeave(
       ? calculateMatchSettlement(pot, rakePercent)
       : { pot, rake: 0, winAmount: 0 };
 
+  const prevMars = room.marsCount ?? { white: 0, black: 0 };
+  const nextMarsCount = mars
+    ? {
+        ...prevMars,
+        [winner]: (prevMars[winner] ?? 0) + 1,
+      }
+    : { white: prevMars.white ?? 0, black: prevMars.black ?? 0 };
+
   return {
     ...room,
     status: 'match_over',
     scores: nextScores,
+    marsCount: nextMarsCount,
     lastRoundResult: {
       roundNumber: room.roundNumber,
       winner,
@@ -470,6 +491,8 @@ export function startRematchInRoom(
     status: 'playing',
     scores: { white: 0, black: 0 },
     roundNumber: 1,
+    seriesNumber: (room.seriesNumber ?? 1) + 1,
+    marsCount: { white: 0, black: 0 },
     lastRoundResult: null,
     nextRoundStarter: null,
     boardState: createInitialGameState(gameConfig),

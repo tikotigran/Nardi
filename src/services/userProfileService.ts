@@ -35,6 +35,8 @@ import {
   buildMatchRatingReceiptKey,
   computeNextOnlineMatchStats,
   createEmptyPlayerModeStats,
+  normalizeSeriesNumber,
+  resolveSeriesMarsCounts,
   sanitizePlayerModeStats,
 } from './playerStatsLogic';
 import {
@@ -103,16 +105,21 @@ function sanitizeAvatar(avatar: PlayerAvatar): PlayerAvatar {
   return { type: 'preset', id: validPreset ? avatar.id : 'crown' };
 }
 
-function sanitizeStats(stats: PlayerProfile['stats']): PlayerProfile['stats'] {
-  const clamp = (n: number) =>
-    Math.max(0, Math.min(100000, Math.round(Number.isFinite(n) ? n : 0)));
+function sanitizeStats(stats: Partial<PlayerProfile['stats']> | undefined | null): PlayerProfile['stats'] {
+  const clamp = (n: unknown) =>
+    Math.max(
+      0,
+      Math.min(100000, Math.round(typeof n === 'number' && Number.isFinite(n) ? n : 0))
+    );
   return {
-    matchesPlayed: clamp(stats.matchesPlayed),
-    wins: clamp(stats.wins),
-    losses: clamp(stats.losses),
-    marsWins: clamp(stats.marsWins),
-    currentStreak: clamp(stats.currentStreak),
-    bestStreak: clamp(stats.bestStreak),
+    matchesPlayed: clamp(stats?.matchesPlayed),
+    wins: clamp(stats?.wins),
+    losses: clamp(stats?.losses),
+    marsWins: clamp(stats?.marsWins),
+    marsLosses: clamp(stats?.marsLosses),
+    roundsPlayed: clamp(stats?.roundsPlayed),
+    currentStreak: clamp(stats?.currentStreak),
+    bestStreak: clamp(stats?.bestStreak),
   };
 }
 
@@ -933,6 +940,9 @@ export interface OnlineMatchResultUpdate {
   recorded: boolean;
   won: boolean;
   ratingDelta: number;
+  marsWinsDelta: number;
+  marsLossesDelta: number;
+  roundsPlayedDelta: number;
   rating: number;
   gamesPlayed: number;
   wins: number;
@@ -951,9 +961,11 @@ interface RoomRatingSnapshot {
   hostSide?: 'white' | 'black';
   mode?: GameMode;
   roundNumber?: number;
+  seriesNumber?: number;
+  marsCount?: { white?: number; black?: number } | null;
   scores?: { white?: number; black?: number };
   payoutWinnerUid?: string | null;
-  lastRoundResult?: { rank?: string } | null;
+  lastRoundResult?: { winner?: string; rank?: string } | null;
 }
 
 /**
@@ -972,22 +984,46 @@ export async function recordOnlineMatchOutcomeInFirestore(
   const roomRef = doc(db, 'rooms', cleanCode);
   const userRef = doc(db, 'users', uid);
 
+  let diagContext: Record<string, unknown> = {
+    stage: 'tx_start',
+    path: userPath,
+    roomCode: cleanCode,
+    authUid: auth.currentUser?.uid ?? null,
+    targetUid: uid,
+  };
+
   try {
     return await runTransaction(db, async (tx) => {
+      diagContext = { ...diagContext, stage: 'read_room_and_user' };
       const [roomSnap, userSnap] = await Promise.all([
         tx.get(roomRef),
         tx.get(userRef),
       ]);
       if (!roomSnap.exists() || !userSnap.exists()) {
+        console.warn('[recordOnlineMatchOutcomeInFirestore] skipped (missing doc):', {
+          ...diagContext,
+          roomExists: roomSnap.exists(),
+          userExists: userSnap.exists(),
+        });
         return null;
       }
 
       const roomData = roomSnap.data() as RoomRatingSnapshot;
+      const isParticipant =
+        roomData.hostUid === uid || roomData.guestUid === uid;
       if (
         roomData.status !== 'match_over' ||
         !roomData.guestUid ||
-        (roomData.hostUid !== uid && roomData.guestUid !== uid)
+        !isParticipant
       ) {
+        console.warn('[recordOnlineMatchOutcomeInFirestore] skipped (room state):', {
+          ...diagContext,
+          roomStatus: roomData.status ?? null,
+          hasGuestUid: Boolean(roomData.guestUid),
+          isParticipant,
+          hostUid: roomData.hostUid ?? null,
+          guestUid: roomData.guestUid ?? null,
+        });
         return null;
       }
 
@@ -995,8 +1031,16 @@ export async function recordOnlineMatchOutcomeInFirestore(
         typeof roomData.roundNumber === 'number' && Number.isFinite(roomData.roundNumber)
           ? Math.max(1, Math.floor(roomData.roundNumber))
           : 1;
-      const matchKey = buildMatchRatingReceiptKey(cleanCode, roundNumber);
+      const seriesNumber = normalizeSeriesNumber(roomData.seriesNumber);
+      const matchKey = buildMatchRatingReceiptKey(cleanCode, roundNumber, seriesNumber);
       const receiptRef = doc(db, 'users', uid, 'ratedMatches', matchKey);
+      diagContext = {
+        ...diagContext,
+        stage: 'read_receipt',
+        matchKey,
+        seriesNumber,
+        roundNumber,
+      };
       const receiptSnap = await tx.get(receiptRef);
 
       const userData = userSnap.data() as FirestoreUserDoc;
@@ -1006,6 +1050,8 @@ export async function recordOnlineMatchOutcomeInFirestore(
           wins: 0,
           losses: 0,
           marsWins: 0,
+          marsLosses: 0,
+          roundsPlayed: 0,
           currentStreak: 0,
           bestStreak: 0,
         }
@@ -1038,6 +1084,9 @@ export async function recordOnlineMatchOutcomeInFirestore(
           recorded: false,
           won: false,
           ratingDelta: 0,
+          marsWinsDelta: 0,
+          marsLossesDelta: 0,
+          roundsPlayedDelta: 0,
           rating: existingRating,
           gamesPlayed: existingGames,
           wins: existingWins,
@@ -1057,6 +1106,7 @@ export async function recordOnlineMatchOutcomeInFirestore(
           : hostSide === 'white'
           ? 'black'
           : 'white';
+      const oppSide = userSide === 'white' ? 'black' : 'white';
       const whiteScore =
         typeof roomData.scores?.white === 'number' ? roomData.scores.white : 0;
       const blackScore =
@@ -1069,7 +1119,10 @@ export async function recordOnlineMatchOutcomeInFirestore(
           : blackScore > whiteScore;
 
       const mode: GameMode = roomData.mode === 'long' ? 'long' : 'short';
-      const wonByMars = won && roomData.lastRoundResult?.rank === 'mars';
+      const marsCounts = resolveSeriesMarsCounts(roomData);
+      const marsWinsDelta = marsCounts[userSide];
+      const marsLossesDelta = marsCounts[oppSide];
+      const roundsPlayedDelta = roundNumber;
 
       const next = computeNextOnlineMatchStats({
         rating: existingRating,
@@ -1078,16 +1131,16 @@ export async function recordOnlineMatchOutcomeInFirestore(
         losses: existingLosses,
         currentWinStreak: existingStreak,
         bestWinStreak: existingBestStreak,
-        stats: {
-          ...existingStats,
-          marsWins: existingStats.marsWins + (wonByMars ? 1 : 0),
-        },
+        stats: existingStats,
         modeStats: existingModeStats,
         mode,
         won,
+        marsWinsDelta,
+        marsLossesDelta,
+        roundsPlayedDelta,
       });
 
-      tx.update(userRef, {
+      const updatePayload = {
         rating: next.rating,
         gamesPlayed: next.gamesPlayed,
         wins: next.wins,
@@ -1099,7 +1152,29 @@ export async function recordOnlineMatchOutcomeInFirestore(
         lastRatedRoomCode: cleanCode,
         lastRatedMatchKey: matchKey,
         updatedAt: serverTimestamp(),
-      });
+      };
+
+      diagContext = {
+        ...diagContext,
+        stage: 'write_user_and_receipt',
+        won,
+        mode,
+        userSide,
+        payoutWinnerUid: roomData.payoutWinnerUid ?? null,
+        scores: roomData.scores ?? null,
+        marsCount: roomData.marsCount ?? null,
+        lastRoundResult: roomData.lastRoundResult ?? null,
+        marsWinsDelta,
+        marsLossesDelta,
+        roundsPlayedDelta,
+        ratingBefore: existingRating,
+        ratingAfter: next.rating,
+        existingStatsKeys: userData.stats ? Object.keys(userData.stats) : [],
+        existingModeStatsKeys: userData.modeStats ? Object.keys(userData.modeStats) : [],
+        affectedKeys: Object.keys(updatePayload),
+      };
+
+      tx.update(userRef, updatePayload);
 
       tx.set(receiptRef, {
         matchKey,
@@ -1117,6 +1192,9 @@ export async function recordOnlineMatchOutcomeInFirestore(
         recorded: true,
         won,
         ratingDelta: next.ratingDelta,
+        marsWinsDelta,
+        marsLossesDelta,
+        roundsPlayedDelta,
         rating: next.rating,
         gamesPlayed: next.gamesPlayed,
         wins: next.wins,
@@ -1129,6 +1207,17 @@ export async function recordOnlineMatchOutcomeInFirestore(
       };
     });
   } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : isPermissionDeniedError(error)
+        ? 'permission-denied'
+        : 'unknown';
+    console.error('[recordOnlineMatchOutcomeInFirestore] failed diagnostics:', {
+      ...diagContext,
+      code,
+      message: error instanceof Error ? error.message : String(error),
+    });
     handleFirestoreError(error, OperationType.UPDATE, userPath);
   }
 }

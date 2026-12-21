@@ -580,11 +580,13 @@ service cloud.firestore {
     function isValidInitialStats(stats) {
       return stats is map
         && stats.keys().hasAll(['matchesPlayed', 'wins', 'losses', 'marsWins', 'currentStreak', 'bestStreak'])
-        && stats.keys().hasOnly(['matchesPlayed', 'wins', 'losses', 'marsWins', 'currentStreak', 'bestStreak'])
+        && stats.keys().hasOnly(['matchesPlayed', 'wins', 'losses', 'marsWins', 'marsLosses', 'roundsPlayed', 'currentStreak', 'bestStreak'])
         && stats.matchesPlayed == 0
         && stats.wins == 0
         && stats.losses == 0
         && stats.marsWins == 0
+        && (!('marsLosses' in stats) || stats.marsLosses == 0)
+        && (!('roundsPlayed' in stats) || stats.roundsPlayed == 0)
         && stats.currentStreak == 0
         && stats.bestStreak == 0;
     }
@@ -592,10 +594,13 @@ service cloud.firestore {
     function isValidModeStatsEntry(entry) {
       return entry is map
         && entry.keys().hasAll(['gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak'])
-        && entry.keys().hasOnly(['gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak'])
+        && entry.keys().hasOnly(['gamesPlayed', 'wins', 'losses', 'marsWins', 'marsLosses', 'roundsPlayed', 'currentWinStreak', 'bestWinStreak'])
         && entry.gamesPlayed is int && entry.gamesPlayed >= 0 && entry.gamesPlayed <= 100000
         && entry.wins is int && entry.wins >= 0 && entry.wins <= 100000
         && entry.losses is int && entry.losses >= 0 && entry.losses <= 100000
+        && (!('marsWins' in entry) || (entry.marsWins is int && entry.marsWins >= 0 && entry.marsWins <= 100000))
+        && (!('marsLosses' in entry) || (entry.marsLosses is int && entry.marsLosses >= 0 && entry.marsLosses <= 100000))
+        && (!('roundsPlayed' in entry) || (entry.roundsPlayed is int && entry.roundsPlayed >= 0 && entry.roundsPlayed <= 100000))
         && entry.currentWinStreak is int && entry.currentWinStreak >= 0 && entry.currentWinStreak <= 100000
         && entry.bestWinStreak is int && entry.bestWinStreak >= 0 && entry.bestWinStreak <= 100000;
     }
@@ -613,11 +618,17 @@ service cloud.firestore {
         && modeStats.short.gamesPlayed == 0
         && modeStats.short.wins == 0
         && modeStats.short.losses == 0
+        && (!('marsWins' in modeStats.short) || modeStats.short.marsWins == 0)
+        && (!('marsLosses' in modeStats.short) || modeStats.short.marsLosses == 0)
+        && (!('roundsPlayed' in modeStats.short) || modeStats.short.roundsPlayed == 0)
         && modeStats.short.currentWinStreak == 0
         && modeStats.short.bestWinStreak == 0
         && modeStats.long.gamesPlayed == 0
         && modeStats.long.wins == 0
         && modeStats.long.losses == 0
+        && (!('marsWins' in modeStats.long) || modeStats.long.marsWins == 0)
+        && (!('marsLosses' in modeStats.long) || modeStats.long.marsLosses == 0)
+        && (!('roundsPlayed' in modeStats.long) || modeStats.long.roundsPlayed == 0)
         && modeStats.long.currentWinStreak == 0
         && modeStats.long.bestWinStreak == 0;
     }
@@ -1234,23 +1245,62 @@ service cloud.firestore {
     function existingUserStat(data, key, fallbackKey) {
       return (key in data && data[key] is int)
         ? data[key]
-        : ((fallbackKey in data.stats && data.stats[fallbackKey] is int) ? data.stats[fallbackKey] : 0);
+        : (('stats' in data && data.stats is map && fallbackKey in data.stats && data.stats[fallbackKey] is int) ? data.stats[fallbackKey] : 0);
+    }
+
+    function existingStatsInt(data, key) {
+      return ('stats' in data && data.stats is map && key in data.stats && data.stats[key] is int)
+        ? data.stats[key]
+        : 0;
     }
 
     function existingModeEntry(data, mode) {
       return ('modeStats' in data && data.modeStats is map && mode in data.modeStats && data.modeStats[mode] is map)
         ? data.modeStats[mode]
-        : {'gamesPlayed': 0, 'wins': 0, 'losses': 0, 'currentWinStreak': 0, 'bestWinStreak': 0};
+        : {'gamesPlayed': 0, 'wins': 0, 'losses': 0, 'marsWins': 0, 'marsLosses': 0, 'roundsPlayed': 0, 'currentWinStreak': 0, 'bestWinStreak': 0};
     }
 
-    function isModeEntryIncremented(prev, next, won) {
-      let nextStreak = won ? (prev.currentWinStreak + 1) : 0;
-      let nextBest = nextStreak > prev.bestWinStreak ? nextStreak : prev.bestWinStreak;
-      return next.gamesPlayed == prev.gamesPlayed + 1
-        && next.wins == prev.wins + (won ? 1 : 0)
-        && next.losses == prev.losses + (won ? 0 : 1)
+    function modeEntryInt(entry, key) {
+      return (entry is map && key in entry && entry[key] is int) ? entry[key] : 0;
+    }
+
+    function expectedSeriesMarsCount(room, side) {
+      return ('marsCount' in room && room.marsCount is map && side in room.marsCount && room.marsCount[side] is int && room.marsCount[side] >= 0 && room.marsCount[side] <= 100)
+        ? room.marsCount[side]
+        : (('lastRoundResult' in room && room.lastRoundResult is map && 'winner' in room.lastRoundResult && room.lastRoundResult.winner == side && 'rank' in room.lastRoundResult && room.lastRoundResult.rank == 'mars') ? 1 : 0);
+    }
+
+    function expectedMatchRatingKey(roomCode, room) {
+      let seriesNum = ('seriesNumber' in room && room.seriesNumber is int && room.seriesNumber > 1) ? room.seriesNumber : 1;
+      return seriesNum > 1
+        ? (roomCode + '_s' + string(seriesNum) + '_' + string(room.roundNumber))
+        : (roomCode + '_' + string(room.roundNumber));
+    }
+
+    function isModeEntryIncremented(prev, next, won, marsWonDelta, marsLostDelta, roundsDelta) {
+      let prevStreak = modeEntryInt(prev, 'currentWinStreak');
+      let prevBest = modeEntryInt(prev, 'bestWinStreak');
+      let nextStreak = won ? (prevStreak + 1) : 0;
+      let nextBest = nextStreak > prevBest ? nextStreak : prevBest;
+      return next.gamesPlayed == modeEntryInt(prev, 'gamesPlayed') + 1
+        && next.wins == modeEntryInt(prev, 'wins') + (won ? 1 : 0)
+        && next.losses == modeEntryInt(prev, 'losses') + (won ? 0 : 1)
+        && modeEntryInt(next, 'marsWins') == modeEntryInt(prev, 'marsWins') + marsWonDelta
+        && modeEntryInt(next, 'marsLosses') == modeEntryInt(prev, 'marsLosses') + marsLostDelta
+        && modeEntryInt(next, 'roundsPlayed') == modeEntryInt(prev, 'roundsPlayed') + roundsDelta
         && next.currentWinStreak == nextStreak
         && next.bestWinStreak == nextBest;
+    }
+
+    function isModeEntryUnchanged(prev, next) {
+      return next.gamesPlayed == modeEntryInt(prev, 'gamesPlayed')
+        && next.wins == modeEntryInt(prev, 'wins')
+        && next.losses == modeEntryInt(prev, 'losses')
+        && modeEntryInt(next, 'marsWins') == modeEntryInt(prev, 'marsWins')
+        && modeEntryInt(next, 'marsLosses') == modeEntryInt(prev, 'marsLosses')
+        && modeEntryInt(next, 'roundsPlayed') == modeEntryInt(prev, 'roundsPlayed')
+        && next.currentWinStreak == modeEntryInt(prev, 'currentWinStreak')
+        && next.bestWinStreak == modeEntryInt(prev, 'bestWinStreak');
     }
 
     function didUserWinOnlineMatch(room, userId) {
@@ -1267,12 +1317,14 @@ service cloud.firestore {
       return rawNext < 0 ? 0 : (rawNext > 10000 ? 10000 : rawNext);
     }
 
-    function isValidOnlineMatchStatsDelta(prev, next, room, won) {
+    function isValidOnlineMatchStatsDelta(prev, next, won, marsWonDelta, marsLostDelta, roundsDelta) {
       let prevStreak = existingUserStat(prev, 'currentWinStreak', 'currentStreak');
       let prevBest = existingUserStat(prev, 'bestWinStreak', 'bestStreak');
       let expectedStreak = won ? (prevStreak + 1) : 0;
       let expectedBest = expectedStreak > prevBest ? expectedStreak : prevBest;
-      let expectedMars = prev.stats.marsWins + ((won && 'lastRoundResult' in room && room.lastRoundResult is map && 'rank' in room.lastRoundResult && room.lastRoundResult.rank == 'mars') ? 1 : 0);
+      let expectedMarsWins = existingStatsInt(prev, 'marsWins') + marsWonDelta;
+      let expectedMarsLosses = existingStatsInt(prev, 'marsLosses') + marsLostDelta;
+      let expectedRoundsPlayed = existingStatsInt(prev, 'roundsPlayed') + roundsDelta;
       return next.gamesPlayed == existingUserStat(prev, 'gamesPlayed', 'matchesPlayed') + 1
         && next.wins == existingUserStat(prev, 'wins', 'wins') + (won ? 1 : 0)
         && next.losses == existingUserStat(prev, 'losses', 'losses') + (won ? 0 : 1)
@@ -1283,26 +1335,35 @@ service cloud.firestore {
         && next.stats.losses == next.losses
         && next.stats.currentStreak == next.currentWinStreak
         && next.stats.bestStreak == next.bestWinStreak
-        && next.stats.marsWins == expectedMars;
+        && next.stats.marsWins == expectedMarsWins
+        && (!('marsLosses' in next.stats) ? expectedMarsLosses == 0 : next.stats.marsLosses == expectedMarsLosses)
+        && (!('roundsPlayed' in next.stats) ? expectedRoundsPlayed == 0 : next.stats.roundsPlayed == expectedRoundsPlayed);
     }
 
-    function isValidOnlineMatchModeStatsDelta(prev, nextModeStats, mode, won) {
+    function isValidOnlineMatchModeStatsDelta(prev, nextModeStats, mode, won, marsWonDelta, marsLostDelta, roundsDelta) {
       let otherMode = mode == 'short' ? 'long' : 'short';
       return isValidPlayerModeStats(nextModeStats)
-        && isModeEntryIncremented(existingModeEntry(prev, mode), nextModeStats[mode], won)
-        && nextModeStats[otherMode] == existingModeEntry(prev, otherMode);
+        && isModeEntryIncremented(existingModeEntry(prev, mode), nextModeStats[mode], won, marsWonDelta, marsLostDelta, roundsDelta)
+        && isModeEntryUnchanged(existingModeEntry(prev, otherMode), nextModeStats[otherMode]);
     }
 
     function isValidUserOnlineMatchResultUpdate(userId) {
       let roomCode = ('lastRatedRoomCode' in incoming() && incoming().lastRatedRoomCode is string) ? incoming().lastRatedRoomCode : '';
       let matchKey = ('lastRatedMatchKey' in incoming() && incoming().lastRatedMatchKey is string) ? incoming().lastRatedMatchKey : '';
       let room = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      let userSide = userId == room.hostUid
+        ? room.hostSide
+        : (room.hostSide == 'white' ? 'black' : 'white');
+      let oppSide = userSide == 'white' ? 'black' : 'white';
       let won = didUserWinOnlineMatch(room, userId);
+      let marsWonDelta = expectedSeriesMarsCount(room, userSide);
+      let marsLostDelta = expectedSeriesMarsCount(room, oppSide);
+      let roundsDelta = (room.roundNumber is int && room.roundNumber >= 1 && room.roundNumber <= 100) ? room.roundNumber : 1;
       return isUserDocOwnedByCaller(existing(), userId)
         && isValidRoomCode(roomCode)
         && isValidId(matchKey)
         && exists(/databases/$(database)/documents/rooms/$(roomCode))
-        && matchKey == (roomCode + '_' + string(room.roundNumber))
+        && matchKey == expectedMatchRatingKey(roomCode, room)
         && room.status == 'match_over'
         && room.guestUid != null
         && (userId == room.hostUid || userId == room.guestUid)
@@ -1314,8 +1375,8 @@ service cloud.firestore {
           'stats', 'modeStats', 'lastRatedRoomCode', 'lastRatedMatchKey', 'updatedAt'
         ])
         && incoming().rating == expectedOnlineMatchRating(existing().rating, won)
-        && isValidOnlineMatchStatsDelta(existing(), incoming(), room, won)
-        && isValidOnlineMatchModeStatsDelta(existing(), incoming().modeStats, room.mode, won);
+        && isValidOnlineMatchStatsDelta(existing(), incoming(), won, marsWonDelta, marsLostDelta, roundsDelta)
+        && isValidOnlineMatchModeStatsDelta(existing(), incoming().modeStats, room.mode, won, marsWonDelta, marsLostDelta, roundsDelta);
     }
 
     function isValidWalletDepositConfirmUpdate(userId) {

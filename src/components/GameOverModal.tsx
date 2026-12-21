@@ -10,8 +10,21 @@ import {
 } from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
 
+export interface MatchRatingFeedback {
+  matchKey: string;
+  status: 'saving' | 'saved' | 'already_recorded' | 'error';
+  ratingDelta?: number;
+  ratingAfter?: number;
+  marsWinsDelta?: number;
+  marsLossesDelta?: number;
+  roundsPlayedDelta?: number;
+  errorCode?: string;
+  message?: string;
+}
+
 interface GameOverModalProps {
   room: RoomState;
+  ratingFeedback?: MatchRatingFeedback | null;
   onNextRound: () => void;
   onRematch: () => void;
   onBackToMenu: () => void;
@@ -19,6 +32,7 @@ interface GameOverModalProps {
 
 export const GameOverModal: React.FC<GameOverModalProps> = ({
   room,
+  ratingFeedback = null,
   onNextRound,
   onRematch,
   onBackToMenu,
@@ -239,6 +253,61 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                   : `-${formatCoins(stake)}`}
               </span>
             </div>
+          </div>
+        )}
+
+        {!isAbandoned && isMatchOver && room.opponent === 'online' && ratingFeedback && (
+          <div
+            className={`mt-3.5 rounded-xl border px-3.5 py-2.5 text-xs ${
+              ratingFeedback.status === 'error'
+                ? 'border-rose-500/45 bg-rose-950/35 text-rose-200'
+                : ratingFeedback.status === 'saved'
+                ? 'border-[var(--color-border-strong)] bg-[var(--color-surface-subtle)] text-[var(--color-text-secondary)]'
+                : 'border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] text-[var(--color-text-muted)]'
+            }`}
+            data-testid="gameover-rating-feedback"
+          >
+            {ratingFeedback.status === 'saving' && (
+              <div className="text-center">Сохраняем рейтинг и статистику…</div>
+            )}
+            {ratingFeedback.status === 'already_recorded' && (
+              <div className="text-center">
+                Результат этого матча уже учтён в рейтинге ({ratingFeedback.ratingAfter ?? '—'} ELO).
+              </div>
+            )}
+            {ratingFeedback.status === 'saved' && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono-tabular font-bold">
+                  <span
+                    className={
+                      (ratingFeedback.ratingDelta ?? 0) >= 0
+                        ? 'text-emerald-400'
+                        : 'text-rose-400'
+                    }
+                  >
+                    {(ratingFeedback.ratingDelta ?? 0) >= 0 ? '+' : ''}
+                    {ratingFeedback.ratingDelta ?? 0} ELO
+                  </span>
+                  {typeof ratingFeedback.ratingAfter === 'number' && (
+                    <span className="ml-1.5 font-normal text-[var(--color-text-muted)]">
+                      (всего {ratingFeedback.ratingAfter})
+                    </span>
+                  )}
+                </span>
+                <span className="font-mono-tabular text-[11px] text-[var(--color-text-muted)]">
+                  Марсы: +{ratingFeedback.marsWinsDelta ?? 0} / −{ratingFeedback.marsLossesDelta ?? 0} · Раундов: {ratingFeedback.roundsPlayedDelta ?? Math.max(1, room.roundNumber)}
+                </span>
+              </div>
+            )}
+            {ratingFeedback.status === 'error' && (
+              <div className="leading-snug">{ratingFeedback.message}</div>
+            )}
+          </div>
+        )}
+
+        {!isAbandoned && isMatchOver && room.opponent === 'ai' && (
+          <div className="mt-3 text-center text-[11px] text-[var(--color-text-dim)]">
+            Матч против бота не влияет на рейтинг ELO и статистику.
           </div>
         )}
 

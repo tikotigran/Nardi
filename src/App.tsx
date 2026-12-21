@@ -154,6 +154,10 @@ import {
   shouldDiscardCachedProfileForAuthUid,
 } from './services/profileService';
 import {
+  buildMatchRatingReceiptKey,
+  resolveSeriesMarsCounts,
+} from './services/playerStatsLogic';
+import {
   buildDefaultProfileFromGoogleUser,
   buildDefaultProfileFromTelegramUser,
   fetchCloudUserProfile,
@@ -316,6 +320,17 @@ export default function App() {
   const [splashDismissed, setSplashDismissed] = useState(false);
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [matchRatingFeedback, setMatchRatingFeedback] = useState<{
+    matchKey: string;
+    status: 'saving' | 'saved' | 'already_recorded' | 'error';
+    ratingDelta?: number;
+    ratingAfter?: number;
+    marsWinsDelta?: number;
+    marsLossesDelta?: number;
+    roundsPlayedDelta?: number;
+    errorCode?: string;
+    message?: string;
+  } | null>(null);
   const [accountInitialTab, setAccountInitialTab] = useState<
     'profile' | 'wallet'
   >('profile');
@@ -1604,50 +1619,98 @@ export default function App() {
     ) {
       return;
     }
-    const matchKey = `${room.roomId}:${room.roundNumber}`;
+    const matchKey = buildMatchRatingReceiptKey(
+      room.roomCode ?? room.roomId,
+      room.roundNumber,
+      room.seriesNumber ?? 1
+    );
     if (recordedMatchIdRef.current === matchKey) return;
     recordedMatchIdRef.current = matchKey;
 
     if (lobbyTransport === 'firebase' && authUser && room.roomCode) {
       const code = room.roomCode;
+      const actorIdForMatch = currentActorId;
       let cancelled = false;
+      setMatchRatingFeedback({ matchKey, status: 'saving' });
+
       const attemptRecord = (attempt: number) => {
-        void recordOnlineMatchOutcomeInFirestore(currentActorId, code)
+        void recordOnlineMatchOutcomeInFirestore(actorIdForMatch, code)
           .then((res) => {
             if (cancelled) return;
             if (!res) {
               if (attempt < 5) {
                 window.setTimeout(() => attemptRecord(attempt + 1), 900);
-              } else if (recordedMatchIdRef.current === matchKey) {
-                recordedMatchIdRef.current = null;
+              } else {
+                if (recordedMatchIdRef.current === matchKey) {
+                  recordedMatchIdRef.current = null;
+                }
+                setMatchRatingFeedback({
+                  matchKey,
+                  status: 'error',
+                  errorCode: 'room-not-ready',
+                  message:
+                    'Не удалось подтвердить завершение матча в Firestore для начисления рейтинга. Проверьте соединение и откройте профиль через несколько секунд.',
+                });
               }
               return;
             }
-            setProfile((prev) => {
-              const next: PlayerProfile = {
-                ...prev,
-                rating: res.rating,
-                gamesPlayed: res.gamesPlayed,
-                wins: res.wins,
-                losses: res.losses,
-                currentWinStreak: res.currentWinStreak,
-                bestWinStreak: res.bestWinStreak,
-                stats: res.stats,
-                modeStats: res.modeStats,
-                lastRatedRoomCode: code,
-                lastRatedMatchKey: res.matchKey,
-              };
-              savePlayerProfile(next);
-              return next;
+            const prevProfile = profileRef.current;
+            const nextProfile: PlayerProfile = {
+              ...prevProfile,
+              rating: res.rating,
+              gamesPlayed: res.gamesPlayed,
+              wins: res.wins,
+              losses: res.losses,
+              currentWinStreak: res.currentWinStreak,
+              bestWinStreak: res.bestWinStreak,
+              stats: res.stats,
+              modeStats: res.modeStats,
+              lastRatedRoomCode: code,
+              lastRatedMatchKey: res.matchKey,
+            };
+            profileRef.current = nextProfile;
+            savePlayerProfile(nextProfile);
+            const tgUser = getTelegramUserContext();
+            if (tgUser) saveTelegramLocalProfile(tgUser.id, nextProfile);
+            setProfile(nextProfile);
+            setCloudProfileError(null);
+            setCloudProfileSynced(true);
+            setMatchRatingFeedback({
+              matchKey,
+              status: res.recorded ? 'saved' : 'already_recorded',
+              ratingDelta: res.ratingDelta,
+              ratingAfter: res.rating,
+              marsWinsDelta: res.marsWinsDelta,
+              marsLossesDelta: res.marsLossesDelta,
+              roundsPlayedDelta: res.roundsPlayedDelta,
             });
           })
           .catch((err) => {
-            console.error('Failed to record online match rating:', err);
-            if (!cancelled && attempt < 3) {
+            const isPermDenied = isPermissionDeniedError(err);
+            console.error('Failed to record online match rating:', {
+              matchKey,
+              roomCode: code,
+              actorId: actorIdForMatch,
+              attempt,
+              isPermDenied,
+              error: err,
+            });
+            if (!cancelled && !isPermDenied && attempt < 3) {
               window.setTimeout(() => attemptRecord(attempt + 1), 1200);
-            } else if (recordedMatchIdRef.current === matchKey) {
+              return;
+            }
+            if (recordedMatchIdRef.current === matchKey) {
               recordedMatchIdRef.current = null;
             }
+            if (cancelled) return;
+            setMatchRatingFeedback({
+              matchKey,
+              status: 'error',
+              errorCode: isPermDenied ? 'permission-denied' : 'write-failed',
+              message: isPermDenied
+                ? 'Нет прав Firestore для записи рейтинга и статистики (permission-denied). Опубликуйте обновлённые firestore.rules в Firebase Console (Админ-панель → Магазин → «Скопировать firestore.rules»).'
+                : 'Ошибка сохранения рейтинга и статистики матча в Firestore. Подробности записаны в консоль.',
+            });
           });
       };
       attemptRecord(0);
@@ -1659,27 +1722,46 @@ export default function App() {
     const mySide = room.localSide ?? 'white';
     const oppSide = mySide === 'white' ? 'black' : 'white';
     const myWonMatch = room.scores[mySide] >= room.scores[oppSide];
-    const wonByMars =
-      myWonMatch && room.lastRoundResult.rank === 'mars';
-    setProfile((prev) =>
-      recordMatchOutcome(prev, {
-        won: myWonMatch,
-        wonByMars,
-        mode: room.mode,
-        isOnline: true,
-      })
-    );
+    const marsCounts = resolveSeriesMarsCounts(room);
+    const marsWinsDelta = marsCounts[mySide];
+    const marsLossesDelta = marsCounts[oppSide];
+    const roundsPlayedDelta = Math.max(1, Math.round(room.roundNumber || 1));
+    const wonByMars = marsWinsDelta > 0 && myWonMatch;
+    const prevProfile = profileRef.current;
+    const nextProfile = recordMatchOutcome(prevProfile, {
+      won: myWonMatch,
+      wonByMars,
+      marsWinsDelta,
+      marsLossesDelta,
+      roundsPlayedDelta,
+      mode: room.mode,
+      isOnline: true,
+    });
+    profileRef.current = nextProfile;
+    setProfile(nextProfile);
+    setMatchRatingFeedback({
+      matchKey,
+      status: 'saved',
+      ratingDelta: nextProfile.rating - prevProfile.rating,
+      ratingAfter: nextProfile.rating,
+      marsWinsDelta,
+      marsLossesDelta,
+      roundsPlayedDelta,
+    });
   }, [
     authUser,
+    currentActorId,
     lobbyTransport,
     room.lastRoundResult,
     room.localSide,
+    room.marsCount,
     room.mode,
     room.opponent,
     room.roomCode,
     room.roomId,
     room.roundNumber,
     room.scores,
+    room.seriesNumber,
     room.status,
     screen,
   ]);
@@ -2578,6 +2660,7 @@ export default function App() {
     }) => {
       setOnlineBusy(true);
       setOnlineError(null);
+      setMatchRatingFeedback(null);
       clearScheduledTimers();
       aiRunningTurnRef.current = null;
       recordedMatchIdRef.current = null;
@@ -2628,6 +2711,7 @@ export default function App() {
     async (tableId: string) => {
       setOnlineBusy(true);
       setOnlineError(null);
+      setMatchRatingFeedback(null);
       clearScheduledTimers();
       aiRunningTurnRef.current = null;
       recordedMatchIdRef.current = null;
@@ -2725,6 +2809,7 @@ export default function App() {
       aiDifficulty: AIDifficulty;
     }) => {
       clearScheduledTimers();
+      setMatchRatingFeedback(null);
       aiRunningTurnRef.current = null;
       recordedMatchIdRef.current = null;
       lastOpeningRollKeyRef.current = null;
@@ -2820,6 +2905,7 @@ export default function App() {
     }
 
     setOnlineError(null);
+    setMatchRatingFeedback(null);
     setScreen('lobby');
   }, [clearScheduledTimers, detachOnlineRoom, resetDiceRollVisuals]);
 
@@ -2853,6 +2939,7 @@ export default function App() {
       return;
     }
     clearScheduledTimers();
+    setMatchRatingFeedback(null);
     aiRunningTurnRef.current = null;
     recordedMatchIdRef.current = null;
     timeoutClaimedKeyRef.current = null;
@@ -3759,6 +3846,17 @@ export default function App() {
           room.status === 'cancelled') && (
           <GameOverModal
             room={room}
+            ratingFeedback={
+              matchRatingFeedback &&
+              matchRatingFeedback.matchKey ===
+                buildMatchRatingReceiptKey(
+                  room.roomCode ?? room.roomId,
+                  room.roundNumber,
+                  room.seriesNumber ?? 1
+                )
+                ? matchRatingFeedback
+                : null
+            }
             onNextRound={handleNextRound}
             onRematch={handleRematch}
             onBackToMenu={handleBackToMenu}

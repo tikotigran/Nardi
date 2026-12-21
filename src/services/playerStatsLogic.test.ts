@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import {
+  buildMatchRatingReceiptKey,
   computeNextOnlineMatchStats,
   computeNextRatingAfterOnlineMatch,
   computeWinRatePercent,
@@ -8,7 +10,14 @@ import {
   deriveNumericPlayerId,
   getPlayerRank,
   resolveProfileDisplayStats,
+  resolveSeriesMarsCounts,
 } from './playerStatsLogic';
+import {
+  createMatchRoom,
+  resolveRoundWin,
+  startNextRoundInRoom,
+  startRematchInRoom,
+} from './matchService';
 import { createDefaultProfile, recordMatchOutcome } from './profileService';
 
 test('getPlayerRank returns correct club tiers for rating thresholds', () => {
@@ -39,7 +48,7 @@ test('computeNextRatingAfterOnlineMatch applies +20/-15 clamped at 0', () => {
   assert.equal(computeNextRatingAfterOnlineMatch(0, false), 0);
 });
 
-test('computeNextOnlineMatchStats updates overall, streaks, and target mode only', () => {
+test('computeNextOnlineMatchStats updates overall, streaks, mars, rounds, and target mode only', () => {
   const win1 = computeNextOnlineMatchStats({
     rating: 1000,
     gamesPlayed: 0,
@@ -52,12 +61,17 @@ test('computeNextOnlineMatchStats updates overall, streaks, and target mode only
       wins: 0,
       losses: 0,
       marsWins: 0,
+      marsLosses: 0,
+      roundsPlayed: 0,
       currentStreak: 0,
       bestStreak: 0,
     },
     modeStats: createEmptyPlayerModeStats(),
     mode: 'short',
     won: true,
+    marsWinsDelta: 2,
+    marsLossesDelta: 1,
+    roundsPlayedDelta: 9,
   });
 
   assert.equal(win1.rating, 1020);
@@ -66,13 +80,23 @@ test('computeNextOnlineMatchStats updates overall, streaks, and target mode only
   assert.equal(win1.losses, 0);
   assert.equal(win1.currentWinStreak, 1);
   assert.equal(win1.bestWinStreak, 1);
+  assert.equal(win1.stats.marsWins, 2);
+  assert.equal(win1.stats.marsLosses, 1);
+  assert.equal(win1.stats.roundsPlayed, 9);
   assert.equal(win1.modeStats.short.wins, 1);
+  assert.equal(win1.modeStats.short.marsWins, 2);
+  assert.equal(win1.modeStats.short.marsLosses, 1);
+  assert.equal(win1.modeStats.short.roundsPlayed, 9);
   assert.equal(win1.modeStats.long.gamesPlayed, 0);
+  assert.equal(win1.modeStats.long.roundsPlayed, 0);
 
   const loss2 = computeNextOnlineMatchStats({
     ...win1,
     mode: 'long',
     won: false,
+    marsWinsDelta: 0,
+    marsLossesDelta: 1,
+    roundsPlayedDelta: 5,
   });
 
   assert.equal(loss2.rating, 1005);
@@ -81,38 +105,191 @@ test('computeNextOnlineMatchStats updates overall, streaks, and target mode only
   assert.equal(loss2.losses, 1);
   assert.equal(loss2.currentWinStreak, 0);
   assert.equal(loss2.bestWinStreak, 1);
+  assert.equal(loss2.stats.marsWins, 2);
+  assert.equal(loss2.stats.marsLosses, 2);
+  assert.equal(loss2.stats.roundsPlayed, 14);
   assert.equal(loss2.modeStats.short.gamesPlayed, 1);
+  assert.equal(loss2.modeStats.short.roundsPlayed, 9);
   assert.equal(loss2.modeStats.long.losses, 1);
+  assert.equal(loss2.modeStats.long.marsLosses, 1);
+  assert.equal(loss2.modeStats.long.roundsPlayed, 5);
   assert.equal(computeWinRatePercent(loss2.wins, loss2.gamesPlayed), 50);
 });
 
-test('bot matches do not change main rating via recordMatchOutcome', () => {
+test('5-4 short online friend series accumulates all mars wins/losses and rounds accurately, and rematch uses a distinct receipt key', () => {
+  const profile = createDefaultProfile();
+  let room = createMatchRoom({
+    mode: 'short',
+    opponent: 'online',
+    aiDifficulty: 'medium',
+    targetScore: 5,
+    scoringMode: 'wins',
+    profile,
+    roomCode: 'NRD-TEST',
+  });
+
+  // Simulate 9 rounds ending 5-4 for white, with 2 mars by white (r1, r4) and 1 mars by black (r6).
+  // Final round (r9) is an ordinary 'oin' win to ensure earlier mars are NOT lost.
+  const script: Array<{ winner: 'white' | 'black'; rank: 'oin' | 'mars' }> = [
+    { winner: 'white', rank: 'mars' },
+    { winner: 'black', rank: 'oin' },
+    { winner: 'white', rank: 'oin' },
+    { winner: 'white', rank: 'mars' },
+    { winner: 'black', rank: 'oin' },
+    { winner: 'black', rank: 'mars' },
+    { winner: 'white', rank: 'oin' },
+    { winner: 'black', rank: 'oin' },
+    { winner: 'white', rank: 'oin' },
+  ];
+
+  for (let i = 0; i < script.length; i += 1) {
+    const step = script[i];
+    room = resolveRoundWin(
+      room,
+      {
+        winner: step.winner,
+        rank: step.rank,
+        loserBorneOff: step.rank === 'mars' ? 0 : 7,
+        loserPipCount: 40,
+      },
+      false
+    );
+    if (i < script.length - 1) {
+      assert.equal(room.status, 'round_over');
+      room = startNextRoundInRoom(room);
+    }
+  }
+
+  assert.equal(room.status, 'match_over');
+  assert.deepEqual(room.scores, { white: 5, black: 4 });
+  assert.equal(room.roundNumber, 9);
+  assert.equal(room.seriesNumber, 1);
+  assert.deepEqual(room.marsCount, { white: 2, black: 1 });
+
+  const marsCounts = resolveSeriesMarsCounts(room);
+  const afterWin = recordMatchOutcome(profile, {
+    won: true,
+    wonByMars: marsCounts.white > 0,
+    marsWinsDelta: marsCounts.white,
+    marsLossesDelta: marsCounts.black,
+    roundsPlayedDelta: room.roundNumber,
+    mode: room.mode,
+    isOnline: true,
+  });
+
+  assert.equal(afterWin.rating, 1020);
+  assert.equal(afterWin.gamesPlayed, 1);
+  assert.equal(afterWin.wins, 1);
+  assert.equal(afterWin.losses, 0);
+  assert.equal(afterWin.stats.marsWins, 2);
+  assert.equal(afterWin.stats.marsLosses, 1);
+  assert.equal(afterWin.stats.roundsPlayed, 9);
+
+  const shortDisplay = resolveProfileDisplayStats(afterWin, 'short');
+  const allDisplay = resolveProfileDisplayStats(afterWin, 'all');
+  assert.equal(shortDisplay.gamesPlayed, 1);
+  assert.equal(shortDisplay.marsWins, 2);
+  assert.equal(shortDisplay.marsLosses, 1);
+  assert.equal(shortDisplay.roundsPlayed, 9);
+  assert.equal(allDisplay.gamesPlayed, 1);
+  assert.equal(allDisplay.marsWins, 2);
+  assert.equal(allDisplay.marsLosses, 1);
+  assert.equal(allDisplay.roundsPlayed, 9);
+
+  const key1 = buildMatchRatingReceiptKey('NRD-TEST', room.roundNumber, room.seriesNumber);
+  assert.equal(key1, 'NRD-TEST_9');
+
+  const rematch = startRematchInRoom(room);
+  assert.equal(rematch.roundNumber, 1);
+  assert.equal(rematch.seriesNumber, 2);
+  assert.deepEqual(rematch.marsCount, { white: 0, black: 0 });
+  const key2 = buildMatchRatingReceiptKey('NRD-TEST', 9, rematch.seriesNumber);
+  assert.equal(key2, 'NRD-TEST_s2_9');
+  assert.notEqual(key1, key2);
+});
+
+test('legacy rooms without marsCount fall back to lastRoundResult rank', () => {
+  assert.deepEqual(
+    resolveSeriesMarsCounts({
+      lastRoundResult: { winner: 'black', rank: 'mars' },
+    }),
+    { white: 0, black: 1 }
+  );
+  assert.deepEqual(
+    resolveSeriesMarsCounts({
+      lastRoundResult: { winner: 'white', rank: 'oin' },
+    }),
+    { white: 0, black: 0 }
+  );
+});
+
+test('bot matches do not change main rating, mars, or rounds via recordMatchOutcome', () => {
   const profile = createDefaultProfile();
   assert.equal(profile.rating, 1000);
   const afterBotWin = recordMatchOutcome(profile, {
     won: true,
-    wonByMars: false,
+    wonByMars: true,
+    marsWinsDelta: 2,
+    marsLossesDelta: 1,
+    roundsPlayedDelta: 9,
     mode: 'short',
     isOnline: false,
   });
   assert.equal(afterBotWin.rating, 1000);
   assert.equal(afterBotWin.gamesPlayed, 0);
   assert.equal(afterBotWin.wins, 0);
+  assert.equal(afterBotWin.stats.marsWins, 0);
+  assert.equal(afterBotWin.stats.marsLosses ?? 0, 0);
+  assert.equal(afterBotWin.stats.roundsPlayed ?? 0, 0);
 });
 
-test('resolveProfileDisplayStats supports all, short, and long tabs', () => {
+test('resolveProfileDisplayStats supports all, short, and long tabs without resetting aggregated totals', () => {
   const base = createDefaultProfile();
   base.gamesPlayed = 5;
   base.wins = 3;
   base.losses = 2;
   base.currentWinStreak = 2;
   base.bestWinStreak = 3;
+  base.stats.marsWins = 1;
   base.modeStats = {
-    short: { gamesPlayed: 4, wins: 3, losses: 1, currentWinStreak: 2, bestWinStreak: 3 },
-    long: { gamesPlayed: 1, wins: 0, losses: 1, currentWinStreak: 0, bestWinStreak: 0 },
+    short: {
+      gamesPlayed: 4,
+      wins: 3,
+      losses: 1,
+      marsWins: 2,
+      marsLosses: 1,
+      roundsPlayed: 15,
+      currentWinStreak: 2,
+      bestWinStreak: 3,
+    },
+    long: {
+      gamesPlayed: 1,
+      wins: 0,
+      losses: 1,
+      marsWins: 0,
+      marsLosses: 1,
+      roundsPlayed: 4,
+      currentWinStreak: 0,
+      bestWinStreak: 0,
+    },
   };
 
   assert.equal(resolveProfileDisplayStats(base, 'all').winRatePercent, 60);
+  assert.equal(resolveProfileDisplayStats(base, 'all').marsWins, 2);
+  assert.equal(resolveProfileDisplayStats(base, 'all').marsLosses, 2);
+  assert.equal(resolveProfileDisplayStats(base, 'all').roundsPlayed, 19);
   assert.equal(resolveProfileDisplayStats(base, 'short').winRatePercent, 75);
+  assert.equal(resolveProfileDisplayStats(base, 'short').roundsPlayed, 15);
   assert.equal(resolveProfileDisplayStats(base, 'long').winRatePercent, 0);
+  assert.equal(resolveProfileDisplayStats(base, 'long').marsLosses, 1);
+});
+
+test('firestore.rules allows marsWins, marsLosses, roundsPlayed, and seriesNumber match keys cleanly', () => {
+  const rules = fs.readFileSync('firestore.rules', 'utf8');
+  assert.match(rules, /'marsLosses'/);
+  assert.match(rules, /'roundsPlayed'/);
+  assert.match(rules, /function expectedSeriesMarsCount\(/);
+  assert.match(rules, /function expectedMatchRatingKey\(/);
+  assert.match(rules, /function existingStatsInt\(/);
+  assert.match(rules, /function isModeEntryUnchanged\(/);
 });

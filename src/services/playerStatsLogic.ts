@@ -120,6 +120,9 @@ export function createEmptyModeStats(): ModeWinLossStats {
     gamesPlayed: 0,
     wins: 0,
     losses: 0,
+    marsWins: 0,
+    marsLosses: 0,
+    roundsPlayed: 0,
     currentWinStreak: 0,
     bestWinStreak: 0,
   };
@@ -139,6 +142,9 @@ export function sanitizeModeStats(raw: unknown): ModeWinLossStats {
     gamesPlayed: clampCount(obj.gamesPlayed),
     wins: clampCount(obj.wins),
     losses: clampCount(obj.losses),
+    marsWins: clampCount(obj.marsWins),
+    marsLosses: clampCount(obj.marsLosses),
+    roundsPlayed: clampCount(obj.roundsPlayed),
     currentWinStreak: clampCount(obj.currentWinStreak),
     bestWinStreak: clampCount(obj.bestWinStreak),
   };
@@ -185,6 +191,9 @@ export interface OnlineMatchStatsComputationInput {
   modeStats: PlayerModeStats;
   mode: GameMode;
   won: boolean;
+  marsWinsDelta?: number;
+  marsLossesDelta?: number;
+  roundsPlayedDelta?: number;
 }
 
 export interface OnlineMatchStatsComputationOutput {
@@ -216,12 +225,23 @@ export function computeNextOnlineMatchStats(
   const nextStreak = input.won ? clampCount(input.currentWinStreak) + 1 : 0;
   const nextBestStreak = Math.max(clampCount(input.bestWinStreak), nextStreak);
 
+  const marsWonAdd = clampCount(input.marsWinsDelta ?? 0);
+  const marsLostAdd = clampCount(input.marsLossesDelta ?? 0);
+  const roundsAdd = clampCount(input.roundsPlayedDelta ?? 0);
+
+  const prevMarsWins = clampCount(input.stats.marsWins);
+  const prevMarsLosses = clampCount(input.stats.marsLosses);
+  const prevRoundsPlayed = clampCount(input.stats.roundsPlayed);
+
   const prevMode = sanitizeModeStats(input.modeStats[input.mode]);
   const nextModeStreak = input.won ? prevMode.currentWinStreak + 1 : 0;
   const updatedModeEntry: ModeWinLossStats = {
     gamesPlayed: prevMode.gamesPlayed + 1,
     wins: prevMode.wins + (input.won ? 1 : 0),
     losses: prevMode.losses + (input.won ? 0 : 1),
+    marsWins: clampCount(prevMode.marsWins) + marsWonAdd,
+    marsLosses: clampCount(prevMode.marsLosses) + marsLostAdd,
+    roundsPlayed: clampCount(prevMode.roundsPlayed) + roundsAdd,
     currentWinStreak: nextModeStreak,
     bestWinStreak: Math.max(prevMode.bestWinStreak, nextModeStreak),
   };
@@ -241,7 +261,9 @@ export function computeNextOnlineMatchStats(
     matchesPlayed: nextGamesPlayed,
     wins: nextWins,
     losses: nextLosses,
-    marsWins: clampCount(input.stats.marsWins),
+    marsWins: prevMarsWins + marsWonAdd,
+    marsLosses: prevMarsLosses + marsLostAdd,
+    roundsPlayed: prevRoundsPlayed + roundsAdd,
     currentStreak: nextStreak,
     bestStreak: nextBestStreak,
   };
@@ -263,6 +285,9 @@ export interface ProfileDisplayStats {
   gamesPlayed: number;
   wins: number;
   losses: number;
+  marsWins: number;
+  marsLosses: number;
+  roundsPlayed: number;
   currentWinStreak: number;
   bestWinStreak: number;
   winRatePercent: number;
@@ -275,11 +300,20 @@ export function resolveProfileDisplayStats(
   if (tab === 'short' || tab === 'long') {
     const modeEntry = sanitizeModeStats(profile.modeStats?.[tab]);
     return {
-      ...modeEntry,
+      gamesPlayed: modeEntry.gamesPlayed,
+      wins: modeEntry.wins,
+      losses: modeEntry.losses,
+      marsWins: clampCount(modeEntry.marsWins),
+      marsLosses: clampCount(modeEntry.marsLosses),
+      roundsPlayed: clampCount(modeEntry.roundsPlayed),
+      currentWinStreak: modeEntry.currentWinStreak,
+      bestWinStreak: modeEntry.bestWinStreak,
       winRatePercent: computeWinRatePercent(modeEntry.wins, modeEntry.gamesPlayed),
     };
   }
 
+  const shortMode = sanitizeModeStats(profile.modeStats?.short);
+  const longMode = sanitizeModeStats(profile.modeStats?.long);
   const gamesPlayed = clampCount(
     typeof profile.gamesPlayed === 'number'
       ? profile.gamesPlayed
@@ -292,6 +326,18 @@ export function resolveProfileDisplayStats(
     typeof profile.losses === 'number'
       ? profile.losses
       : profile.stats?.losses ?? 0
+  );
+  const marsWins = Math.max(
+    clampCount(profile.stats?.marsWins),
+    clampCount(shortMode.marsWins) + clampCount(longMode.marsWins)
+  );
+  const marsLosses = Math.max(
+    clampCount(profile.stats?.marsLosses),
+    clampCount(shortMode.marsLosses) + clampCount(longMode.marsLosses)
+  );
+  const roundsPlayed = Math.max(
+    clampCount(profile.stats?.roundsPlayed),
+    clampCount(shortMode.roundsPlayed) + clampCount(longMode.roundsPlayed)
   );
   const currentWinStreak = clampCount(
     typeof profile.currentWinStreak === 'number'
@@ -308,17 +354,58 @@ export function resolveProfileDisplayStats(
     gamesPlayed,
     wins,
     losses,
+    marsWins,
+    marsLosses,
+    roundsPlayed,
     currentWinStreak,
     bestWinStreak,
     winRatePercent: computeWinRatePercent(wins, gamesPlayed),
   };
 }
 
+export function normalizeSeriesNumber(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 1;
+  return Math.max(1, Math.min(1000, Math.floor(raw)));
+}
+
+export function sanitizeMarsCount(
+  raw: unknown
+): Record<'white' | 'black', number> {
+  if (!raw || typeof raw !== 'object') return { white: 0, black: 0 };
+  const obj = raw as Record<string, unknown>;
+  return {
+    white: Math.max(0, Math.min(100, Math.floor(typeof obj.white === 'number' && Number.isFinite(obj.white) ? obj.white : 0))),
+    black: Math.max(0, Math.min(100, Math.floor(typeof obj.black === 'number' && Number.isFinite(obj.black) ? obj.black : 0))),
+  };
+}
+
+export function resolveSeriesMarsCounts(room: {
+  marsCount?: { white?: unknown; black?: unknown } | null;
+  lastRoundResult?: { winner?: string; rank?: string } | null;
+}): Record<'white' | 'black', number> {
+  if (
+    room.marsCount &&
+    typeof room.marsCount === 'object' &&
+    (typeof room.marsCount.white === 'number' || typeof room.marsCount.black === 'number')
+  ) {
+    return sanitizeMarsCount(room.marsCount);
+  }
+  const white =
+    room.lastRoundResult?.winner === 'white' && room.lastRoundResult?.rank === 'mars' ? 1 : 0;
+  const black =
+    room.lastRoundResult?.winner === 'black' && room.lastRoundResult?.rank === 'mars' ? 1 : 0;
+  return { white, black };
+}
+
 export function buildMatchRatingReceiptKey(
   roomCode: string,
-  roundNumber: number
+  roundNumber: number,
+  seriesNumber: number = 1
 ): string {
   const cleanCode = roomCode.trim().toUpperCase();
   const safeRound = Math.max(1, Math.floor(Number.isFinite(roundNumber) ? roundNumber : 1));
-  return `${cleanCode}_${safeRound}`;
+  const safeSeries = normalizeSeriesNumber(seriesNumber);
+  return safeSeries > 1
+    ? `${cleanCode}_s${safeSeries}_${safeRound}`
+    : `${cleanCode}_${safeRound}`;
 }

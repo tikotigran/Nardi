@@ -28,6 +28,8 @@ export interface PlayerStats {
   wins: number;
   losses: number;
   marsWins: number;
+  marsLosses?: number;
+  roundsPlayed?: number;
   currentStreak: number;
   bestStreak: number;
 }
@@ -36,6 +38,9 @@ export interface ModeWinLossStats {
   gamesPlayed: number;
   wins: number;
   losses: number;
+  marsWins?: number;
+  marsLosses?: number;
+  roundsPlayed?: number;
   currentWinStreak: number;
   bestWinStreak: number;
 }
@@ -558,6 +563,8 @@ export interface RoomState {
   players: Record<Player, MatchPlayer>;
   scores: Record<Player, number>;
   roundNumber: number;
+  seriesNumber?: number;
+  marsCount?: Record<Player, number>;
   lastRoundResult: RoundResult | null;
   nextRoundStarter?: Player | null;
   boardState: GameState;

@@ -796,6 +796,9 @@ export async function pushTableRoundResolution(
       turnStartedAtMs: null,
       reserveBankMs: room.reserveBankMs ?? existing.reserveBankMs,
       status: nextStatus,
+      roundNumber: Math.max(1, Math.round(room.roundNumber)),
+      seriesNumber: Math.max(1, Math.round(room.seriesNumber ?? existing.seriesNumber ?? 1)),
+      marsCount: room.marsCount ?? existing.marsCount ?? { white: 0, black: 0 },
       scores: room.scores,
       lastRoundResult: room.lastRoundResult
         ? { ...room.lastRoundResult }
@@ -892,6 +895,9 @@ export async function claimTimeoutVictory(
     turnDeadline: null,
     turnStartedAtMs: null,
     status: 'match_over',
+    roundNumber: Math.max(1, Math.round(nextRoom.roundNumber)),
+    seriesNumber: Math.max(1, Math.round(nextRoom.seriesNumber ?? existing.seriesNumber ?? 1)),
+    marsCount: nextRoom.marsCount ?? existing.marsCount ?? { white: 0, black: 0 },
     scores: nextRoom.scores,
     lastRoundResult: nextRoom.lastRoundResult
       ? { ...nextRoom.lastRoundResult }
@@ -940,6 +946,8 @@ export async function pushTableNextRoundOrRematch(
       status: 'playing',
       scores: room.scores,
       roundNumber: room.roundNumber,
+      seriesNumber: Math.max(1, Math.round(room.seriesNumber ?? existing.seriesNumber ?? 1)),
+      marsCount: room.marsCount ?? { white: 0, black: 0 },
       lastRoundResult: null,
       nextRoundStarter: room.nextRoundStarter ?? null,
       boardState: room.boardState,

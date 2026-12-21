@@ -443,6 +443,48 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
               </span>
             </div>
           </div>
+
+          {/* Card 5: Mars Made / Conceded & Rounds */}
+          <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)]/95 p-4 sm:col-span-2">
+            <div className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+              Марсы и раунды
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-lg border border-[var(--color-accent-border)]/50 bg-[var(--color-surface-elevated)] px-2 py-2.5">
+                <div
+                  data-testid="profile-mars-wins"
+                  className="font-mono-tabular text-xl font-bold text-[var(--color-accent)]"
+                >
+                  {statsReady ? stats.marsWins : '—'}
+                </div>
+                <div className="mt-0.5 text-[10px] font-medium text-[var(--color-text-muted)]">
+                  Марсов сделано
+                </div>
+              </div>
+              <div className="rounded-lg border border-rose-500/25 bg-rose-950/25 px-2 py-2.5">
+                <div
+                  data-testid="profile-mars-losses"
+                  className="font-mono-tabular text-xl font-bold text-rose-400"
+                >
+                  {statsReady ? stats.marsLosses : '—'}
+                </div>
+                <div className="mt-0.5 text-[10px] font-medium text-rose-300/80">
+                  Марсов получено
+                </div>
+              </div>
+              <div className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-2 py-2.5">
+                <div
+                  data-testid="profile-rounds-played"
+                  className="font-mono-tabular text-xl font-bold text-[var(--color-text)]"
+                >
+                  {statsReady ? stats.roundsPlayed : '—'}
+                </div>
+                <div className="mt-0.5 text-[10px] font-medium text-[var(--color-text-muted)]">
+                  Раундов
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         {isModeEmpty && (
