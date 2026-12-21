@@ -120,6 +120,7 @@ import {
   closeOrDeleteFinishedFreeTable,
   closeStaleWaitingTable,
   createLobbyTable,
+  fetchTableDoc,
   findActiveTableForUser,
   getLobbyTransportKind,
   getSessionActorId,
@@ -153,6 +154,8 @@ import {
 import {
   DISCONNECT_WAIT_TIMEOUT_MS,
   REMATCH_OFFER_TIMEOUT_MS,
+  ReconnectCleanupCandidate,
+  classifyActiveRoomForReconnect,
   firestoreDocToRoomState,
   isRoomExpired,
   isRoomHostOnline,
@@ -1372,15 +1375,16 @@ export default function App() {
       void pushActiveTableHeartbeat(
         transportRef.current,
         code,
-        roomSnapshot
+        roomSnapshot,
+        room.localSide ?? 'white'
       ).catch(() => {});
     };
 
-    const intervalId = window.setInterval(sendActiveHeartbeat, 60_000);
+    const intervalId = window.setInterval(sendActiveHeartbeat, 45_000);
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [room.guestUid, room.hostUid, room.opponent, room.roomCode, room.status, screen]);
+  }, [room.guestUid, room.hostUid, room.localSide, room.opponent, room.roomCode, room.status, screen]);
 
   const updateLocalActiveMatchId = useCallback(
     (nextRoomCode: string | null) => {
@@ -1546,6 +1550,67 @@ export default function App() {
     reconnectCheckedForRef.current = checkKey;
 
     let cancelled = false;
+    const cleanupExpiredOrDead = async (candidate: ReconnectCleanupCandidate) => {
+      const targetCode = candidate.room.roomCode;
+      const snapshot = {
+        hostUid: candidate.room.hostUid,
+        guestUid: candidate.room.guestUid,
+        status: candidate.room.status,
+      };
+      try {
+        if (candidate.kind === 'expired_timeout' && candidate.losingSide) {
+          const settled = await claimTimeoutVictory(
+            lobbyTransport,
+            targetCode,
+            candidate.losingSide
+          );
+          if (settled && settled.status === 'match_over') {
+            if (lobbyTransport === 'firebase' && authUser) {
+              const res = await recordOnlineMatchOutcomeInFirestore(
+                currentActorId,
+                targetCode
+              );
+              if (res && !cancelled) {
+                const prevProfile = profileRef.current;
+                const nextProfile: PlayerProfile = {
+                  ...prevProfile,
+                  rating: res.rating,
+                  gamesPlayed: res.gamesPlayed,
+                  wins: res.wins,
+                  losses: res.losses,
+                  currentWinStreak: res.currentWinStreak,
+                  bestWinStreak: res.bestWinStreak,
+                  stats: res.stats,
+                  modeStats: res.modeStats,
+                  lastRatedRoomCode: targetCode,
+                  lastRatedMatchKey: res.matchKey,
+                  activeMatchId: null,
+                };
+                profileRef.current = nextProfile;
+                savePlayerProfile(nextProfile);
+                const tgUser = getTelegramUserContext();
+                if (tgUser) saveTelegramLocalProfile(tgUser.id, nextProfile);
+                setProfile(nextProfile);
+                setCloudProfileSynced(true);
+              }
+            }
+            return;
+          }
+        }
+        await abandonTable(lobbyTransport, targetCode, snapshot);
+      } catch (err) {
+        console.warn('[reconnect] Failed to auto-close expired/dead room:', {
+          roomCode: targetCode,
+          kind: candidate.kind,
+          reason: candidate.reason,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        if (candidate.kind === 'expired_timeout') {
+          await abandonTable(lobbyTransport, targetCode, snapshot).catch(() => {});
+        }
+      }
+    };
+
     void findActiveTableForUser(
       lobbyTransport,
       currentActorId,
@@ -1553,7 +1618,10 @@ export default function App() {
     )
       .then((res) => {
         if (cancelled) return;
-        if (res.staleActiveMatchId) {
+        for (const candidate of res.cleanupCandidates) {
+          void cleanupExpiredOrDead(candidate);
+        }
+        if (res.staleActiveMatchId || (!res.room && res.cleanupCandidates.length > 0)) {
           persistActiveMatchId(null);
         }
         if (!res.room) return;
@@ -3631,24 +3699,148 @@ export default function App() {
     setScreen('lobby');
   }, [clearScheduledTimers, detachOnlineRoom, persistActiveMatchId, resetDiceRollVisuals]);
 
+  const syncProfileAfterReconnectMatchEnd = useCallback(
+    async (
+      code: string,
+      targetRoomState: RoomState,
+      localSide: Player,
+      won: boolean
+    ) => {
+      if (lobbyTransport === 'firebase' && authUser) {
+        try {
+          const res = await recordOnlineMatchOutcomeInFirestore(
+            currentActorId,
+            code
+          );
+          if (res) {
+            const prevProfile = profileRef.current;
+            const nextProfile: PlayerProfile = {
+              ...prevProfile,
+              rating: res.rating,
+              gamesPlayed: res.gamesPlayed,
+              wins: res.wins,
+              losses: res.losses,
+              currentWinStreak: res.currentWinStreak,
+              bestWinStreak: res.bestWinStreak,
+              stats: res.stats,
+              modeStats: res.modeStats,
+              lastRatedRoomCode: code,
+              lastRatedMatchKey: res.matchKey,
+              activeMatchId: null,
+            };
+            profileRef.current = nextProfile;
+            savePlayerProfile(nextProfile);
+            const tgUser = getTelegramUserContext();
+            if (tgUser) saveTelegramLocalProfile(tgUser.id, nextProfile);
+            setProfile(nextProfile);
+            setCloudProfileSynced(true);
+          }
+        } catch (err) {
+          const isPermDenied = isPermissionDeniedError(err);
+          console.error('[reconnect] Failed to record match outcome:', err);
+          setOnlineError(
+            isPermDenied
+              ? 'Матч завершён, но нет прав Firestore для записи рейтинга (permission-denied). Опубликуйте firestore.rules.'
+              : 'Матч завершён, но не удалось обновить рейтинг в Firestore.'
+          );
+        }
+      } else {
+        const oppSide: Player = localSide === 'white' ? 'black' : 'white';
+        const marsCounts = resolveSeriesMarsCounts(targetRoomState);
+        const prevProfile = profileRef.current;
+        const nextProfile: PlayerProfile = {
+          ...recordMatchOutcome(prevProfile, {
+            won,
+            wonByMars: false,
+            marsWinsDelta: marsCounts[localSide],
+            marsLossesDelta: marsCounts[oppSide],
+            roundsPlayedDelta: Math.max(
+              1,
+              Math.round(targetRoomState.roundNumber || 1)
+            ),
+            mode: targetRoomState.mode,
+            isOnline: true,
+          }),
+          activeMatchId: null,
+        };
+        profileRef.current = nextProfile;
+        savePlayerProfile(nextProfile);
+        const tgUser = getTelegramUserContext();
+        if (tgUser) saveTelegramLocalProfile(tgUser.id, nextProfile);
+        setProfile(nextProfile);
+      }
+
+      persistActiveMatchId(null);
+      if (
+        typeof window !== 'undefined' &&
+        window.location.search.includes('room=')
+      ) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+      setReconnectCandidate(null);
+      setReconnectError(null);
+    },
+    [authUser, currentActorId, lobbyTransport, persistActiveMatchId]
+  );
+
   const handleReconnectToMatch = useCallback(async () => {
     if (!reconnectCandidate) return;
     setReconnectBusy(true);
     setReconnectError(null);
+    const code = reconnectCandidate.roomCode;
     try {
       preloadSkinAssets(activeSkinAssets);
-      const fresh = await findActiveTableForUser(
-        lobbyTransport,
-        currentActorId,
-        reconnectCandidate.roomCode
-      );
-      const targetDoc =
-        fresh.room &&
-        normalizeRoomCode(fresh.room.roomCode) ===
-          normalizeRoomCode(reconnectCandidate.roomCode)
-          ? fresh.room
-          : null;
+      const targetDoc = await fetchTableDoc(lobbyTransport, code);
       if (!targetDoc) {
+        persistActiveMatchId(null);
+        setReconnectCandidate(null);
+        setOnlineError('Матч уже завершён или недоступен.');
+        return;
+      }
+
+      const status = classifyActiveRoomForReconnect(
+        targetDoc,
+        currentActorId,
+        Date.now()
+      );
+      if (status.kind !== 'reconnectable') {
+        if (status.kind === 'expired_timeout') {
+          const settled = await claimTimeoutVictory(
+            lobbyTransport,
+            code,
+            status.losingSide
+          ).catch(() => null);
+          if (settled && settled.status === 'match_over') {
+            const roomState = firestoreDocToRoomState(settled, currentActorId);
+            const localSide: Player = roomState.localSide ?? 'white';
+            await syncProfileAfterReconnectMatchEnd(
+              code,
+              roomState,
+              localSide,
+              status.losingSide !== localSide
+            );
+            setOnlineError('Время ожидания матча истекло — игра завершена.');
+            return;
+          }
+        } else if (status.kind === 'dead_abandoned') {
+          await abandonTable(lobbyTransport, code, {
+            hostUid: targetDoc.hostUid,
+            guestUid: targetDoc.guestUid,
+            status: targetDoc.status,
+          }).catch(() => {});
+        } else if (targetDoc.status === 'match_over') {
+          const roomState = firestoreDocToRoomState(targetDoc, currentActorId);
+          const localSide: Player = roomState.localSide ?? 'white';
+          const winnerSide =
+            roomState.scores.white >= roomState.scores.black ? 'white' : 'black';
+          await syncProfileAfterReconnectMatchEnd(
+            code,
+            roomState,
+            localSide,
+            winnerSide === localSide
+          );
+          return;
+        }
         persistActiveMatchId(null);
         setReconnectCandidate(null);
         setOnlineError('Матч уже завершён или недоступен.');
@@ -3703,6 +3895,7 @@ export default function App() {
     persistActiveMatchId,
     reconnectCandidate,
     resetDiceRollVisuals,
+    syncProfileAfterReconnectMatchEnd,
   ]);
 
   const handleSurrenderReconnectMatch = useCallback(async () => {
@@ -3711,100 +3904,42 @@ export default function App() {
     setReconnectError(null);
     const code = reconnectCandidate.roomCode;
     try {
-      const fresh = await findActiveTableForUser(
-        lobbyTransport,
-        currentActorId,
-        code
-      );
-      const targetDoc =
-        fresh.room &&
-        normalizeRoomCode(fresh.room.roomCode) === normalizeRoomCode(code)
-          ? fresh.room
-          : null;
-
-      if (targetDoc) {
-        const currentRoomState = firestoreDocToRoomState(
-          targetDoc,
-          currentActorId
-        );
-        const localSide: Player = currentRoomState.localSide ?? 'white';
-        const forfeited = forfeitMatchByLeave(currentRoomState, localSide);
-        await pushTableRoundResolution(lobbyTransport, code, forfeited);
-
-        if (lobbyTransport === 'firebase' && authUser) {
-          try {
-            const res = await recordOnlineMatchOutcomeInFirestore(
-              currentActorId,
-              code
-            );
-            if (res) {
-              const prevProfile = profileRef.current;
-              const nextProfile: PlayerProfile = {
-                ...prevProfile,
-                rating: res.rating,
-                gamesPlayed: res.gamesPlayed,
-                wins: res.wins,
-                losses: res.losses,
-                currentWinStreak: res.currentWinStreak,
-                bestWinStreak: res.bestWinStreak,
-                stats: res.stats,
-                modeStats: res.modeStats,
-                lastRatedRoomCode: code,
-                lastRatedMatchKey: res.matchKey,
-                activeMatchId: null,
-              };
-              profileRef.current = nextProfile;
-              savePlayerProfile(nextProfile);
-              const tgUser = getTelegramUserContext();
-              if (tgUser) saveTelegramLocalProfile(tgUser.id, nextProfile);
-              setProfile(nextProfile);
-              setCloudProfileSynced(true);
-            }
-          } catch (err) {
-            const isPermDenied = isPermissionDeniedError(err);
-            console.error('[reconnect] Failed to record surrender outcome:', err);
-            setOnlineError(
-              isPermDenied
-                ? 'Сдача засчитана, но нет прав Firestore для записи рейтинга (permission-denied). Опубликуйте firestore.rules.'
-                : 'Сдача засчитана, но не удалось обновить рейтинг в Firestore.'
-            );
-          }
-        } else {
-          const oppSide: Player = localSide === 'white' ? 'black' : 'white';
-          const marsCounts = resolveSeriesMarsCounts(forfeited);
-          const prevProfile = profileRef.current;
-          const nextProfile: PlayerProfile = {
-            ...recordMatchOutcome(prevProfile, {
-              won: false,
-              wonByMars: false,
-              marsWinsDelta: marsCounts[localSide],
-              marsLossesDelta: marsCounts[oppSide],
-              roundsPlayedDelta: Math.max(1, Math.round(forfeited.roundNumber || 1)),
-              mode: forfeited.mode,
-              isOnline: true,
-            }),
-            activeMatchId: null,
-          };
-          profileRef.current = nextProfile;
-          savePlayerProfile(nextProfile);
-          const tgUser = getTelegramUserContext();
-          if (tgUser) saveTelegramLocalProfile(tgUser.id, nextProfile);
-          setProfile(nextProfile);
+      const targetDoc = await fetchTableDoc(lobbyTransport, code);
+      if (!targetDoc || targetDoc.status === 'abandoned' || targetDoc.status === 'cancelled') {
+        persistActiveMatchId(null);
+        if (
+          typeof window !== 'undefined' &&
+          window.location.search.includes('room=')
+        ) {
+          window.history.replaceState(null, '', window.location.pathname);
         }
+        setReconnectCandidate(null);
+        return;
       }
 
-      persistActiveMatchId(null);
-      if (
-        typeof window !== 'undefined' &&
-        window.location.search.includes('room=')
-      ) {
-        window.history.replaceState(null, '', window.location.pathname);
+      if (targetDoc.status === 'match_over') {
+        const roomState = firestoreDocToRoomState(targetDoc, currentActorId);
+        const localSide: Player = roomState.localSide ?? 'white';
+        const winnerSide =
+          roomState.scores.white >= roomState.scores.black ? 'white' : 'black';
+        await syncProfileAfterReconnectMatchEnd(
+          code,
+          roomState,
+          localSide,
+          winnerSide === localSide
+        );
+        return;
       }
-      setReconnectCandidate(null);
+
+      const currentRoomState = firestoreDocToRoomState(targetDoc, currentActorId);
+      const localSide: Player = currentRoomState.localSide ?? 'white';
+      const forfeited = forfeitMatchByLeave(currentRoomState, localSide);
+      await pushTableRoundResolution(lobbyTransport, code, forfeited);
+      await syncProfileAfterReconnectMatchEnd(code, forfeited, localSide, false);
     } catch (err) {
       setReconnectError(
         isPermissionDeniedError(err)
-          ? 'Недостаточно прав Firestore для завершения матча (permission-denied). Проверьте опубликованные firestore.rules или закройте/верните комнату через Админ-панель.'
+          ? 'Недостаточно прав Firestore для завершения матча (permission-denied). Опубликуйте обновлённые firestore.rules в Firebase Console (проект inardi-df7fc).'
           : err instanceof Error
           ? err.message
           : 'Не удалось завершить матч. Проверьте соединение и попробуйте снова.'
@@ -3813,12 +3948,144 @@ export default function App() {
       setReconnectBusy(false);
     }
   }, [
-    authUser,
     currentActorId,
     lobbyTransport,
     persistActiveMatchId,
     reconnectCandidate,
+    syncProfileAfterReconnectMatchEnd,
   ]);
+
+  const handleExpireReconnectMatch = useCallback(
+    async (retried = false) => {
+      if (!reconnectCandidate) return;
+      setReconnectBusy(true);
+      setReconnectError(null);
+      const code = reconnectCandidate.roomCode;
+      try {
+        const targetDoc = await fetchTableDoc(lobbyTransport, code);
+        if (
+          !targetDoc ||
+          targetDoc.status === 'abandoned' ||
+          targetDoc.status === 'cancelled'
+        ) {
+          persistActiveMatchId(null);
+          if (
+            typeof window !== 'undefined' &&
+            window.location.search.includes('room=')
+          ) {
+            window.history.replaceState(null, '', window.location.pathname);
+          }
+          setReconnectCandidate(null);
+          return;
+        }
+
+        if (targetDoc.status === 'match_over') {
+          const roomState = firestoreDocToRoomState(targetDoc, currentActorId);
+          const localSide: Player = roomState.localSide ?? 'white';
+          const winnerSide =
+            roomState.scores.white >= roomState.scores.black ? 'white' : 'black';
+          await syncProfileAfterReconnectMatchEnd(
+            code,
+            roomState,
+            localSide,
+            winnerSide === localSide
+          );
+          return;
+        }
+
+        const status = classifyActiveRoomForReconnect(
+          targetDoc,
+          currentActorId,
+          Date.now()
+        );
+        const currentRoomState = firestoreDocToRoomState(
+          targetDoc,
+          currentActorId
+        );
+        const localSide: Player = currentRoomState.localSide ?? 'white';
+
+        if (status.kind === 'dead_abandoned') {
+          await abandonTable(lobbyTransport, code, {
+            hostUid: targetDoc.hostUid,
+            guestUid: targetDoc.guestUid,
+            status: targetDoc.status,
+          });
+          persistActiveMatchId(null);
+          setReconnectCandidate(null);
+          return;
+        }
+
+        if (status.kind === 'expired_timeout') {
+          const settled = await claimTimeoutVictory(
+            lobbyTransport,
+            code,
+            status.losingSide
+          );
+          const finalState = settled
+            ? firestoreDocToRoomState(settled, currentActorId)
+            : currentRoomState;
+          await syncProfileAfterReconnectMatchEnd(
+            code,
+            finalState,
+            localSide,
+            status.losingSide !== localSide
+          );
+          return;
+        }
+
+        // Countdown ended with no explicit expired_timeout (e.g. fallback timer): forfeit cleanly with no refund.
+        const forfeited = forfeitMatchByLeave(currentRoomState, localSide);
+        await pushTableRoundResolution(lobbyTransport, code, forfeited);
+        await syncProfileAfterReconnectMatchEnd(code, forfeited, localSide, false);
+      } catch (err) {
+        if (isPermissionDeniedError(err) && !retried) {
+          // Handle small client/server clock skew on request.time >= disconnectedAt + 180000
+          window.setTimeout(() => {
+            void handleExpireReconnectMatch(true);
+          }, 3000);
+          return;
+        }
+        setReconnectError(
+          isPermissionDeniedError(err)
+            ? 'Недостаточно прав Firestore для авто-завершения матча (permission-denied). Опубликуйте обновлённые firestore.rules в Firebase Console (проект inardi-df7fc).'
+            : err instanceof Error
+            ? err.message
+            : 'Не удалось автоматически завершить матч по истечении времени.'
+        );
+      } finally {
+        setReconnectBusy(false);
+      }
+    },
+    [
+      currentActorId,
+      lobbyTransport,
+      persistActiveMatchId,
+      reconnectCandidate,
+      syncProfileAfterReconnectMatchEnd,
+    ]
+  );
+
+  const handleForceLeaveStuckMatch = useCallback(() => {
+    clearScheduledTimers();
+    aiRunningTurnRef.current = null;
+    lastOpeningRollKeyRef.current = null;
+    lastDiceRollKeyRef.current = null;
+    resetDiceRollVisuals();
+    setSelectedSource(null);
+    persistActiveMatchId(null);
+    detachOnlineRoom();
+    if (
+      typeof window !== 'undefined' &&
+      window.location.search.includes('room=')
+    ) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+    setReconnectCandidate(null);
+    setReconnectError(null);
+    setOnlineError(null);
+    setMatchRatingFeedback(null);
+    setScreen('lobby');
+  }, [clearScheduledTimers, detachOnlineRoom, persistActiveMatchId, resetDiceRollVisuals]);
 
   const handleNextRound = useCallback(() => {
     clearScheduledTimers();
@@ -3915,7 +4182,7 @@ export default function App() {
         }
         setOnlineError(
           isPermissionDeniedError(err)
-            ? 'Недостаточно прав Firestore для завершения матча (permission-denied). Проверьте опубликованные firestore.rules или закройте/верните комнату через Админ-панель.'
+            ? 'Недостаточно прав Firestore для завершения матча (permission-denied). Опубликуйте обновлённые firestore.rules в Firebase Console (проект inardi-df7fc).'
             : err instanceof Error
             ? err.message
             : 'Не удалось отправить сдачу. Проверьте соединение и попробуйте снова.'
@@ -4655,6 +4922,23 @@ export default function App() {
 
           {/* Right Main Zone: Adaptive Board + Status Row + Compact Action Bar */}
           <div className="relative flex-1 min-w-0 min-h-0 flex flex-col justify-between items-center gap-1 md:gap-2">
+            {onlineError && (
+              <div
+                className="w-full max-w-[820px] shrink-0 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#562925] bg-[#2a1513] px-3 py-2 text-xs text-[#f3cbc6] shadow-md"
+                data-testid="playing-online-error"
+              >
+                <span className="flex-1 min-w-[180px]">{onlineError}</span>
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleForceLeaveStuckMatch}
+                    className="px-2.5 py-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-[var(--color-text)] font-semibold whitespace-nowrap cursor-pointer"
+                  >
+                    Выйти в лобби
+                  </button>
+                </div>
+              </div>
+            )}
             <BackgammonBoard
               state={gameState}
               viewerSide={room.localSide ?? 'white'}
@@ -4863,19 +5147,34 @@ export default function App() {
       {reconnectCandidate &&
         screen === 'lobby' &&
         !showSplash &&
-        !showRegistrationGate && (
-          <ReconnectMatchModal
-            room={firestoreDocToRoomState(reconnectCandidate, currentActorId)}
-            busy={reconnectBusy}
-            error={reconnectError}
-            onReconnect={() => {
-              void handleReconnectToMatch();
-            }}
-            onSurrender={() => {
-              void handleSurrenderReconnectMatch();
-            }}
-          />
-        )}
+        !showRegistrationGate && (() => {
+          const rcStatus = classifyActiveRoomForReconnect(
+            reconnectCandidate,
+            currentActorId
+          );
+          return (
+            <ReconnectMatchModal
+              room={firestoreDocToRoomState(reconnectCandidate, currentActorId)}
+              busy={reconnectBusy}
+              error={reconnectError}
+              deadlineMs={
+                rcStatus.kind === 'reconnectable' ? rcStatus.deadlineMs : null
+              }
+              timedSide={
+                rcStatus.kind === 'reconnectable' ? rcStatus.timedSide : undefined
+              }
+              onReconnect={() => {
+                void handleReconnectToMatch();
+              }}
+              onSurrender={() => {
+                void handleSurrenderReconnectMatch();
+              }}
+              onExpired={() => {
+                void handleExpireReconnectMatch();
+              }}
+            />
+          );
+        })()}
       <SplashScreen visible={showSplash} />
     </div>
   );

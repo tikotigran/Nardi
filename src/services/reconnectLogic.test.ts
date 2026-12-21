@@ -7,9 +7,11 @@ import { forfeitMatchByLeave, timeoutCurrentMatch } from './matchService';
 import {
   DISCONNECT_WAIT_TIMEOUT_MS,
   FirestoreRoomDoc,
+  RECONNECT_GRACE_PERIOD_MS,
   REMATCH_OFFER_TIMEOUT_MS,
   buildNewOnlineRoomPayload,
   buildReopenedWaitingRoomPatch,
+  classifyActiveRoomForReconnect,
   firestoreDocToRoomState,
   isRoomReconnectable,
   pickMostRecentActiveRoom,
@@ -94,6 +96,7 @@ test('isRoomReconnectable rejects waiting, finished, abandoned, non-participant,
     lastMoveAt: staleTs,
     updatedAt: staleTs,
     hostLastSeenMs: staleTs,
+    playerLastSeenMs: undefined,
     lastHeartbeatAtMs: staleTs,
     expiresAtMs: undefined,
     createdAtMs: staleTs,
@@ -126,6 +129,7 @@ test('pickMostRecentActiveRoom chooses the most recently active valid room', () 
     lastMoveAt: olderTs,
     updatedAt: olderTs,
     hostLastSeenMs: olderTs,
+    playerLastSeenMs: undefined,
     lastHeartbeatAtMs: olderTs,
     expiresAtMs: undefined,
     createdAtMs: olderTs,
@@ -135,6 +139,7 @@ test('pickMostRecentActiveRoom chooses the most recently active valid room', () 
     lastMoveAt: newerTs,
     updatedAt: newerTs,
     hostLastSeenMs: newerTs,
+    playerLastSeenMs: undefined,
     lastHeartbeatAtMs: newerTs,
     expiresAtMs: undefined,
     createdAtMs: newerTs,
@@ -268,3 +273,148 @@ test('timeoutCurrentMatch finishes both playing and round_over rooms with winRea
   assert.equal(timedOut.lastRoundResult?.winner, 'white');
   assert.equal(timedOut.rematchOffer ?? null, null);
 });
+
+test('firestore.rules supports disconnect timeout and keeps settlement lookups within Firestore limit', () => {
+  const rulesPath = path.resolve(process.cwd(), 'firestore.rules');
+  const rules = fs.readFileSync(rulesPath, 'utf8');
+
+  assert.match(rules, /function isRoomDisconnectedTimedOut\(stallingSide\)/);
+  assert.match(rules, /'disconnectedAt' in existing\(\)/);
+  assert.match(rules, /existing\(\)\.disconnectedAt\[stallingSide\] \+ 180000/);
+  assert.match(rules, /return isRoomDisconnectedTimedOut\(stallingSide\)/);
+
+  const txCreateBlock = rules.match(
+    /incoming\(\)\.type in \['win', 'rake', 'loss'\][\s\S]{0,200};/
+  )?.[0];
+  assert.ok(txCreateBlock, 'settlement tx allow create rule must exist');
+  assert.doesNotMatch(txCreateBlock, /isValidWalletTxEnvelope/);
+  assert.match(txCreateBlock, /isValidWalletTxRoomSettlement\(userId, txId\)/);
+
+  const settlementFn = rules.match(
+    /function isValidWalletTxRoomSettlement\(userId, txId\) \{[\s\S]*?\n    \}/
+  )?.[0];
+  assert.ok(settlementFn, 'isValidWalletTxRoomSettlement must exist');
+  const settlementLookups =
+    settlementFn.match(/\b(?:get|getAfter|exists|existsAfter)\(/g) ?? [];
+  assert.equal(settlementLookups.length, 2);
+
+  const ledgerFn = rules.match(
+    /function isValidPlatformLedgerCreate\(entryId\) \{[\s\S]*?\n    \}/
+  )?.[0];
+  assert.ok(ledgerFn, 'isValidPlatformLedgerCreate must exist');
+  const ledgerLookups =
+    ledgerFn.match(/\b(?:get|getAfter|exists|existsAfter)\(/g) ?? [];
+  assert.equal(ledgerLookups.length, 1);
+});
+
+test('game UI and ReconnectMatchModal keep only two buttons and no admin refund or lobby-bypass button', () => {
+  const modalPath = path.resolve(
+    process.cwd(),
+    'src/components/ReconnectMatchModal.tsx'
+  );
+  const modalSrc = fs.readFileSync(modalPath, 'utf8');
+  assert.doesNotMatch(
+    modalSrc,
+    /onAdminForceClose|canAdminForceClose|вернуть ставки|Админ|onDismiss|Выйти в лобби/i
+  );
+  assert.match(modalSrc, /Вернуться в игру/);
+  assert.match(modalSrc, /Выйти \/ Сдаться/);
+  assert.match(modalSrc, /reconnect-countdown/);
+  assert.match(modalSrc, /onExpired/);
+  assert.equal((modalSrc.match(/<button\b/g) ?? []).length, 2);
+
+  const appPath = path.resolve(process.cwd(), 'src/App.tsx');
+  const appSrc = fs.readFileSync(appPath, 'utf8');
+  assert.doesNotMatch(appSrc, /adminForceCloseRoom|handleAdminForceCloseStuckMatch|Закрыть и вернуть ставки/);
+});
+
+test('classifyActiveRoomForReconnect handles countdown, single-side timeout, both offline, stale activity, and TTL expiry', () => {
+  const now = Date.now();
+  const grace = RECONNECT_GRACE_PERIOD_MS;
+
+  const localDiscActive = makeActiveOnlineRoom({
+    lastMoveAt: now - 30_000,
+    updatedAt: now - 10_000,
+    disconnectedAt: { white: now - 60_000, black: null },
+    playerLastSeenMs: { white: now - 60_000, black: now - 5_000 },
+  });
+  const s1 = classifyActiveRoomForReconnect(localDiscActive, 'host_1', now, grace);
+  assert.equal(s1.kind, 'reconnectable');
+  if (s1.kind === 'reconnectable') {
+    assert.equal(s1.timedSide, 'white');
+    assert.equal(s1.deadlineMs, now - 60_000 + grace);
+    assert.equal(s1.remainingMs, grace - 60_000);
+  }
+
+  const localDiscExpired = makeActiveOnlineRoom({
+    lastMoveAt: now - 10_000,
+    updatedAt: now - 5_000,
+    disconnectedAt: { white: now - grace - 5_000, black: null },
+    playerLastSeenMs: { white: now - grace - 5_000, black: now - 5_000 },
+  });
+  const s2 = classifyActiveRoomForReconnect(localDiscExpired, 'host_1', now, grace);
+  assert.deepEqual(s2, {
+    kind: 'expired_timeout',
+    losingSide: 'white',
+    reason: 'local_disconnected',
+  });
+
+  const oppDiscExpired = makeActiveOnlineRoom({
+    lastMoveAt: now - 10_000,
+    updatedAt: now - 5_000,
+    disconnectedAt: { white: null, black: now - grace - 1_000 },
+    playerLastSeenMs: { white: now - 5_000, black: now - grace - 1_000 },
+  });
+  const s3 = classifyActiveRoomForReconnect(oppDiscExpired, 'host_1', now, grace);
+  assert.deepEqual(s3, {
+    kind: 'expired_timeout',
+    losingSide: 'black',
+    reason: 'opponent_disconnected',
+  });
+
+  const bothOffline = makeActiveOnlineRoom({
+    lastMoveAt: now - 5_000,
+    updatedAt: now - 5_000,
+    playerLastSeenMs: { white: now - grace - 10_000, black: now - grace - 10_000 },
+  });
+  const s4 = classifyActiveRoomForReconnect(bothOffline, 'host_1', now, grace);
+  assert.deepEqual(s4, { kind: 'dead_abandoned', reason: 'both_offline' });
+
+  const staleActivity = makeActiveOnlineRoom({
+    lastMoveAt: now - grace - 10_000,
+    updatedAt: now - grace - 10_000,
+    hostLastSeenMs: now - grace - 10_000,
+    playerLastSeenMs: undefined,
+    lastHeartbeatAtMs: now - grace - 10_000,
+    createdAtMs: now - grace - 10_000,
+    expiresAtMs: undefined,
+  });
+  const s5 = classifyActiveRoomForReconnect(staleActivity, 'host_1', now, grace);
+  assert.deepEqual(s5, { kind: 'dead_abandoned', reason: 'stale_activity' });
+
+  const ttlExpired = makeActiveOnlineRoom({
+    lastMoveAt: now,
+    updatedAt: now,
+    expiresAtMs: now - 1_000,
+  });
+  const s6 = classifyActiveRoomForReconnect(ttlExpired, 'host_1', now, grace);
+  assert.deepEqual(s6, { kind: 'dead_abandoned', reason: 'expired_ttl' });
+});
+
+test('firestore.rules validates playerLastSeenMs and guards paid room abandonment', () => {
+  const rulesPath = path.resolve(process.cwd(), 'firestore.rules');
+  const rules = fs.readFileSync(rulesPath, 'utf8');
+
+  assert.match(rules, /function isRoomInactiveExpired\(\)/);
+  assert.match(
+    rules,
+    /!incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasAny\(\['playerLastSeenMs'\]\)/
+  );
+  assert.match(rules, /\|\| incoming\(\)\.playerLastSeenMs is map/);
+  assert.match(
+    rules,
+    /!\(incoming\(\)\.status in \['abandoned', 'cancelled'\]\)\s*\|\|\s*existing\(\)\.status == 'waiting'\s*\|\|\s*isRoomInactiveExpired\(\)/
+  );
+});
+
+

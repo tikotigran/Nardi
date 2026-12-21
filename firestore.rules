@@ -1600,15 +1600,18 @@ service cloud.firestore {
 
     function isValidWalletTxRoomSettlement(userId, txId) {
       let roomCode = incoming().roomCode;
-      let roomBefore = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
       let roomAfter = getAfter(/databases/$(database)/documents/rooms/$(roomCode)).data;
       let walletAfter = getAfter(/databases/$(database)/documents/wallets/$(userId)).data;
-      return roomCode is string
+      return isSignedIn()
+        && isValidId(userId)
+        && isValidId(txId)
+        && isValidWalletTxDoc(incoming(), userId, txId)
+        && incoming().createdAt == request.time
+        && walletAfter.updatedAt == request.time
+        && roomCode is string
         && isValidRoomCode(roomCode)
-        && (isActorOwner(roomBefore.hostUid) || isActorOwner(roomBefore.guestUid))
-        && (userId == roomBefore.hostUid || userId == roomBefore.guestUid)
-        && roomBefore.status in ['playing', 'round_over']
-        && roomBefore.payoutSettled == false
+        && (isActorOwner(roomAfter.hostUid) || isActorOwner(roomAfter.guestUid))
+        && (userId == roomAfter.hostUid || userId == roomAfter.guestUid)
         && roomAfter.status == 'match_over'
         && roomAfter.payoutSettled == true
         && roomAfter.stake is int && roomAfter.stake > 0
@@ -1940,15 +1943,49 @@ service cloud.firestore {
         && incoming().rakeAmount == 0;
     }
 
+    function isRoomInactiveExpired() {
+      return (
+        'expiresAt' in existing()
+        && existing().expiresAt is timestamp
+        && request.time >= existing().expiresAt
+      ) || (
+        'lastHeartbeatAtMs' in existing()
+        && existing().lastHeartbeatAtMs is int
+        && existing().lastHeartbeatAtMs > 0
+        && request.time.toMillis() >= existing().lastHeartbeatAtMs + 180000
+      ) || (
+        'updatedAt' in existing()
+        && existing().updatedAt is timestamp
+        && request.time.toMillis() >= existing().updatedAt.toMillis() + 180000
+      );
+    }
+
+    function isRoomDisconnectedTimedOut(stallingSide) {
+      return 'disconnectedAt' in existing()
+        && existing().disconnectedAt is map
+        && stallingSide in existing().disconnectedAt
+        && existing().disconnectedAt[stallingSide] is int
+        && existing().disconnectedAt[stallingSide] > 0
+        && request.time.toMillis() >= existing().disconnectedAt[stallingSide] + 180000;
+    }
+
     function isRoomClockTimedOut(winnerUid) {
       let stallingSide = winnerUid == existing().hostUid
-        ? (existing().hostSide == 'white' ? 'black' : 'white')
-        : existing().hostSide;
-      return existing().turnStartedAt is timestamp
-        && existing().reserveBankMs is map
-        && existing().reserveBankMs[stallingSide] is int
-        && existing().reserveBankMs[stallingSide] >= 0
-        && request.time > existing().turnStartedAt + duration.value(existing().turnDurationSec * 1000 + existing().reserveBankMs[stallingSide], 'ms');
+        ? (('hostSide' in existing() && existing().hostSide == 'black') ? 'white' : 'black')
+        : (('hostSide' in existing() && existing().hostSide == 'black') ? 'black' : 'white');
+      return isRoomDisconnectedTimedOut(stallingSide)
+        || (
+          'turnStartedAt' in existing()
+          && existing().turnStartedAt is timestamp
+          && 'reserveBankMs' in existing()
+          && existing().reserveBankMs is map
+          && stallingSide in existing().reserveBankMs
+          && existing().reserveBankMs[stallingSide] is int
+          && existing().reserveBankMs[stallingSide] >= 0
+          && 'turnDurationSec' in existing()
+          && existing().turnDurationSec is int
+          && request.time > existing().turnStartedAt + duration.value(existing().turnDurationSec * 1000 + existing().reserveBankMs[stallingSide], 'ms')
+        );
     }
 
     function isValidPaidMatchSettlementRoomUpdate(roomCode) {
@@ -2527,7 +2564,6 @@ service cloud.firestore {
           && isValidWalletTxStakeLockCreate(userId, txId);
         allow create: if isSignedIn()
           && incoming().type in ['win', 'rake', 'loss']
-          && isValidWalletTxEnvelope(userId, txId)
           && isValidWalletTxRoomSettlement(userId, txId);
         allow create: if isSignedIn()
           && incoming().type == 'stake_refund'
@@ -2647,18 +2683,23 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    match /platformLedger/{entryId} {
-      allow get: if isAdmin() && isValidRoomCode(entryId);
-      allow list: if isAdmin();
-      allow create: if isSignedIn()
+    function isValidPlatformLedgerCreate(entryId) {
+      let roomAfter = getAfter(/databases/$(database)/documents/rooms/$(entryId)).data;
+      return isSignedIn()
         && isValidRoomCode(entryId)
         && isValidPlatformLedgerEntry(incoming(), entryId)
         && incoming().createdAt == request.time
         && (isActorOwner(incoming().hostUid) || isActorOwner(incoming().guestUid))
-        && getAfter(/databases/$(database)/documents/rooms/$(entryId)).data.status == 'match_over'
-        && getAfter(/databases/$(database)/documents/rooms/$(entryId)).data.payoutSettled == true
-        && getAfter(/databases/$(database)/documents/rooms/$(entryId)).data.rakeAmount == incoming().rakeAmount
-        && getAfter(/databases/$(database)/documents/rooms/$(entryId)).data.pot == incoming().pot;
+        && roomAfter.status == 'match_over'
+        && roomAfter.payoutSettled == true
+        && roomAfter.rakeAmount == incoming().rakeAmount
+        && roomAfter.pot == incoming().pot;
+    }
+
+    match /platformLedger/{entryId} {
+      allow get: if isAdmin() && isValidRoomCode(entryId);
+      allow list: if isAdmin();
+      allow create: if isValidPlatformLedgerCreate(entryId);
       allow update, delete: if false;
     }
 
@@ -2725,6 +2766,12 @@ service cloud.firestore {
               || incoming().disconnectedAt is map
             )
             && (
+              !incoming().diff(existing()).affectedKeys().hasAny(['playerLastSeenMs'])
+              || !('playerLastSeenMs' in incoming())
+              || incoming().playerLastSeenMs == null
+              || incoming().playerLastSeenMs is map
+            )
+            && (
               !incoming().diff(existing()).affectedKeys().hasAny(['rematchOffer'])
               || !('rematchOffer' in incoming())
               || incoming().rematchOffer == null
@@ -2765,6 +2812,13 @@ service cloud.firestore {
                 (isActorOwner(existing().hostUid) || (existing().guestUid != null && isActorOwner(existing().guestUid)))
                 && incoming().pot == existing().pot
                 && (!('stake' in existing()) || existing().stake == 0 || incoming().status != 'match_over')
+                && (
+                  !('stake' in existing())
+                  || existing().stake == 0
+                  || !(incoming().status in ['abandoned', 'cancelled'])
+                  || existing().status == 'waiting'
+                  || isRoomInactiveExpired()
+                )
               )
             )
           )

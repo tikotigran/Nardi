@@ -23,23 +23,25 @@ import {
   LocalRoomStateSnapshot,
   OnlineMovePushResult,
   REMATCH_OFFER_TIMEOUT_MS,
+  ReconnectCleanupCandidate,
   WAITING_ROOM_TTL_MS,
   abandonOnlineRoom,
   buildNewOnlineRoomPayload,
   buildReopenedWaitingRoomPatch,
   buildSanitizedPlayer,
   claimOnlineTimeoutVictory,
+  classifyActiveRoomForReconnect,
   clearOnlinePlayerDisconnected,
   closeOrDeleteFinishedFreeOnlineRoom,
   closeStaleWaitingRoom,
   createOnlineRoom,
   deleteWaitingOnlineRoom,
+  fetchOnlineRoomDoc,
   findActiveOnlineRoomForUser,
   firestoreDocToRoomState,
   getOppositeSide,
   isRoomExpired,
   isRoomHostOnline,
-  isRoomReconnectable,
   isRoomStale,
   joinOnlineRoomByCode,
   listOpenOnlineRooms,
@@ -1064,10 +1066,11 @@ export async function pushWaitingTableHeartbeat(
 export async function pushActiveTableHeartbeat(
   transport: LobbyTransportKind,
   tableId: string,
-  localRoomState?: LocalRoomStateSnapshot
+  localRoomState?: LocalRoomStateSnapshot,
+  side?: Player
 ): Promise<void> {
   if (transport === 'firebase') {
-    return pushActiveOnlineRoomHeartbeat(tableId, localRoomState);
+    return pushActiveOnlineRoomHeartbeat(tableId, localRoomState, side);
   }
   const current = readLocalTableMap();
   const existing = current[tableId];
@@ -1079,6 +1082,15 @@ export async function pushActiveTableHeartbeat(
     ...current,
     [tableId]: {
       ...existing,
+      ...(side === 'white' || side === 'black'
+        ? {
+            playerLastSeenMs: {
+              white: existing.playerLastSeenMs?.white ?? null,
+              black: existing.playerLastSeenMs?.black ?? null,
+              [side]: nowMs,
+            },
+          }
+        : {}),
       lastHeartbeatAtMs: nowMs,
       expiresAtMs: nowMs + ACTIVE_ROOM_TTL_MS,
       updatedAtMs: nowMs,
@@ -1137,6 +1149,17 @@ export async function closeStaleWaitingTable(
   writeLocalTableMap(nextMap);
 }
 
+export async function fetchTableDoc(
+  transport: LobbyTransportKind,
+  tableId: string
+): Promise<OnlineTableDoc | null> {
+  if (transport === 'firebase') {
+    return fetchOnlineRoomDoc(tableId);
+  }
+  const map = readLocalTableMap();
+  return map[tableId] ?? null;
+}
+
 export async function findActiveTableForUser(
   transport: LobbyTransportKind,
   actorId: string,
@@ -1144,27 +1167,61 @@ export async function findActiveTableForUser(
 ): Promise<{
   room: OnlineTableDoc | null;
   staleActiveMatchId: boolean;
+  cleanupCandidates: ReconnectCleanupCandidate[];
 }> {
   if (transport === 'firebase') {
     return findActiveOnlineRoomForUser(actorId, profileActiveMatchId);
   }
   const cleanUid = (actorId || '').trim();
   if (!cleanUid) {
-    return { room: null, staleActiveMatchId: false };
+    return { room: null, staleActiveMatchId: false, cleanupCandidates: [] };
   }
   const map = readLocalTableMap();
   const nowMs = Date.now();
   const hint = (profileActiveMatchId || '').trim().toUpperCase();
-  if (hint) {
+  const seen = new Set<string>();
+  const reconnectable: OnlineTableDoc[] = [];
+  const cleanupCandidates: ReconnectCleanupCandidate[] = [];
+
+  const classify = (docData: OnlineTableDoc) => {
+    const key = docData.roomCode.toUpperCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    const status = classifyActiveRoomForReconnect(docData, cleanUid, nowMs);
+    if (status.kind === 'reconnectable') {
+      reconnectable.push(docData);
+    } else if (status.kind === 'expired_timeout') {
+      cleanupCandidates.push({
+        room: docData,
+        kind: 'expired_timeout',
+        losingSide: status.losingSide,
+        reason: status.reason,
+      });
+    } else if (status.kind === 'dead_abandoned') {
+      cleanupCandidates.push({
+        room: docData,
+        kind: 'dead_abandoned',
+        reason: status.reason,
+      });
+    }
+  };
+
+  if (hint && map[hint]) {
     const hinted = map[hint];
-    if (hinted && isRoomReconnectable(hinted, cleanUid, nowMs)) {
-      return { room: hinted, staleActiveMatchId: false };
+    const hintStatus = classifyActiveRoomForReconnect(hinted, cleanUid, nowMs);
+    classify(hinted);
+    if (hintStatus.kind === 'reconnectable') {
+      return { room: hinted, staleActiveMatchId: false, cleanupCandidates };
     }
   }
-  const best = pickMostRecentActiveRoom(Object.values(map), cleanUid, nowMs);
+  for (const docData of Object.values(map)) {
+    classify(docData);
+  }
+  const best = pickMostRecentActiveRoom(reconnectable, cleanUid, nowMs);
   return {
     room: best,
     staleActiveMatchId: Boolean(hint) && !best,
+    cleanupCandidates,
   };
 }
 
@@ -1211,6 +1268,7 @@ export async function clearPlayerDisconnected(
   if (!existing || (existing.status !== 'playing' && existing.status !== 'round_over')) {
     return;
   }
+  const nowMs = Date.now();
   writeLocalTableMap({
     ...current,
     [tableId]: {
@@ -1220,7 +1278,14 @@ export async function clearPlayerDisconnected(
         black: existing.disconnectedAt?.black ?? null,
         [side]: null,
       },
-      updatedAtMs: Date.now(),
+      playerLastSeenMs: {
+        white: existing.playerLastSeenMs?.white ?? null,
+        black: existing.playerLastSeenMs?.black ?? null,
+        [side]: nowMs,
+      },
+      lastHeartbeatAtMs: nowMs,
+      expiresAtMs: nowMs + ACTIVE_ROOM_TTL_MS,
+      updatedAtMs: nowMs,
     },
   });
 }

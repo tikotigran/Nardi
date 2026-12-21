@@ -1,5 +1,5 @@
-import React from 'react';
-import { Coins, Flag, RotateCcw, WifiOff } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Clock, Coins, Flag, RotateCcw, WifiOff } from 'lucide-react';
 import { Player, RoomState } from '../game/types';
 import { formatCoins } from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
@@ -8,17 +8,55 @@ interface ReconnectMatchModalProps {
   room: RoomState;
   busy?: boolean;
   error?: string | null;
+  deadlineMs?: number | null;
+  timedSide?: Player;
   onReconnect: () => void;
   onSurrender: () => void;
+  onExpired?: () => void;
+}
+
+function formatCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export const ReconnectMatchModal: React.FC<ReconnectMatchModalProps> = ({
   room,
   busy = false,
   error = null,
+  deadlineMs = null,
+  timedSide,
   onReconnect,
   onSurrender,
+  onExpired,
 }) => {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const expiredKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setNowMs(Date.now());
+    if (!deadlineMs || deadlineMs <= 0) return;
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 500);
+    return () => {
+      window.clearInterval(id);
+    };
+  }, [deadlineMs, room.roomCode]);
+
+  const remainingMs =
+    deadlineMs && deadlineMs > 0 ? Math.max(0, deadlineMs - nowMs) : null;
+
+  useEffect(() => {
+    if (remainingMs === null || remainingMs > 0 || !onExpired) return;
+    const key = `${room.roomCode ?? room.roomId}:${deadlineMs}`;
+    if (expiredKeyRef.current === key) return;
+    expiredKeyRef.current = key;
+    onExpired();
+  }, [deadlineMs, onExpired, remainingMs, room.roomCode, room.roomId]);
+
   const localSide: Player = room.localSide ?? 'white';
   const oppSide: Player = localSide === 'white' ? 'black' : 'white';
   const opponent = room.players[oppSide];
@@ -28,6 +66,8 @@ export const ReconnectMatchModal: React.FC<ReconnectMatchModalProps> = ({
     room.targetScore === 1
       ? 'До 1 победы'
       : `До ${room.targetScore} (${room.scoringMode === 'wins' ? 'побед' : 'очков'})`;
+  const isUrgent = remainingMs !== null && remainingMs <= 30_000;
+  const isLocalTimer = !timedSide || timedSide === localSide;
 
   return (
     <div
@@ -57,7 +97,32 @@ export const ReconnectMatchModal: React.FC<ReconnectMatchModalProps> = ({
             У вас есть незавершённая игра. Хотите вернуться?
           </p>
 
-          <div className="w-full mt-5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5 flex items-center justify-between gap-3">
+          {remainingMs !== null && (
+            <div
+              data-testid="reconnect-countdown"
+              className={`w-full mt-3.5 inline-flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+                isUrgent
+                  ? 'border-[#7a2e28] bg-[#2f1513] text-[#fecaca]'
+                  : 'border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-text-secondary)]'
+              }`}
+            >
+              <Clock className={`w-4 h-4 shrink-0 ${isUrgent ? 'text-[#f87171]' : 'text-[var(--color-accent)]'}`} />
+              <span>
+                {remainingMs <= 0
+                  ? 'Время вышло — завершение матча...'
+                  : isLocalTimer
+                  ? 'До авто-поражения:'
+                  : 'Ожидание соперника:'}
+              </span>
+              {remainingMs > 0 && (
+                <span className="font-mono-tabular text-sm font-bold text-[var(--color-text)]">
+                  {formatCountdown(remainingMs)}
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="w-full mt-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <AvatarDisplay
                 avatar={opponent.avatar}
@@ -106,7 +171,7 @@ export const ReconnectMatchModal: React.FC<ReconnectMatchModalProps> = ({
             <button
               type="button"
               onClick={onReconnect}
-              disabled={busy}
+              disabled={busy || remainingMs === 0}
               data-testid="reconnect-resume-btn"
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-[var(--color-accent-text)] font-bold text-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
             >

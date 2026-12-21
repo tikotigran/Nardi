@@ -76,6 +76,7 @@ export const ACTIVE_ROOM_TTL_MS = 30 * 60 * 1000;
 export const FINISHED_FREE_ROOM_TTL_MS = 5 * 60 * 1000;
 export const STALE_ROOM_INACTIVITY_MS = 30 * 60 * 1000;
 export const DISCONNECT_WAIT_TIMEOUT_MS = 3 * 60 * 1000;
+export const RECONNECT_GRACE_PERIOD_MS = DISCONNECT_WAIT_TIMEOUT_MS;
 export const REMATCH_OFFER_TIMEOUT_MS = 30 * 1000;
 
 export interface LocalRoomStateSnapshot {
@@ -142,6 +143,7 @@ export interface FirestoreRoomDoc {
   payoutWinnerUid?: string | null;
   winReason?: MatchWinReason;
   hostLastSeenMs?: number;
+  playerLastSeenMs?: Partial<Record<Player, number | null>>;
   lastHeartbeatAt?: unknown;
   lastHeartbeatAtMs?: number;
   expiresAt?: unknown;
@@ -179,6 +181,7 @@ export function getRoomLastActivityMs(
   docData: Pick<
     FirestoreRoomDoc,
     | 'hostLastSeenMs'
+    | 'playerLastSeenMs'
     | 'lastHeartbeatAt'
     | 'lastHeartbeatAtMs'
     | 'lastMoveAt'
@@ -198,6 +201,8 @@ export function getRoomLastActivityMs(
     extractTimestampMs(docData.turnStartedAt),
     extractTimestampMs(docData.turnStartedAtMs),
     extractTimestampMs(docData.hostLastSeenMs),
+    extractTimestampMs(docData.playerLastSeenMs?.white),
+    extractTimestampMs(docData.playerLastSeenMs?.black),
     extractTimestampMs(docData.updatedAtMs),
     extractTimestampMs(docData.createdAt),
     extractTimestampMs(docData.createdAtMs),
@@ -575,30 +580,176 @@ export function sanitizeRematchOffer(raw: unknown): RematchOfferState | null {
   };
 }
 
+export type RoomReconnectStatus =
+  | {
+      kind: 'reconnectable';
+      deadlineMs: number;
+      remainingMs: number;
+      timedSide: Player;
+    }
+  | {
+      kind: 'expired_timeout';
+      losingSide: Player;
+      reason: 'local_disconnected' | 'opponent_disconnected' | 'turn_timeout';
+    }
+  | {
+      kind: 'dead_abandoned';
+      reason: 'both_offline' | 'stale_activity' | 'expired_ttl';
+    }
+  | {
+      kind: 'not_active';
+    };
+
+export interface ReconnectCleanupCandidate {
+  room: FirestoreRoomDoc;
+  kind: 'expired_timeout' | 'dead_abandoned';
+  losingSide?: Player;
+  reason: string;
+}
+
+function getRoomTurnExpireAtMs(docData: FirestoreRoomDoc): number | null {
+  if (docData.status !== 'playing') return null;
+  const turnStartedAtMs =
+    extractTimestampMs(docData.turnStartedAt) ??
+    extractTimestampMs(docData.turnStartedAtMs);
+  if (turnStartedAtMs === null || turnStartedAtMs <= 0) return null;
+  const turnDurationMs = Math.max(0, (docData.turnDurationSec ?? 0) * 1000);
+  if (turnDurationMs <= 0) return null;
+  const currentPlayer = docData.boardState?.currentPlayer;
+  if (currentPlayer !== 'white' && currentPlayer !== 'black') return null;
+  const bankMs = Math.max(0, docData.reserveBankMs?.[currentPlayer] ?? 0);
+  return turnStartedAtMs + turnDurationMs + bankMs;
+}
+
+export function classifyActiveRoomForReconnect(
+  docData: FirestoreRoomDoc | null | undefined,
+  actorId: string,
+  nowMs: number = Date.now(),
+  graceMs: number = RECONNECT_GRACE_PERIOD_MS
+): RoomReconnectStatus {
+  if (!docData || !actorId) return { kind: 'not_active' };
+  if (docData.status !== 'playing' && docData.status !== 'round_over') {
+    return { kind: 'not_active' };
+  }
+  if (!docData.guestUid) return { kind: 'not_active' };
+  if (docData.hostUid !== actorId && docData.guestUid !== actorId) {
+    return { kind: 'not_active' };
+  }
+  const hostSide: Player = docData.hostSide === 'black' ? 'black' : 'white';
+  const localSide: Player =
+    docData.hostUid === actorId ? hostSide : getOppositeSide(hostSide);
+  const oppSide: Player = getOppositeSide(localSide);
+  if (docData.players?.[oppSide]?.isBot) {
+    return { kind: 'not_active' };
+  }
+
+  if (isRoomExpired(docData, nowMs)) {
+    return { kind: 'dead_abandoned', reason: 'expired_ttl' };
+  }
+
+  const disc = sanitizeDisconnectedAt(docData.disconnectedAt);
+  const localDiscMs = disc[localSide];
+  const oppDiscMs = disc[oppSide];
+  const localLastSeenMs = extractTimestampMs(docData.playerLastSeenMs?.[localSide]);
+  const oppLastSeenMs = extractTimestampMs(docData.playerLastSeenMs?.[oppSide]);
+  const lastActivityMs = getRoomLastActivityMs(docData);
+
+  const isSideStaleOffline = (sideDisc: number | null, sideSeen: number | null): boolean => {
+    if (sideDisc !== null && nowMs - sideDisc >= graceMs) return true;
+    if (sideSeen !== null && nowMs - sideSeen > graceMs) return true;
+    return false;
+  };
+
+  const localStaleOffline = isSideStaleOffline(localDiscMs, localLastSeenMs);
+  const oppStaleOffline = isSideStaleOffline(oppDiscMs, oppLastSeenMs);
+  const hasExplicitBothLastSeen =
+    localLastSeenMs !== null && oppLastSeenMs !== null;
+
+  // Both players are offline with no fresh heartbeat/lastSeen -> dead room.
+  if (
+    (localStaleOffline && oppStaleOffline) ||
+    (hasExplicitBothLastSeen &&
+      nowMs - localLastSeenMs > graceMs &&
+      nowMs - oppLastSeenMs > graceMs)
+  ) {
+    return { kind: 'dead_abandoned', reason: 'both_offline' };
+  }
+
+  // No heartbeat, move, or update at all within grace period -> dead room.
+  if (lastActivityMs > 0 && nowMs - lastActivityMs > graceMs) {
+    return { kind: 'dead_abandoned', reason: 'stale_activity' };
+  }
+
+  // Explicit single-player disconnect exceeded grace period -> timeout loss/win.
+  if (localDiscMs !== null && nowMs - localDiscMs >= graceMs) {
+    return {
+      kind: 'expired_timeout',
+      losingSide: localSide,
+      reason: 'local_disconnected',
+    };
+  }
+  if (oppDiscMs !== null && nowMs - oppDiscMs >= graceMs) {
+    return {
+      kind: 'expired_timeout',
+      losingSide: oppSide,
+      reason: 'opponent_disconnected',
+    };
+  }
+
+  const turnExpireAtMs = getRoomTurnExpireAtMs(docData);
+  const turnSide: Player | null =
+    docData.boardState?.currentPlayer === 'black'
+      ? 'black'
+      : docData.boardState?.currentPlayer === 'white'
+      ? 'white'
+      : null;
+
+  if (turnExpireAtMs !== null && turnSide !== null && nowMs >= turnExpireAtMs) {
+    if (nowMs - turnExpireAtMs > graceMs) {
+      return { kind: 'dead_abandoned', reason: 'stale_activity' };
+    }
+    return {
+      kind: 'expired_timeout',
+      losingSide: turnSide,
+      reason: 'turn_timeout',
+    };
+  }
+
+  // Active reconnectable room: compute visible countdown deadline.
+  const deadlineMs =
+    localDiscMs !== null
+      ? localDiscMs + graceMs
+      : oppDiscMs !== null
+      ? oppDiscMs + graceMs
+      : turnExpireAtMs !== null
+      ? turnExpireAtMs
+      : (lastActivityMs > 0 ? lastActivityMs : nowMs) + graceMs;
+
+  const timedSide: Player =
+    localDiscMs !== null
+      ? localSide
+      : oppDiscMs !== null
+      ? oppSide
+      : turnSide ?? localSide;
+
+  return {
+    kind: 'reconnectable',
+    deadlineMs,
+    remainingMs: Math.max(0, deadlineMs - nowMs),
+    timedSide,
+  };
+}
+
 export function isRoomReconnectable(
   docData: FirestoreRoomDoc | null | undefined,
   actorId: string,
   nowMs: number = Date.now(),
-  staleMs: number = STALE_ROOM_INACTIVITY_MS
+  graceMs: number = RECONNECT_GRACE_PERIOD_MS
 ): boolean {
-  if (!docData || !actorId) return false;
-  if (docData.status !== 'playing' && docData.status !== 'round_over') {
-    return false;
-  }
-  if (!docData.guestUid) return false;
-  if (docData.hostUid !== actorId && docData.guestUid !== actorId) {
-    return false;
-  }
-  const hostSide: Player = docData.hostSide === 'black' ? 'black' : 'white';
-  const oppSide: Player =
-    docData.hostUid === actorId ? getOppositeSide(hostSide) : hostSide;
-  if (docData.players?.[oppSide]?.isBot) {
-    return false;
-  }
-  if (isRoomStale(docData, nowMs, staleMs)) {
-    return false;
-  }
-  return true;
+  return (
+    classifyActiveRoomForReconnect(docData, actorId, nowMs, graceMs).kind ===
+    'reconnectable'
+  );
 }
 
 export function pickMostRecentActiveRoom(
@@ -689,6 +840,10 @@ export function buildNewOnlineRoomPayload(params: {
     payoutWinnerUid: null,
     winReason: null,
     hostLastSeenMs: Date.now(),
+    playerLastSeenMs: {
+      [hostSide]: Date.now(),
+      [getOppositeSide(hostSide)]: null,
+    },
     lastHeartbeatAtMs: Date.now(),
     expiresAtMs: Date.now() + WAITING_ROOM_TTL_MS,
   };
@@ -1019,6 +1174,13 @@ export async function joinOnlineRoomByCode(params: {
         turnStartedAtMs: nowMs,
         lastHeartbeatAt: serverTimestamp(),
         lastHeartbeatAtMs: nowMs,
+        playerLastSeenMs: {
+          [existing.hostSide === 'black' ? 'black' : 'white']:
+            extractTimestampMs(existing.playerLastSeenMs?.[existing.hostSide === 'black' ? 'black' : 'white']) ??
+            extractTimestampMs(existing.hostLastSeenMs) ??
+            nowMs,
+          [guestSide]: nowMs,
+        },
         expiresAt: Timestamp.fromMillis(nowMs + ACTIVE_ROOM_TTL_MS),
         expiresAtMs: nowMs + ACTIVE_ROOM_TTL_MS,
         updatedAt: serverTimestamp(),
@@ -1129,31 +1291,110 @@ export interface OnlineMovePushResult {
   serverStatus?: FirestoreRoomDoc['status'] | null;
 }
 
+const WALLET_REQUIRED_KEYS = [
+  'uid',
+  'balance',
+  'frozen',
+  'lastAction',
+  'createdAt',
+  'updatedAt',
+] as const;
+
+const WALLET_ALLOWED_KEYS = new Set<string>([
+  'uid',
+  'balance',
+  'frozen',
+  'shopCoinsBalance',
+  'lastRoomCode',
+  'lastRequestId',
+  'lastTxId',
+  'lastAction',
+  'createdAt',
+  'updatedAt',
+]);
+
+const WALLET_ALLOWED_ACTIONS = new Set<string>([
+  'init',
+  'initial_1000_migration',
+  'daily_bonus',
+  'rescue_refill',
+  'stake_lock_host',
+  'stake_lock_guest',
+  'stake_refund',
+  'settle_win',
+  'settle_loss',
+  'admin_adjustment',
+  'deposit_confirm',
+  'withdraw_hold',
+  'withdraw_paid',
+  'withdraw_refund',
+  'skin_purchase',
+  'exchange_to_coins',
+  'exchange_to_credits',
+  'ad_reward',
+  'coin_purchase',
+]);
+
 function summarizeWalletForDiag(
   w: Record<string, unknown>,
-  expectedUid: string
-): Record<string, unknown> {
+  expectedUid: string,
+  stakeNum: number
+): { summary: Record<string, unknown>; issues: string[] } {
+  const keys = Object.keys(w);
+  const missingKeys = WALLET_REQUIRED_KEYS.filter((k) => !(k in w));
+  const extraKeys = keys.filter((k) => !WALLET_ALLOWED_KEYS.has(k));
+  const balanceOk =
+    typeof w.balance === 'number' && Number.isInteger(w.balance) && w.balance >= 0;
+  const frozenOk =
+    typeof w.frozen === 'number' && Number.isInteger(w.frozen) && w.frozen >= 0;
+  const frozenEnough =
+    typeof w.frozen === 'number' && Number.isFinite(w.frozen) && w.frozen >= stakeNum;
+  const shopOk =
+    !('shopCoinsBalance' in w) ||
+    (typeof w.shopCoinsBalance === 'number' &&
+      Number.isInteger(w.shopCoinsBalance) &&
+      w.shopCoinsBalance >= 0);
+  const createdAtOk = 'createdAt' in w && w.createdAt !== null && w.createdAt !== undefined;
+  const lastActionOk =
+    typeof w.lastAction === 'string' && WALLET_ALLOWED_ACTIONS.has(w.lastAction);
+  const lastRoomCodeOk =
+    !('lastRoomCode' in w) ||
+    w.lastRoomCode === null ||
+    (typeof w.lastRoomCode === 'string' && isValidRoomCodeFormat(w.lastRoomCode));
+  const idRegex = /^[a-zA-Z0-9_-]{1,128}$/;
+  const lastRequestIdOk =
+    !('lastRequestId' in w) ||
+    w.lastRequestId === null ||
+    (typeof w.lastRequestId === 'string' && idRegex.test(w.lastRequestId));
+  const lastTxIdOk =
+    !('lastTxId' in w) ||
+    w.lastTxId === null ||
+    (typeof w.lastTxId === 'string' && idRegex.test(w.lastTxId));
+  const uidOk = w.uid === expectedUid;
+
+  const issues: string[] = [];
+  if (!uidOk) issues.push('uidMismatch');
+  if (missingKeys.length > 0) issues.push(`missing:${missingKeys.join(',')}`);
+  if (extraKeys.length > 0) issues.push(`extra:${extraKeys.join(',')}`);
+  if (!balanceOk) issues.push('badBalance');
+  if (!frozenOk) issues.push('badFrozen');
+  if (stakeNum > 0 && !frozenEnough) issues.push(`frozen<stake(${String(w.frozen)}<${stakeNum})`);
+  if (!shopOk) issues.push('badShopCoins');
+  if (!createdAtOk) issues.push('missingCreatedAt');
+  if (!lastActionOk) issues.push(`badLastAction:${String(w.lastAction)}`);
+  if (!lastRoomCodeOk) issues.push(`badLastRoomCode:${String(w.lastRoomCode)}`);
+  if (!lastRequestIdOk) issues.push(`badLastRequestId:${String(w.lastRequestId)}`);
+  if (!lastTxIdOk) issues.push(`badLastTxId:${String(w.lastTxId)}`);
+
   return {
-    keys: Object.keys(w).sort(),
-    uidOk: w.uid === expectedUid,
-    balance: w.balance ?? null,
-    balanceIsInt: typeof w.balance === 'number' && Number.isInteger(w.balance),
-    frozen: w.frozen ?? null,
-    frozenIsInt: typeof w.frozen === 'number' && Number.isInteger(w.frozen),
-    lastAction: w.lastAction ?? null,
-    lastRoomCode: w.lastRoomCode ?? null,
-    createdAtType:
-      w.createdAt === undefined
-        ? 'absent'
-        : w.createdAt === null
-        ? 'null'
-        : typeof w.createdAt,
-    shopCoinsBalanceType:
-      w.shopCoinsBalance === undefined
-        ? 'absent'
-        : w.shopCoinsBalance === null
-        ? 'null'
-        : typeof w.shopCoinsBalance,
+    summary: {
+      bal: w.balance ?? null,
+      frz: w.frozen ?? null,
+      act: w.lastAction ?? null,
+      room: w.lastRoomCode ?? null,
+      issues,
+    },
+    issues,
   };
 }
 
@@ -1170,25 +1411,39 @@ async function logRoomPermissionDiagnostics(
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code ?? '')
       : '';
-  const diag: Record<string, unknown> = {
-    operation,
-    path: `rooms/${roomCode}`,
+  const roomDiag: Record<string, unknown> = {
+    op: operation,
+    room: roomCode,
     code,
-    authUid,
-    actorId,
-    email: auth.currentUser?.email ?? null,
-    payloadKeys,
-    ...(extraMeta ? { settlementMeta: extraMeta } : {}),
+    actor: actorId,
+    ...(extraMeta
+      ? {
+          winUid: extraMeta.winnerUid ?? null,
+          loseUid: extraMeta.loserUid ?? null,
+          stake: extraMeta.stake ?? null,
+          pot: extraMeta.pot ?? null,
+          rakePct: extraMeta.rakePercent ?? null,
+          winReason: extraMeta.winReason ?? null,
+          meWin: extraMeta.myUidIsWinner ?? null,
+        }
+      : {}),
   };
+  const walletDiag: Record<string, unknown> = { room: roomCode };
+  const ledgerDiag: Record<string, unknown> = { room: roomCode };
+  const suspected: string[] = [];
+
   if (code.includes('permission-denied')) {
     try {
       const snap = await getDoc(doc(db, 'rooms', roomCode));
       if (!snap.exists()) {
-        diag.docExists = false;
+        roomDiag.docExists = false;
+        suspected.push('room_missing');
       } else {
         const d = snap.data() as Record<string, unknown>;
         const hostUid = typeof d.hostUid === 'string' ? d.hostUid : null;
         const guestUid = typeof d.guestUid === 'string' ? d.guestUid : null;
+        const stakeNum = typeof d.stake === 'number' ? d.stake : 0;
+        const potNum = typeof d.pot === 'number' ? d.pot : 0;
         const hostSide = d.hostSide === 'black' ? 'black' : 'white';
         const guestSide = hostSide === 'white' ? 'black' : 'white';
         const players =
@@ -1203,115 +1458,134 @@ async function logRoomPermissionDiagnostics(
           players?.[guestSide] && typeof players[guestSide] === 'object'
             ? (players[guestSide] as Record<string, unknown>)
             : null;
-        diag.docExists = true;
-        diag.status = d.status ?? null;
-        diag.mode = d.mode ?? null;
-        diag.hostSideRaw = d.hostSide ?? null;
-        diag.roomIdPresent = typeof d.roomId === 'string' && d.roomId.length > 0;
-        diag.roomCodeMatches = d.roomCode === roomCode;
-        diag.stake = d.stake ?? null;
-        diag.stakeIsInt = typeof d.stake === 'number' && Number.isInteger(d.stake);
-        diag.pot = d.pot ?? null;
-        diag.potIsInt = typeof d.pot === 'number' && Number.isInteger(d.pot);
-        diag.rakePercent = d.rakePercent ?? null;
-        diag.rakePercentIsInt =
-          typeof d.rakePercent === 'number' && Number.isInteger(d.rakePercent);
-        diag.payoutSettled = d.payoutSettled ?? null;
-        diag.winReason = d.winReason ?? null;
-        diag.isPublic = d.isPublic ?? null;
-        diag.closedByAdmin = d.closedByAdmin ?? false;
-        diag.hostNameType = typeof hostPlayer?.name;
-        diag.hostNameLen =
+        roomDiag.status = d.status ?? null;
+        roomDiag.settled = d.payoutSettled ?? null;
+        roomDiag.stake = d.stake ?? null;
+        roomDiag.pot = d.pot ?? null;
+        roomDiag.rakePct = d.rakePercent ?? null;
+        roomDiag.hostUid = hostUid;
+        roomDiag.guestUid = guestUid;
+        roomDiag.isMeHost = Boolean(actorId && actorId === hostUid);
+        roomDiag.isMeGuest = Boolean(actorId && actorId === guestUid);
+        roomDiag.hasRematchKey = payloadKeys.includes('rematchOffer');
+        roomDiag.hNameLen =
           typeof hostPlayer?.name === 'string' ? hostPlayer.name.length : null;
-        diag.guestNameType = typeof guestPlayer?.name;
-        diag.guestNameLen =
+        roomDiag.gNameLen =
           typeof guestPlayer?.name === 'string' ? guestPlayer.name.length : null;
-        diag.disconnectedAtType =
-          d.disconnectedAt === undefined
-            ? 'absent'
-            : d.disconnectedAt === null
-            ? 'null'
-            : Array.isArray(d.disconnectedAt)
-            ? 'array'
-            : typeof d.disconnectedAt;
-        diag.rematchOfferType =
-          d.rematchOffer === undefined
-            ? 'absent'
-            : d.rematchOffer === null
-            ? 'null'
-            : typeof d.rematchOffer;
-        diag.hostUid = hostUid;
-        diag.guestUid = guestUid;
-        diag.matchesHost = Boolean(actorId && hostUid === actorId);
-        diag.matchesGuest = Boolean(actorId && guestUid === actorId);
+
+        if (d.status !== 'playing' && d.status !== 'round_over') {
+          suspected.push(`room_status:${String(d.status)}`);
+        }
+        if (d.payoutSettled === true) suspected.push('room_already_settled');
+        if (stakeNum > 0 && potNum !== stakeNum * 2) {
+          suspected.push(`room_pot_mismatch:${potNum}!=${stakeNum * 2}`);
+        }
+        if (!Number.isInteger(stakeNum) || !Number.isInteger(potNum)) {
+          suspected.push('room_non_int_money');
+        }
+        if (d.closedByAdmin === true) suspected.push('room_closed_by_admin');
+        if (d.roomId === undefined || d.roomCode !== roomCode) {
+          suspected.push('room_id_or_code_mismatch');
+        }
+        if (
+          typeof hostPlayer?.name !== 'string' ||
+          hostPlayer.name.trim().length === 0 ||
+          typeof guestPlayer?.name !== 'string' ||
+          guestPlayer.name.trim().length === 0
+        ) {
+          suspected.push('room_bad_player_name');
+        }
 
         if (actorId && (actorId === hostUid || actorId === guestUid)) {
           try {
             const myWalletSnap = await getDoc(doc(db, 'wallets', actorId));
-            diag.myWallet = myWalletSnap.exists()
-              ? summarizeWalletForDiag(
-                  myWalletSnap.data() as Record<string, unknown>,
-                  actorId
-                )
-              : 'missing';
+            if (!myWalletSnap.exists()) {
+              walletDiag.my = 'missing';
+              suspected.push('myWallet_missing');
+            } else {
+              const res = summarizeWalletForDiag(
+                myWalletSnap.data() as Record<string, unknown>,
+                actorId,
+                operation === 'pushOnlineMove' ? 0 : stakeNum
+              );
+              walletDiag.my = res.summary;
+              if (res.issues.length > 0) {
+                suspected.push(`myWallet:${res.issues.join('|')}`);
+              }
+            }
           } catch (wErr) {
-            diag.myWalletProbeError =
-              wErr instanceof Error ? wErr.message : String(wErr);
+            walletDiag.myErr = wErr instanceof Error ? wErr.message : String(wErr);
           }
         }
-        const stakeNum = typeof d.stake === 'number' ? d.stake : 0;
+
         if (stakeNum > 0 && operation !== 'pushOnlineMove') {
+          const otherUid =
+            actorId === hostUid ? guestUid : actorId === guestUid ? hostUid : null;
+          if (otherUid) {
+            try {
+              const ws = await getDoc(doc(db, 'wallets', otherUid));
+              if (!ws.exists()) {
+                walletDiag.other = 'missing';
+                suspected.push('otherWallet_missing');
+              } else {
+                const res = summarizeWalletForDiag(
+                  ws.data() as Record<string, unknown>,
+                  otherUid,
+                  stakeNum
+                );
+                walletDiag.other = res.summary;
+                if (res.issues.length > 0) {
+                  suspected.push(`otherWallet:${res.issues.join('|')}`);
+                }
+              }
+            } catch {
+              walletDiag.other = 'unreadable';
+            }
+          }
+
           for (const [label, path] of [
-            ['platformLedger', `platformLedger/${roomCode}`],
+            ['ledger', `platformLedger/${roomCode}`],
             ...(hostUid
               ? [
-                  ['hostWinTx', `wallets/${hostUid}/transactions/${roomCode}_win`],
-                  ['hostLossTx', `wallets/${hostUid}/transactions/${roomCode}_loss`],
+                  ['hWin', `wallets/${hostUid}/transactions/${roomCode}_win`],
+                  ['hLoss', `wallets/${hostUid}/transactions/${roomCode}_loss`],
                 ]
               : []),
             ...(guestUid
               ? [
-                  ['guestWinTx', `wallets/${guestUid}/transactions/${roomCode}_win`],
-                  ['guestLossTx', `wallets/${guestUid}/transactions/${roomCode}_loss`],
+                  ['gWin', `wallets/${guestUid}/transactions/${roomCode}_win`],
+                  ['gLoss', `wallets/${guestUid}/transactions/${roomCode}_loss`],
                 ]
               : []),
           ] as [string, string][]) {
             try {
               const s = await getDoc(doc(db, path));
-              diag[`${label}Exists`] = s.exists();
+              ledgerDiag[label] = s.exists();
+              if (s.exists()) {
+                suspected.push(`${label}_already_exists`);
+              }
             } catch {
-              diag[`${label}Exists`] = 'unreadable';
-            }
-          }
-          if (hostUid && hostUid !== actorId) {
-            try {
-              const ws = await getDoc(doc(db, 'wallets', hostUid));
-              diag.hostWallet = ws.exists()
-                ? summarizeWalletForDiag(ws.data() as Record<string, unknown>, hostUid)
-                : 'missing';
-            } catch {
-              diag.hostWallet = 'unreadable';
-            }
-          }
-          if (guestUid && guestUid !== actorId) {
-            try {
-              const ws = await getDoc(doc(db, 'wallets', guestUid));
-              diag.guestWallet = ws.exists()
-                ? summarizeWalletForDiag(ws.data() as Record<string, unknown>, guestUid)
-                : 'missing';
-            } catch {
-              diag.guestWallet = 'unreadable';
+              ledgerDiag[label] = 'unreadable';
             }
           }
         }
       }
     } catch (probeErr) {
-      diag.probeError =
+      roomDiag.probeErr =
         probeErr instanceof Error ? probeErr.message : String(probeErr);
     }
-    console.error(`[${operation}] permission-denied diagnostics:`, JSON.stringify(diag));
+
+    if (suspected.length === 0) {
+      suspected.push('no_client_anomaly_check_published_firestore_rules');
+    }
+    ledgerDiag.suspected = suspected;
+
+    console.error(`[${operation}] diag(1/3) room:`, JSON.stringify(roomDiag));
+    console.error(`[${operation}] diag(2/3) wallets:`, JSON.stringify(walletDiag));
+    console.error(`[${operation}] diag(3/3) ledger:`, JSON.stringify(ledgerDiag));
   }
-  return JSON.stringify(diag);
+
+  return JSON.stringify({ authUid, roomDiag, walletDiag, ledgerDiag });
 }
 
 export async function pushOnlineMove(
@@ -2198,20 +2472,24 @@ export async function pushWaitingHostHeartbeat(
 
 export async function pushActiveOnlineRoomHeartbeat(
   roomCode: string,
-  localRoomState?: LocalRoomStateSnapshot
+  localRoomState?: LocalRoomStateSnapshot,
+  side?: Player
 ): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
   if (!isValidRoomCodeFormat(cleanCode)) return;
   const roomPath = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
   const nowMs = Date.now();
-  const payload = {
+  const payload: Record<string, unknown> = {
     lastHeartbeatAt: serverTimestamp(),
     lastHeartbeatAtMs: nowMs,
     expiresAt: Timestamp.fromMillis(nowMs + ACTIVE_ROOM_TTL_MS),
     expiresAtMs: nowMs + ACTIVE_ROOM_TTL_MS,
     updatedAt: serverTimestamp(),
   };
+  if (side === 'white' || side === 'black') {
+    payload[`playerLastSeenMs.${side}`] = nowMs;
+  }
 
   logRoomWrite('updateDoc', roomPath, payload, localRoomState);
 
@@ -2223,7 +2501,20 @@ export async function pushActiveOnlineRoomHeartbeat(
       if (existing.status !== 'playing' && existing.status !== 'round_over') {
         return;
       }
-      tx.update(roomRef, payload);
+      const nextPayload = { ...payload };
+      if (
+        !side &&
+        (existing.hostUid === resolveCurrentCanonicalActorId(auth.currentUser) ||
+          existing.guestUid === resolveCurrentCanonicalActorId(auth.currentUser))
+      ) {
+        const hostSide: Player = existing.hostSide === 'black' ? 'black' : 'white';
+        const mySide: Player =
+          existing.hostUid === resolveCurrentCanonicalActorId(auth.currentUser)
+            ? hostSide
+            : getOppositeSide(hostSide);
+        nextPayload[`playerLastSeenMs.${mySide}`] = nowMs;
+      }
+      tx.update(roomRef, nextPayload);
     });
   } catch (error) {
     logFirestoreError(error, OperationType.UPDATE, roomPath, payload);
@@ -2305,10 +2596,22 @@ export async function closeStaleWaitingRoom(
   await deleteWaitingRoomWithOptionalRefund(cleanCode, true);
 }
 
+export async function fetchOnlineRoomDoc(
+  roomCode: string
+): Promise<FirestoreRoomDoc | null> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  if (!isValidRoomCodeFormat(cleanCode)) return null;
+  const snap = await getDoc(doc(db, 'rooms', cleanCode));
+  if (!snap.exists()) return null;
+  return snap.data() as FirestoreRoomDoc;
+}
+
 /**
  * Finds an active unfinished online match for the player by first checking
  * `activeMatchId` on their profile, then falling back to bounded participant
  * queries on `rooms` (`status in ['playing', 'round_over']`).
+ * Returns dead/expired rooms in `cleanupCandidates` so they can be auto-closed
+ * instead of presenting a reconnect modal.
  */
 export async function findActiveOnlineRoomForUser(
   actorId: string,
@@ -2316,24 +2619,53 @@ export async function findActiveOnlineRoomForUser(
 ): Promise<{
   room: FirestoreRoomDoc | null;
   staleActiveMatchId: boolean;
+  cleanupCandidates: ReconnectCleanupCandidate[];
 }> {
   const cleanUid = (actorId || '').trim();
   if (!cleanUid) {
-    return { room: null, staleActiveMatchId: false };
+    return { room: null, staleActiveMatchId: false, cleanupCandidates: [] };
   }
   const nowMs = Date.now();
   const cleanHint = profileActiveMatchId
     ? normalizeRoomCode(profileActiveMatchId)
     : '';
   let staleActiveMatchId = false;
+  const seenCodes = new Set<string>();
+  const reconnectable: FirestoreRoomDoc[] = [];
+  const cleanupCandidates: ReconnectCleanupCandidate[] = [];
+
+  const classifyAndCollect = (docData: FirestoreRoomDoc) => {
+    const code = normalizeRoomCode(docData.roomCode);
+    if (!code || seenCodes.has(code)) return;
+    seenCodes.add(code);
+    const status = classifyActiveRoomForReconnect(docData, cleanUid, nowMs);
+    if (status.kind === 'reconnectable') {
+      reconnectable.push(docData);
+    } else if (status.kind === 'expired_timeout') {
+      cleanupCandidates.push({
+        room: docData,
+        kind: 'expired_timeout',
+        losingSide: status.losingSide,
+        reason: status.reason,
+      });
+    } else if (status.kind === 'dead_abandoned') {
+      cleanupCandidates.push({
+        room: docData,
+        kind: 'dead_abandoned',
+        reason: status.reason,
+      });
+    }
+  };
 
   if (cleanHint && isValidRoomCodeFormat(cleanHint)) {
     try {
       const hintSnap = await getDoc(doc(db, 'rooms', cleanHint));
       if (hintSnap.exists()) {
         const hintDoc = hintSnap.data() as FirestoreRoomDoc;
-        if (isRoomReconnectable(hintDoc, cleanUid, nowMs)) {
-          return { room: hintDoc, staleActiveMatchId: false };
+        const hintStatus = classifyActiveRoomForReconnect(hintDoc, cleanUid, nowMs);
+        classifyAndCollect(hintDoc);
+        if (hintStatus.kind === 'reconnectable') {
+          return { room: hintDoc, staleActiveMatchId: false, cleanupCandidates };
         }
         staleActiveMatchId = true;
       } else {
@@ -2348,7 +2680,6 @@ export async function findActiveOnlineRoomForUser(
     }
   }
 
-  const found: FirestoreRoomDoc[] = [];
   const runParticipantQuery = async (field: 'hostUid' | 'guestUid') => {
     try {
       const q = query(
@@ -2359,7 +2690,7 @@ export async function findActiveOnlineRoomForUser(
       );
       const snap = await getDocs(q);
       for (const d of snap.docs) {
-        found.push(d.data() as FirestoreRoomDoc);
+        classifyAndCollect(d.data() as FirestoreRoomDoc);
       }
     } catch (error) {
       console.warn(`[reconnect] Fallback query (${field}) skipped:`, {
@@ -2374,10 +2705,11 @@ export async function findActiveOnlineRoomForUser(
     runParticipantQuery('guestUid'),
   ]);
 
-  const best = pickMostRecentActiveRoom(found, cleanUid, nowMs);
+  const best = pickMostRecentActiveRoom(reconnectable, cleanUid, nowMs);
   return {
     room: best,
     staleActiveMatchId: staleActiveMatchId && !best,
+    cleanupCandidates,
   };
 }
 
@@ -2432,8 +2764,14 @@ export async function clearOnlinePlayerDisconnected(
   }
   const roomPath = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
+  const nowMs = Date.now();
   const payload = {
     [`disconnectedAt.${side}`]: null,
+    [`playerLastSeenMs.${side}`]: nowMs,
+    lastHeartbeatAt: serverTimestamp(),
+    lastHeartbeatAtMs: nowMs,
+    expiresAt: Timestamp.fromMillis(nowMs + ACTIVE_ROOM_TTL_MS),
+    expiresAtMs: nowMs + ACTIVE_ROOM_TTL_MS,
     updatedAt: serverTimestamp(),
   };
   logRoomWrite('updateDoc', roomPath, payload, localRoomState);
