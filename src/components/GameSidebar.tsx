@@ -95,6 +95,14 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
       }
       return side === localSide || !isOnline ? t('sideOpeningRoll') : t('sideWaitRoll');
     }
+    if (
+      isOnline &&
+      (room.status === 'playing' || room.status === 'round_over') &&
+      side !== localSide &&
+      Boolean(room.disconnectedAt?.[side])
+    ) {
+      return 'Нет связи · ожидание';
+    }
     if (isTurn) {
       if (player.isBot) return t('sideThinking');
       return side === localSide ? t('sideYourTurn') : t('sideMoving');
@@ -185,7 +193,12 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             <div className="flex items-center justify-between gap-2 mt-0.5 text-xs">
               <span
                 className={`truncate ${
-                  isTurn
+                  isOnline &&
+                  (room.status === 'playing' || room.status === 'round_over') &&
+                  side !== localSide &&
+                  Boolean(room.disconnectedAt?.[side])
+                    ? 'text-amber-400 font-semibold'
+                    : isTurn
                     ? 'text-[var(--color-accent)] font-semibold'
                     : 'text-[var(--color-text-dim)]'
                 }`}
@@ -439,7 +452,12 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             <div className="flex items-center gap-1.5 text-[11px] leading-tight min-w-0">
               <span
                 className={`truncate ${
-                  getSideIsTurn(topSide)
+                  isOnline &&
+                  (room.status === 'playing' || room.status === 'round_over') &&
+                  topSide !== localSide &&
+                  Boolean(room.disconnectedAt?.[topSide])
+                    ? 'text-amber-400 font-semibold'
+                    : getSideIsTurn(topSide)
                     ? 'text-[var(--color-accent)] font-semibold'
                     : 'text-[var(--color-text-muted)]'
                 }`}

@@ -28,6 +28,8 @@ import {
   Player,
   PlayerAvatar,
   PlayerProfile,
+  RematchOfferState,
+  RematchVote,
   RoomState,
   RoundResult,
   ScoringMode,
@@ -69,6 +71,8 @@ import { ensureWalletInitialized } from './walletService';
 
 export const HOST_ONLINE_TIMEOUT_MS = 90_000;
 export const STALE_ROOM_INACTIVITY_MS = 30 * 60 * 1000;
+export const DISCONNECT_WAIT_TIMEOUT_MS = 3 * 60 * 1000;
+export const REMATCH_OFFER_TIMEOUT_MS = 30 * 1000;
 
 export interface LocalRoomStateSnapshot {
   hostUid?: string;
@@ -134,6 +138,8 @@ export interface FirestoreRoomDoc {
   payoutWinnerUid?: string | null;
   winReason?: MatchWinReason;
   hostLastSeenMs?: number;
+  disconnectedAt?: Partial<Record<Player, number | null>>;
+  rematchOffer?: RematchOfferState | null;
   lastMoveAt?: unknown;
   adminDiceRoll?: AdminDiceRollMeta | null;
   closedByAdmin?: boolean;
@@ -466,8 +472,91 @@ export function firestoreDocToRoomState(
     localSide,
     hostSide,
     colorChoice: docData.colorChoice ?? 'auto',
+    disconnectedAt: sanitizeDisconnectedAt(docData.disconnectedAt),
+    rematchOffer: sanitizeRematchOffer(docData.rematchOffer),
     adminDiceRoll: docData.adminDiceRoll ?? null,
   };
+}
+
+export function sanitizeDisconnectedAt(
+  raw: unknown
+): { white: number | null; black: number | null } {
+  if (!raw || typeof raw !== 'object') {
+    return { white: null, black: null };
+  }
+  const obj = raw as Record<string, unknown>;
+  const white = extractTimestampMs(obj.white);
+  const black = extractTimestampMs(obj.black);
+  return { white, black };
+}
+
+export function sanitizeRematchOffer(raw: unknown): RematchOfferState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const votesRaw =
+    obj.votes && typeof obj.votes === 'object'
+      ? (obj.votes as Record<string, unknown>)
+      : {};
+  const normalizeVote = (v: unknown): RematchVote =>
+    v === 'yes' || v === 'no' ? v : null;
+  const outcomeRaw = obj.outcome;
+  const outcome: RematchOfferState['outcome'] =
+    outcomeRaw === 'pending' ||
+    outcomeRaw === 'accepted' ||
+    outcomeRaw === 'declined' ||
+    outcomeRaw === 'timeout'
+      ? outcomeRaw
+      : null;
+  const nextRoomCode =
+    typeof obj.nextRoomCode === 'string' && obj.nextRoomCode.trim()
+      ? normalizeRoomCode(obj.nextRoomCode)
+      : null;
+  return {
+    votes: {
+      white: normalizeVote(votesRaw.white),
+      black: normalizeVote(votesRaw.black),
+    },
+    expiresAtMs: extractTimestampMs(obj.expiresAtMs),
+    outcome,
+    nextRoomCode,
+  };
+}
+
+export function isRoomReconnectable(
+  docData: FirestoreRoomDoc | null | undefined,
+  actorId: string,
+  nowMs: number = Date.now(),
+  staleMs: number = STALE_ROOM_INACTIVITY_MS
+): boolean {
+  if (!docData || !actorId) return false;
+  if (docData.status !== 'playing' && docData.status !== 'round_over') {
+    return false;
+  }
+  if (!docData.guestUid) return false;
+  if (docData.hostUid !== actorId && docData.guestUid !== actorId) {
+    return false;
+  }
+  const hostSide: Player = docData.hostSide === 'black' ? 'black' : 'white';
+  const oppSide: Player =
+    docData.hostUid === actorId ? getOppositeSide(hostSide) : hostSide;
+  if (docData.players?.[oppSide]?.isBot) {
+    return false;
+  }
+  if (isRoomStale(docData, nowMs, staleMs)) {
+    return false;
+  }
+  return true;
+}
+
+export function pickMostRecentActiveRoom(
+  rooms: FirestoreRoomDoc[],
+  actorId: string,
+  nowMs: number = Date.now()
+): FirestoreRoomDoc | null {
+  const candidates = rooms.filter((r) => isRoomReconnectable(r, actorId, nowMs));
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => getRoomLastActivityMs(b) - getRoomLastActivityMs(a));
+  return candidates[0];
 }
 
 export function buildNewOnlineRoomPayload(params: {
@@ -965,6 +1054,70 @@ export function subscribeToOnlineRoom(
   );
 }
 
+export interface OnlineMovePushResult {
+  applied: boolean;
+  reason?: 'not_found' | 'room_inactive';
+  serverStatus?: FirestoreRoomDoc['status'] | null;
+}
+
+async function logRoomPermissionDiagnostics(
+  roomCode: string,
+  operation: string,
+  payloadKeys: string[],
+  error: unknown
+): Promise<string> {
+  const authUid = auth.currentUser?.uid ?? null;
+  const actorId = resolveCurrentCanonicalActorId(auth.currentUser);
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+  const diag: Record<string, unknown> = {
+    operation,
+    path: `rooms/${roomCode}`,
+    code,
+    authUid,
+    actorId,
+    email: auth.currentUser?.email ?? null,
+    payloadKeys,
+  };
+  if (code.includes('permission-denied')) {
+    try {
+      const snap = await getDoc(doc(db, 'rooms', roomCode));
+      if (!snap.exists()) {
+        diag.docExists = false;
+      } else {
+        const d = snap.data() as Record<string, unknown>;
+        const hostUid = typeof d.hostUid === 'string' ? d.hostUid : null;
+        const guestUid = typeof d.guestUid === 'string' ? d.guestUid : null;
+        diag.docExists = true;
+        diag.status = d.status ?? null;
+        diag.stake = d.stake ?? null;
+        diag.pot = d.pot ?? null;
+        diag.isPublic = d.isPublic ?? null;
+        diag.closedByAdmin = d.closedByAdmin ?? false;
+        diag.disconnectedAtType =
+          d.disconnectedAt === undefined
+            ? 'absent'
+            : d.disconnectedAt === null
+            ? 'null'
+            : Array.isArray(d.disconnectedAt)
+            ? 'array'
+            : typeof d.disconnectedAt;
+        diag.hostUid = hostUid;
+        diag.guestUid = guestUid;
+        diag.matchesHost = Boolean(actorId && hostUid === actorId);
+        diag.matchesGuest = Boolean(actorId && guestUid === actorId);
+      }
+    } catch (probeErr) {
+      diag.probeError =
+        probeErr instanceof Error ? probeErr.message : String(probeErr);
+    }
+    console.error(`[${operation}] permission-denied diagnostics:`, JSON.stringify(diag));
+  }
+  return JSON.stringify(diag);
+}
+
 export async function pushOnlineMove(
   roomCode: string,
   boardState: GameState,
@@ -975,9 +1128,10 @@ export async function pushOnlineMove(
     turnStartedAtMs?: number | null;
     reserveBankMs?: Record<Player, number>;
   }
-): Promise<void> {
+): Promise<OnlineMovePushResult> {
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
   const payload: Record<string, unknown> = {
     boardState: sanitizeBoardStateForFirestore(boardState),
     turnDeadline: turnDeadline === null ? null : Math.round(turnDeadline),
@@ -999,8 +1153,33 @@ export async function pushOnlineMove(
   logRoomWrite('updateDoc', roomPath, payload, localRoomState);
 
   try {
-    await updateDoc(doc(db, 'rooms', cleanCode), payload);
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) {
+        return { applied: false, reason: 'not_found' as const, serverStatus: null };
+      }
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (existing.status !== 'playing') {
+        console.warn('[pushOnlineMove] Skipped move write because room is no longer playing:', {
+          roomCode: cleanCode,
+          serverStatus: existing.status,
+        });
+        return {
+          applied: false,
+          reason: 'room_inactive' as const,
+          serverStatus: existing.status,
+        };
+      }
+      tx.update(roomRef, payload);
+      return { applied: true, serverStatus: existing.status };
+    });
   } catch (error) {
+    await logRoomPermissionDiagnostics(
+      cleanCode,
+      'pushOnlineMove',
+      Object.keys(payload),
+      error
+    );
     handleFirestoreError(error, OperationType.UPDATE, roomPath, payload);
   }
 }
@@ -1295,6 +1474,9 @@ export async function pushOnlineRoundResolution(
       : null,
     nextRoundStarter: room.nextRoundStarter ?? null,
     winReason: room.winReason ?? null,
+    ...(room.rematchOffer !== undefined
+      ? { rematchOffer: room.rematchOffer ? { ...room.rematchOffer } : null }
+      : {}),
     updatedAt: serverTimestamp(),
   };
 
@@ -1385,7 +1567,10 @@ export async function claimOnlineTimeoutVictory(
       const snap = await tx.get(roomRef);
       if (!snap.exists()) return null;
       const existing = snap.data() as FirestoreRoomDoc;
-      if (existing.status !== 'playing' || existing.payoutSettled) {
+      if (
+        (existing.status !== 'playing' && existing.status !== 'round_over') ||
+        existing.payoutSettled
+      ) {
         return existing;
       }
 
@@ -1660,4 +1845,395 @@ export async function closeStaleWaitingRoom(
   const cleanCode = normalizeRoomCode(roomCode);
   logRoomWrite('deleteDoc', `rooms/${cleanCode}`, null, localRoomState);
   await deleteWaitingRoomWithOptionalRefund(cleanCode, true);
+}
+
+/**
+ * Finds an active unfinished online match for the player by first checking
+ * `activeMatchId` on their profile, then falling back to bounded participant
+ * queries on `rooms` (`status in ['playing', 'round_over']`).
+ */
+export async function findActiveOnlineRoomForUser(
+  actorId: string,
+  profileActiveMatchId?: string | null
+): Promise<{
+  room: FirestoreRoomDoc | null;
+  staleActiveMatchId: boolean;
+}> {
+  const cleanUid = (actorId || '').trim();
+  if (!cleanUid) {
+    return { room: null, staleActiveMatchId: false };
+  }
+  const nowMs = Date.now();
+  const cleanHint = profileActiveMatchId
+    ? normalizeRoomCode(profileActiveMatchId)
+    : '';
+  let staleActiveMatchId = false;
+
+  if (cleanHint && isValidRoomCodeFormat(cleanHint)) {
+    try {
+      const hintSnap = await getDoc(doc(db, 'rooms', cleanHint));
+      if (hintSnap.exists()) {
+        const hintDoc = hintSnap.data() as FirestoreRoomDoc;
+        if (isRoomReconnectable(hintDoc, cleanUid, nowMs)) {
+          return { room: hintDoc, staleActiveMatchId: false };
+        }
+        staleActiveMatchId = true;
+      } else {
+        staleActiveMatchId = true;
+      }
+    } catch (error) {
+      console.warn('[reconnect] Failed to read activeMatchId room:', {
+        roomCode: cleanHint,
+        uid: cleanUid,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  const found: FirestoreRoomDoc[] = [];
+  const runParticipantQuery = async (field: 'hostUid' | 'guestUid') => {
+    try {
+      const q = query(
+        collection(db, 'rooms'),
+        where(field, '==', cleanUid),
+        where('status', 'in', ['playing', 'round_over']),
+        limit(5)
+      );
+      const snap = await getDocs(q);
+      for (const d of snap.docs) {
+        found.push(d.data() as FirestoreRoomDoc);
+      }
+    } catch (error) {
+      console.warn(`[reconnect] Fallback query (${field}) skipped:`, {
+        uid: cleanUid,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
+  await Promise.all([
+    runParticipantQuery('hostUid'),
+    runParticipantQuery('guestUid'),
+  ]);
+
+  const best = pickMostRecentActiveRoom(found, cleanUid, nowMs);
+  return {
+    room: best,
+    staleActiveMatchId: staleActiveMatchId && !best,
+  };
+}
+
+export async function markOnlinePlayerDisconnected(
+  roomCode: string,
+  side: Player,
+  disconnectedAtMs: number = Date.now(),
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<void> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  if (!isValidRoomCodeFormat(cleanCode)) return;
+  if (
+    localRoomState?.status &&
+    localRoomState.status !== 'playing' &&
+    localRoomState.status !== 'round_over'
+  ) {
+    return;
+  }
+  const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+  const payload = {
+    [`disconnectedAt.${side}`]: Math.round(disconnectedAtMs),
+    updatedAt: serverTimestamp(),
+  };
+  logRoomWrite('updateDoc', roomPath, payload, localRoomState);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (existing.status !== 'playing' && existing.status !== 'round_over') return;
+      tx.update(roomRef, payload);
+    });
+  } catch (error) {
+    logFirestoreError(error, OperationType.UPDATE, roomPath, payload);
+  }
+}
+
+export async function clearOnlinePlayerDisconnected(
+  roomCode: string,
+  side: Player,
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<void> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  if (!isValidRoomCodeFormat(cleanCode)) return;
+  if (
+    localRoomState?.status &&
+    localRoomState.status !== 'playing' &&
+    localRoomState.status !== 'round_over'
+  ) {
+    return;
+  }
+  const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+  const payload = {
+    [`disconnectedAt.${side}`]: null,
+    updatedAt: serverTimestamp(),
+  };
+  logRoomWrite('updateDoc', roomPath, payload, localRoomState);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (existing.status !== 'playing' && existing.status !== 'round_over') return;
+      tx.update(roomRef, payload);
+    });
+  } catch (error) {
+    logFirestoreError(error, OperationType.UPDATE, roomPath, payload);
+  }
+}
+
+export function buildReopenedWaitingRoomPatch(
+  existing: FirestoreRoomDoc,
+  nowMs: number = Date.now()
+): Partial<FirestoreRoomDoc> {
+  const hostSide: Player = existing.hostSide === 'black' ? 'black' : 'white';
+  const guestSide: Player = getOppositeSide(hostSide);
+  const hostPlayer = existing.players?.[hostSide] ?? buildWaitingPlayerSlot(hostSide);
+  const waitingGuest = buildWaitingPlayerSlot(guestSide);
+  const players: Record<Player, MatchPlayer> =
+    hostSide === 'white'
+      ? { white: hostPlayer, black: waitingGuest }
+      : { white: waitingGuest, black: hostPlayer };
+  const gameConfig: GameConfig = {
+    mode: existing.mode,
+    opponent: 'online',
+    aiDifficulty: 'medium',
+    targetScore: existing.targetScore,
+    scoringMode: existing.scoringMode,
+  };
+  return {
+    guestUid: null,
+    players,
+    status: 'waiting',
+    scores: { white: 0, black: 0 },
+    roundNumber: 1,
+    seriesNumber: normalizeSeriesNumber(existing.seriesNumber) + 1,
+    marsCount: { white: 0, black: 0 },
+    lastRoundResult: null,
+    nextRoundStarter: null,
+    boardState: sanitizeBoardStateForFirestore(createInitialGameState(gameConfig)),
+    turnDeadline: null,
+    turnStartedAtMs: null,
+    reserveBankMs: createInitialReserveBankMs(normalizeStake(existing.stake ?? 0)),
+    rakeAmount: 0,
+    winAmount: 0,
+    payoutSettled: false,
+    payoutWinnerUid: null,
+    winReason: null,
+    disconnectedAt: { white: null, black: null },
+    rematchOffer: null,
+    hostLastSeenMs: nowMs,
+  };
+}
+
+export async function voteOnlineRematch(
+  roomCode: string,
+  side: Player,
+  vote: 'yes' | 'no',
+  nowMs: number = Date.now()
+): Promise<FirestoreRoomDoc | null> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  const roomRef = doc(db, 'rooms', cleanCode);
+  const roomPath = `rooms/${cleanCode}`;
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return null;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (existing.status !== 'match_over') return existing;
+      const prevOffer = sanitizeRematchOffer(existing.rematchOffer) ?? {
+        votes: { white: null, black: null },
+        expiresAtMs: nowMs + REMATCH_OFFER_TIMEOUT_MS,
+        outcome: 'pending' as const,
+        nextRoomCode: null,
+      };
+      if (prevOffer.outcome && prevOffer.outcome !== 'pending') {
+        return existing;
+      }
+      const nextVotes = {
+        white: prevOffer.votes?.white ?? null,
+        black: prevOffer.votes?.black ?? null,
+        [side]: vote,
+      };
+      const bothYes = nextVotes.white === 'yes' && nextVotes.black === 'yes';
+      const anyNo = nextVotes.white === 'no' || nextVotes.black === 'no';
+      const nextOutcome: RematchOfferState['outcome'] = anyNo
+        ? 'declined'
+        : bothYes
+        ? 'accepted'
+        : 'pending';
+
+      const stake = normalizeStake(existing.stake ?? 0);
+      // For free matches, immediately restart when both vote yes.
+      if (bothYes && stake === 0 && existing.guestUid) {
+        const gameConfig: GameConfig = {
+          mode: existing.mode,
+          opponent: 'online',
+          aiDifficulty: 'medium',
+          targetScore: existing.targetScore,
+          scoringMode: existing.scoringMode,
+        };
+        const restartedBoard = sanitizeBoardStateForFirestore(
+          createInitialGameState(gameConfig)
+        );
+        const turnDurationSec =
+          typeof existing.turnDurationSec === 'number' &&
+          Number.isFinite(existing.turnDurationSec)
+            ? existing.turnDurationSec
+            : DEFAULT_TURN_DURATION_SEC;
+        const patch = {
+          status: 'playing' as const,
+          scores: { white: 0, black: 0 },
+          roundNumber: 1,
+          seriesNumber: normalizeSeriesNumber(existing.seriesNumber) + 1,
+          marsCount: { white: 0, black: 0 },
+          lastRoundResult: null,
+          nextRoundStarter: null,
+          boardState: restartedBoard,
+          turnDeadline: Math.round(nowMs + turnDurationSec * 1000),
+          turnStartedAt: serverTimestamp(),
+          turnStartedAtMs: nowMs,
+          winReason: null,
+          disconnectedAt: { white: null, black: null },
+          rematchOffer: null,
+          updatedAt: serverTimestamp(),
+        };
+        tx.update(roomRef, patch);
+        return {
+          ...existing,
+          ...patch,
+          rematchOffer: null,
+          disconnectedAt: { white: null, black: null },
+        };
+      }
+
+      const nextOffer: RematchOfferState = {
+        votes: nextVotes,
+        expiresAtMs: prevOffer.expiresAtMs ?? nowMs + REMATCH_OFFER_TIMEOUT_MS,
+        outcome: nextOutcome,
+        nextRoomCode: prevOffer.nextRoomCode ?? null,
+      };
+      tx.update(roomRef, {
+        rematchOffer: nextOffer,
+        updatedAt: serverTimestamp(),
+      });
+      return { ...existing, rematchOffer: nextOffer };
+    });
+  } catch (error) {
+    logFirestoreError(error, OperationType.UPDATE, roomPath);
+    throw error;
+  }
+}
+
+export async function markOnlineRematchTimeout(
+  roomCode: string,
+  nowMs: number = Date.now()
+): Promise<FirestoreRoomDoc | null> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  const roomRef = doc(db, 'rooms', cleanCode);
+  const roomPath = `rooms/${cleanCode}`;
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return null;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (existing.status !== 'match_over') return existing;
+      const prevOffer = sanitizeRematchOffer(existing.rematchOffer);
+      if (prevOffer?.outcome && prevOffer.outcome !== 'pending') {
+        return existing;
+      }
+      const nextOffer: RematchOfferState = {
+        votes: prevOffer?.votes ?? { white: null, black: null },
+        expiresAtMs: prevOffer?.expiresAtMs ?? nowMs,
+        outcome: 'timeout',
+        nextRoomCode: prevOffer?.nextRoomCode ?? null,
+      };
+      tx.update(roomRef, {
+        rematchOffer: nextOffer,
+        updatedAt: serverTimestamp(),
+      });
+      return { ...existing, rematchOffer: nextOffer };
+    });
+  } catch (error) {
+    logFirestoreError(error, OperationType.UPDATE, roomPath);
+    return null;
+  }
+}
+
+export async function setOnlineRematchNextRoomCode(
+  roomCode: string,
+  nextRoomCode: string
+): Promise<void> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  const cleanNext = normalizeRoomCode(nextRoomCode);
+  const roomRef = doc(db, 'rooms', cleanCode);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (existing.status !== 'match_over') return;
+      const prevOffer = sanitizeRematchOffer(existing.rematchOffer) ?? {
+        votes: { white: 'yes', black: 'yes' },
+        expiresAtMs: null,
+        outcome: 'accepted' as const,
+        nextRoomCode: null,
+      };
+      tx.update(roomRef, {
+        rematchOffer: {
+          ...prevOffer,
+          outcome: 'accepted',
+          nextRoomCode: cleanNext,
+        },
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    logFirestoreError(error, OperationType.UPDATE, `rooms/${cleanCode}`);
+  }
+}
+
+export async function reopenFreeOnlineRoomToWaiting(
+  roomCode: string,
+  nowMs: number = Date.now()
+): Promise<FirestoreRoomDoc | null> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  const roomRef = doc(db, 'rooms', cleanCode);
+  const roomPath = `rooms/${cleanCode}`;
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return null;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (normalizeStake(existing.stake ?? 0) > 0) {
+        return existing;
+      }
+      if (existing.status === 'waiting') {
+        return existing;
+      }
+      if (existing.status !== 'match_over') {
+        return existing;
+      }
+      const patch = buildReopenedWaitingRoomPatch(existing, nowMs);
+      tx.update(roomRef, {
+        ...patch,
+        turnStartedAt: null,
+        updatedAt: serverTimestamp(),
+      });
+      return { ...existing, ...patch };
+    });
+  } catch (error) {
+    logFirestoreError(error, OperationType.UPDATE, roomPath);
+    throw error;
+  }
 }

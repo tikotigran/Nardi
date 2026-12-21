@@ -68,6 +68,7 @@ export interface PlayerProfile {
   modeStats?: PlayerModeStats;
   lastRatedRoomCode?: string | null;
   lastRatedMatchKey?: string | null;
+  activeMatchId?: string | null;
   coinsBalance?: number;
   shopCoinsBalance?: number;
   equippedBoardSkinId?: string | null;
@@ -585,6 +586,17 @@ export interface RoomState {
   localSide?: Player;
   hostSide?: Player;
   colorChoice?: TableColorChoice;
+  disconnectedAt?: Partial<Record<Player, number | null>>;
+  rematchOffer?: RematchOfferState | null;
   adminDiceRoll?: AdminDiceRollMeta | null;
+}
+
+export type RematchVote = 'yes' | 'no' | null;
+
+export interface RematchOfferState {
+  votes?: Partial<Record<Player, RematchVote>>;
+  expiresAtMs?: number | null;
+  outcome?: 'pending' | 'accepted' | 'declined' | 'timeout' | null;
+  nextRoomCode?: string | null;
 }
 

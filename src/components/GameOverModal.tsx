@@ -25,6 +25,10 @@ export interface MatchRatingFeedback {
 interface GameOverModalProps {
   room: RoomState;
   ratingFeedback?: MatchRatingFeedback | null;
+  rematchSecondsLeft?: number | null;
+  rematchBusy?: boolean;
+  onRematchYes?: () => void;
+  onRematchNo?: () => void;
   onNextRound: () => void;
   onRematch: () => void;
   onBackToMenu: () => void;
@@ -33,6 +37,10 @@ interface GameOverModalProps {
 export const GameOverModal: React.FC<GameOverModalProps> = ({
   room,
   ratingFeedback = null,
+  rematchSecondsLeft = null,
+  rematchBusy = false,
+  onRematchYes,
+  onRematchNo,
   onNextRound,
   onRematch,
   onBackToMenu,
@@ -72,9 +80,20 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
     ? players[lastRoundResult.winner]
     : players.white;
   const matchWinnerSide = scores.white >= scores.black ? 'white' : 'black';
+  const matchLoserSide = matchWinnerSide === 'white' ? 'black' : 'white';
   const matchWinnerPlayer = players[matchWinnerSide];
+  const matchLoserPlayer = players[matchLoserSide];
+  const localSide = room.localSide ?? 'white';
   const viewerWonMatch =
-    room.opponent !== 'online' || (room.localSide ?? 'white') === matchWinnerSide;
+    room.opponent !== 'online' || localSide === matchWinnerSide;
+  const isOnlineSurrenderMatchOver =
+    room.opponent === 'online' &&
+    isMatchOver &&
+    room.winReason === 'surrender';
+  const isTimeoutMatchOver = isMatchOver && room.winReason === 'timeout';
+  const localRematchVote = room.rematchOffer?.votes?.[localSide] ?? null;
+  const oppSide = localSide === 'white' ? 'black' : 'white';
+  const oppRematchVote = room.rematchOffer?.votes?.[oppSide] ?? null;
 
   const rankDescription = lastRoundResult
     ? lastRoundResult.byTimeout || room.winReason === 'timeout'
@@ -150,6 +169,11 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           {!isAbandoned && lastRoundResult && (
             <p className="mt-1.5 text-sm font-medium text-[var(--color-accent)]">
               {rankDescription} (+{lastRoundResult.pointsAwarded})
+            </p>
+          )}
+          {!isAbandoned && isMatchOver && room.opponent === 'online' && (
+            <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+              Победитель: <span className="font-semibold text-emerald-400">{matchWinnerPlayer.name}</span> · Проигравший: <span className="font-semibold text-rose-400">{matchLoserPlayer.name}</span>
             </p>
           )}
         </div>
@@ -326,6 +350,32 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           </div>
         )}
 
+        {isOnlineSurrenderMatchOver && (
+          <div
+            className="mt-4 rounded-xl border border-[var(--color-accent-border)] bg-[var(--color-surface-elevated)] p-3.5 text-center"
+            data-testid="rematch-offer-panel"
+          >
+            <div className="text-sm font-bold text-[var(--color-text)]">
+              Хотите сыграть ещё?
+            </div>
+            <div className="mt-1 text-xs text-[var(--color-text-secondary)]">
+              {localRematchVote === 'yes' && oppRematchVote !== 'yes'
+                ? 'Вы согласились. Ожидание ответа соперника…'
+                : oppRematchVote === 'yes'
+                ? `${players[oppSide].name} хочет сыграть ещё!`
+                : 'Те же правила и та же ставка.'}
+              {typeof rematchSecondsLeft === 'number' && (
+                <span
+                  className="ml-1.5 font-mono-tabular font-semibold text-[var(--color-accent)]"
+                  data-testid="rematch-countdown"
+                >
+                  ({Math.max(0, rematchSecondsLeft)} с)
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="mt-5 flex flex-col sm:flex-row gap-3">
           {isAbandoned ? (
             <button
@@ -337,9 +387,33 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               <Home className="w-4 h-4" />
               <span>{t('goReturnLobby')}</span>
             </button>
+          ) : isOnlineSurrenderMatchOver && onRematchYes && onRematchNo ? (
+            <>
+              <button
+                type="button"
+                data-testid="rematch-yes-btn"
+                disabled={rematchBusy || localRematchVote === 'yes'}
+                onClick={onRematchYes}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-60 text-[var(--color-accent-text)] font-bold text-sm transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>
+                  {localRematchVote === 'yes' ? 'Ожидание…' : 'Да'}
+                </span>
+              </button>
+              <button
+                type="button"
+                data-testid="rematch-no-btn"
+                disabled={rematchBusy}
+                onClick={onRematchNo}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-[#562925] bg-[#2a1513] hover:bg-[#3a1c19] disabled:opacity-60 text-[#f3cbc6] font-semibold text-sm transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+              >
+                <span>Нет</span>
+              </button>
+            </>
           ) : isMatchOver ? (
             <>
-              {!isPaidMatch && (
+              {!isPaidMatch && !isTimeoutMatchOver && (
                 <button
                   type="button"
                   data-start="true"
@@ -356,9 +430,9 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 data-testid="back-to-settings-btn"
                 onClick={onBackToMenu}
                 className={`${
-                  isPaidMatch ? 'flex-1' : ''
+                  isPaidMatch || isTimeoutMatchOver ? 'flex-1' : ''
                 } inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl ${
-                  isPaidMatch
+                  isPaidMatch || isTimeoutMatchOver
                     ? 'bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] text-[var(--color-accent-text)] font-bold'
                     : 'border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-[var(--color-text-secondary)] font-semibold'
                 } text-sm transition-colors whitespace-nowrap cursor-pointer`}

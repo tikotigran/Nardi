@@ -20,27 +20,40 @@ import {
   FirestoreRoomDoc,
   HOST_ONLINE_TIMEOUT_MS,
   LocalRoomStateSnapshot,
+  OnlineMovePushResult,
+  REMATCH_OFFER_TIMEOUT_MS,
   abandonOnlineRoom,
   buildNewOnlineRoomPayload,
+  buildReopenedWaitingRoomPatch,
   buildSanitizedPlayer,
   claimOnlineTimeoutVictory,
+  clearOnlinePlayerDisconnected,
   closeStaleWaitingRoom,
   createOnlineRoom,
   deleteWaitingOnlineRoom,
+  findActiveOnlineRoomForUser,
   firestoreDocToRoomState,
   getOppositeSide,
   isRoomHostOnline,
+  isRoomReconnectable,
   isRoomStale,
   joinOnlineRoomByCode,
   listOpenOnlineRooms,
+  markOnlinePlayerDisconnected,
+  markOnlineRematchTimeout,
+  pickMostRecentActiveRoom,
   pushOnlineMove,
   pushOnlineNextRoundOrRematch,
   pushOnlineRoundResolution,
   pushWaitingHostHeartbeat,
+  reopenFreeOnlineRoomToWaiting,
   resetOnlineOpeningTie,
+  sanitizeRematchOffer,
+  setOnlineRematchNextRoomCode,
   submitOnlineOpeningDie,
   subscribeToOnlineRoom,
   subscribeToOpenOnlineRooms,
+  voteOnlineRematch,
 } from './onlineRoomService';
 import {
   DEFAULT_RAKE_PERCENT,
@@ -600,7 +613,7 @@ export async function pushTableMove(
     turnStartedAtMs?: number | null;
     reserveBankMs?: Record<Player, number>;
   }
-): Promise<void> {
+): Promise<OnlineMovePushResult> {
   if (transport === 'firebase') {
     return pushOnlineMove(
       tableId,
@@ -612,7 +625,12 @@ export async function pushTableMove(
   }
   const current = readLocalTableMap();
   const existing = current[tableId];
-  if (!existing || existing.status === 'abandoned' || existing.status === 'cancelled') return;
+  if (!existing) {
+    return { applied: false, reason: 'not_found', serverStatus: null };
+  }
+  if (existing.status !== 'playing') {
+    return { applied: false, reason: 'room_inactive', serverStatus: existing.status };
+  }
   writeLocalTableMap({
     ...current,
     [tableId]: {
@@ -626,6 +644,7 @@ export async function pushTableMove(
       updatedAtMs: Date.now(),
     },
   });
+  return { applied: true, serverStatus: existing.status };
 }
 
 export async function submitTableOpeningDie(
@@ -805,6 +824,9 @@ export async function pushTableRoundResolution(
         : null,
       nextRoundStarter: room.nextRoundStarter ?? null,
       winReason: room.winReason ?? null,
+      ...(room.rematchOffer !== undefined
+        ? { rematchOffer: room.rematchOffer ? { ...room.rematchOffer } : null }
+        : {}),
       rakeAmount,
       winAmount,
       payoutSettled,
@@ -824,7 +846,11 @@ export async function claimTimeoutVictory(
   }
   const current = readLocalTableMap();
   const existing = current[tableId];
-  if (!existing || existing.status !== 'playing' || existing.payoutSettled) {
+  if (
+    !existing ||
+    (existing.status !== 'playing' && existing.status !== 'round_over') ||
+    existing.payoutSettled
+  ) {
     return existing ?? null;
   }
 
@@ -1043,3 +1069,248 @@ export async function closeStaleWaitingTable(
   );
   writeLocalTableMap(nextMap);
 }
+
+export async function findActiveTableForUser(
+  transport: LobbyTransportKind,
+  actorId: string,
+  profileActiveMatchId?: string | null
+): Promise<{
+  room: OnlineTableDoc | null;
+  staleActiveMatchId: boolean;
+}> {
+  if (transport === 'firebase') {
+    return findActiveOnlineRoomForUser(actorId, profileActiveMatchId);
+  }
+  const cleanUid = (actorId || '').trim();
+  if (!cleanUid) {
+    return { room: null, staleActiveMatchId: false };
+  }
+  const map = readLocalTableMap();
+  const nowMs = Date.now();
+  const hint = (profileActiveMatchId || '').trim().toUpperCase();
+  if (hint) {
+    const hinted = map[hint];
+    if (hinted && isRoomReconnectable(hinted, cleanUid, nowMs)) {
+      return { room: hinted, staleActiveMatchId: false };
+    }
+  }
+  const best = pickMostRecentActiveRoom(Object.values(map), cleanUid, nowMs);
+  return {
+    room: best,
+    staleActiveMatchId: Boolean(hint) && !best,
+  };
+}
+
+export async function markPlayerDisconnected(
+  transport: LobbyTransportKind,
+  tableId: string,
+  side: Player,
+  disconnectedAtMs: number = Date.now(),
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<void> {
+  if (transport === 'firebase') {
+    return markOnlinePlayerDisconnected(tableId, side, disconnectedAtMs, localRoomState);
+  }
+  const current = readLocalTableMap();
+  const existing = current[tableId];
+  if (!existing || (existing.status !== 'playing' && existing.status !== 'round_over')) {
+    return;
+  }
+  writeLocalTableMap({
+    ...current,
+    [tableId]: {
+      ...existing,
+      disconnectedAt: {
+        white: existing.disconnectedAt?.white ?? null,
+        black: existing.disconnectedAt?.black ?? null,
+        [side]: Math.round(disconnectedAtMs),
+      },
+      updatedAtMs: Date.now(),
+    },
+  });
+}
+
+export async function clearPlayerDisconnected(
+  transport: LobbyTransportKind,
+  tableId: string,
+  side: Player,
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<void> {
+  if (transport === 'firebase') {
+    return clearOnlinePlayerDisconnected(tableId, side, localRoomState);
+  }
+  const current = readLocalTableMap();
+  const existing = current[tableId];
+  if (!existing || (existing.status !== 'playing' && existing.status !== 'round_over')) {
+    return;
+  }
+  writeLocalTableMap({
+    ...current,
+    [tableId]: {
+      ...existing,
+      disconnectedAt: {
+        white: existing.disconnectedAt?.white ?? null,
+        black: existing.disconnectedAt?.black ?? null,
+        [side]: null,
+      },
+      updatedAtMs: Date.now(),
+    },
+  });
+}
+
+export async function voteTableRematch(
+  transport: LobbyTransportKind,
+  tableId: string,
+  side: Player,
+  vote: 'yes' | 'no',
+  nowMs: number = Date.now()
+): Promise<OnlineTableDoc | null> {
+  if (transport === 'firebase') {
+    return voteOnlineRematch(tableId, side, vote, nowMs);
+  }
+  const current = readLocalTableMap();
+  const existing = current[tableId];
+  if (!existing || existing.status !== 'match_over') return existing ?? null;
+  const prevOffer = sanitizeRematchOffer(existing.rematchOffer) ?? {
+    votes: { white: null, black: null },
+    expiresAtMs: nowMs + REMATCH_OFFER_TIMEOUT_MS,
+    outcome: 'pending' as const,
+    nextRoomCode: null,
+  };
+  if (prevOffer.outcome && prevOffer.outcome !== 'pending') {
+    return existing;
+  }
+  const nextVotes = {
+    white: prevOffer.votes?.white ?? null,
+    black: prevOffer.votes?.black ?? null,
+    [side]: vote,
+  };
+  const bothYes = nextVotes.white === 'yes' && nextVotes.black === 'yes';
+  const anyNo = nextVotes.white === 'no' || nextVotes.black === 'no';
+  const stake = normalizeStake(existing.stake ?? 0);
+
+  if (bothYes && stake === 0 && existing.guestUid) {
+    const restarted: OnlineTableDoc & { updatedAtMs?: number } = {
+      ...existing,
+      status: 'playing',
+      scores: { white: 0, black: 0 },
+      roundNumber: 1,
+      seriesNumber: Math.max(1, Math.round(existing.seriesNumber ?? 1)) + 1,
+      marsCount: { white: 0, black: 0 },
+      lastRoundResult: null,
+      nextRoundStarter: null,
+      boardState: buildReopenedWaitingRoomPatch(existing, nowMs).boardState!,
+      turnDeadline: nowMs + existing.turnDurationSec * 1000,
+      turnStartedAtMs: nowMs,
+      winReason: null,
+      disconnectedAt: { white: null, black: null },
+      rematchOffer: null,
+      updatedAtMs: nowMs,
+    };
+    writeLocalTableMap({ ...current, [tableId]: restarted });
+    return restarted;
+  }
+
+  const nextOffer = {
+    votes: nextVotes,
+    expiresAtMs: prevOffer.expiresAtMs ?? nowMs + REMATCH_OFFER_TIMEOUT_MS,
+    outcome: anyNo ? ('declined' as const) : bothYes ? ('accepted' as const) : ('pending' as const),
+    nextRoomCode: prevOffer.nextRoomCode ?? null,
+  };
+  const updated: OnlineTableDoc & { updatedAtMs?: number } = {
+    ...existing,
+    rematchOffer: nextOffer,
+    updatedAtMs: nowMs,
+  };
+  writeLocalTableMap({ ...current, [tableId]: updated });
+  return updated;
+}
+
+export async function markTableRematchTimeout(
+  transport: LobbyTransportKind,
+  tableId: string,
+  nowMs: number = Date.now()
+): Promise<OnlineTableDoc | null> {
+  if (transport === 'firebase') {
+    return markOnlineRematchTimeout(tableId, nowMs);
+  }
+  const current = readLocalTableMap();
+  const existing = current[tableId];
+  if (!existing || existing.status !== 'match_over') return existing ?? null;
+  const prevOffer = sanitizeRematchOffer(existing.rematchOffer);
+  if (prevOffer?.outcome && prevOffer.outcome !== 'pending') {
+    return existing;
+  }
+  const nextOffer = {
+    votes: prevOffer?.votes ?? { white: null, black: null },
+    expiresAtMs: prevOffer?.expiresAtMs ?? nowMs,
+    outcome: 'timeout' as const,
+    nextRoomCode: prevOffer?.nextRoomCode ?? null,
+  };
+  const updated: OnlineTableDoc & { updatedAtMs?: number } = {
+    ...existing,
+    rematchOffer: nextOffer,
+    updatedAtMs: nowMs,
+  };
+  writeLocalTableMap({ ...current, [tableId]: updated });
+  return updated;
+}
+
+export async function setTableRematchNextRoomCode(
+  transport: LobbyTransportKind,
+  tableId: string,
+  nextRoomCode: string
+): Promise<void> {
+  if (transport === 'firebase') {
+    return setOnlineRematchNextRoomCode(tableId, nextRoomCode);
+  }
+  const current = readLocalTableMap();
+  const existing = current[tableId];
+  if (!existing || existing.status !== 'match_over') return;
+  const prevOffer = sanitizeRematchOffer(existing.rematchOffer) ?? {
+    votes: { white: 'yes', black: 'yes' },
+    expiresAtMs: null,
+    outcome: 'accepted' as const,
+    nextRoomCode: null,
+  };
+  writeLocalTableMap({
+    ...current,
+    [tableId]: {
+      ...existing,
+      rematchOffer: {
+        ...prevOffer,
+        outcome: 'accepted',
+        nextRoomCode: nextRoomCode.trim().toUpperCase(),
+      },
+      updatedAtMs: Date.now(),
+    },
+  });
+}
+
+export async function reopenFreeTableToWaiting(
+  transport: LobbyTransportKind,
+  tableId: string,
+  nowMs: number = Date.now()
+): Promise<OnlineTableDoc | null> {
+  if (transport === 'firebase') {
+    return reopenFreeOnlineRoomToWaiting(tableId, nowMs);
+  }
+  const current = readLocalTableMap();
+  const existing = current[tableId];
+  if (!existing || normalizeStake(existing.stake ?? 0) > 0) {
+    return existing ?? null;
+  }
+  if (existing.status !== 'match_over') {
+    return existing;
+  }
+  const patch = buildReopenedWaitingRoomPatch(existing, nowMs);
+  const updated: OnlineTableDoc & { updatedAtMs?: number } = {
+    ...existing,
+    ...patch,
+    updatedAtMs: nowMs,
+  };
+  writeLocalTableMap({ ...current, [tableId]: updated });
+  return updated;
+}
+
+

@@ -67,6 +67,7 @@ interface FirestoreUserDoc {
   modeStats?: PlayerModeStats;
   lastRatedRoomCode?: string | null;
   lastRatedMatchKey?: string | null;
+  activeMatchId?: string | null;
   isBanned?: boolean;
   bannedReason?: string | null;
   coinsBalance?: number;
@@ -271,6 +272,10 @@ function mapFirestoreUserDocToProfile(
       typeof data.lastRatedRoomCode === 'string' ? data.lastRatedRoomCode : null,
     lastRatedMatchKey:
       typeof data.lastRatedMatchKey === 'string' ? data.lastRatedMatchKey : null,
+    activeMatchId:
+      typeof data.activeMatchId === 'string' && data.activeMatchId.trim()
+        ? data.activeMatchId.trim().toUpperCase()
+        : null,
     isBanned: data.isBanned === true,
     bannedReason: typeof data.bannedReason === 'string' ? data.bannedReason : null,
     coinsBalance:
@@ -845,6 +850,12 @@ export async function saveCloudUserProfile(
       exists && typeof existingData?.lastRatedMatchKey === 'string'
         ? existingData.lastRatedMatchKey
         : null,
+    activeMatchId:
+      exists &&
+      typeof existingData?.activeMatchId === 'string' &&
+      existingData.activeMatchId.trim()
+        ? existingData.activeMatchId.trim().toUpperCase()
+        : null,
     isBanned: existingData?.isBanned === true,
     bannedReason:
       typeof existingData?.bannedReason === 'string'
@@ -1151,6 +1162,7 @@ export async function recordOnlineMatchOutcomeInFirestore(
         modeStats: next.modeStats,
         lastRatedRoomCode: cleanCode,
         lastRatedMatchKey: matchKey,
+        activeMatchId: null,
         updatedAt: serverTimestamp(),
       };
 
@@ -1219,5 +1231,43 @@ export async function recordOnlineMatchOutcomeInFirestore(
       message: error instanceof Error ? error.message : String(error),
     });
     handleFirestoreError(error, OperationType.UPDATE, userPath);
+  }
+}
+
+/**
+ * Sets or clears `activeMatchId` on the user's own Firestore profile document.
+ * Non-fatal when older live rules don't include `activeMatchId` yet — reconnect
+ * still works through the `rooms` fallback query.
+ */
+export async function setCloudUserActiveMatchId(
+  uid: string,
+  roomCode: string | null
+): Promise<boolean> {
+  const cleanUid = (uid || '').trim();
+  if (!cleanUid) return false;
+  const cleanCode = roomCode ? roomCode.trim().toUpperCase() : null;
+  if (cleanCode && !/^[A-Z0-9-]{4,16}$/.test(cleanCode)) {
+    return false;
+  }
+  const userPath = `users/${cleanUid}`;
+  try {
+    await updateDoc(doc(db, 'users', cleanUid), {
+      activeMatchId: cleanCode,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    console.warn('[reconnect] Failed to update activeMatchId:', {
+      path: userPath,
+      activeMatchId: cleanCode,
+      code:
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : isPermissionDeniedError(error)
+          ? 'permission-denied'
+          : 'unknown',
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return false;
   }
 }

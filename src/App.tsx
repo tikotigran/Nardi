@@ -27,6 +27,7 @@ import { GameSidebar } from './components/GameSidebar';
 import { OnlineLobbyScreen } from './components/OnlineLobbyScreen';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { ProfileModal } from './components/ProfileModal';
+import { ReconnectMatchModal } from './components/ReconnectMatchModal';
 import { RegistrationModal } from './components/RegistrationModal';
 import { RulesModal } from './components/RulesModal';
 import { SkinShopModal } from './components/SkinShopModal';
@@ -115,21 +116,28 @@ import {
   abandonTable,
   cancelWaitingTable,
   claimTimeoutVictory,
+  clearPlayerDisconnected,
   closeStaleWaitingTable,
   createLobbyTable,
+  findActiveTableForUser,
   getLobbyTransportKind,
   getSessionActorId,
   isFirebaseConfigured,
   joinLobbyTable,
   listOpenTables,
+  markPlayerDisconnected,
+  markTableRematchTimeout,
   pushTableMove,
   pushTableNextRoundOrRematch,
   pushTableRoundResolution,
   pushWaitingTableHeartbeat,
+  reopenFreeTableToWaiting,
   resetTableOpeningTie,
+  setTableRematchNextRoomCode,
   submitTableOpeningDie,
   subscribeToOpenTables,
   subscribeToTable,
+  voteTableRematch,
 } from './services/lobbyService';
 import {
   createMatchRoom,
@@ -141,6 +149,8 @@ import {
   updateBoardInRoom,
 } from './services/matchService';
 import {
+  DISCONNECT_WAIT_TIMEOUT_MS,
+  REMATCH_OFFER_TIMEOUT_MS,
   firestoreDocToRoomState,
   isRoomHostOnline,
   normalizeRoomCode,
@@ -165,6 +175,7 @@ import {
   linkTelegramCloudSession,
   recordOnlineMatchOutcomeInFirestore,
   saveCloudUserProfile,
+  setCloudUserActiveMatchId,
 } from './services/userProfileService';
 import { DEFAULT_ECONOMY_CONFIG } from './services/adminLogic';
 import {
@@ -331,6 +342,17 @@ export default function App() {
     errorCode?: string;
     message?: string;
   } | null>(null);
+  const [reconnectCandidate, setReconnectCandidate] =
+    useState<OnlineTableDoc | null>(null);
+  const [reconnectBusy, setReconnectBusy] = useState(false);
+  const [reconnectError, setReconnectError] = useState<string | null>(null);
+  const reconnectCheckedForRef = useRef<string | null>(null);
+  const [rematchBusy, setRematchBusy] = useState(false);
+  const rematchFinalizedKeyRef = useRef<string | null>(null);
+  const rematchNextRoomJoinedRef = useRef<string | null>(null);
+  const rematchTimedOutKeyRef = useRef<string | null>(null);
+  const paidRematchCreatingKeyRef = useRef<string | null>(null);
+  const timeoutRedirectedKeyRef = useRef<string | null>(null);
   const [accountInitialTab, setAccountInitialTab] = useState<
     'profile' | 'wallet'
   >('profile');
@@ -1320,6 +1342,211 @@ export default function App() {
     screen,
   ]);
 
+  const updateLocalActiveMatchId = useCallback(
+    (nextRoomCode: string | null) => {
+      const current = profileRef.current;
+      if ((current.activeMatchId ?? null) === nextRoomCode) return;
+      const nextProfile: PlayerProfile = {
+        ...current,
+        activeMatchId: nextRoomCode,
+      };
+      profileRef.current = nextProfile;
+      savePlayerProfile(nextProfile);
+      const tgUser = getTelegramUserContext();
+      if (tgUser) saveTelegramLocalProfile(tgUser.id, nextProfile);
+      setProfile(nextProfile);
+    },
+    []
+  );
+
+  const persistActiveMatchId = useCallback(
+    (targetRoomCode: string | null) => {
+      updateLocalActiveMatchId(targetRoomCode);
+      if (lobbyTransport === 'firebase' && authUser && currentActorId) {
+        void setCloudUserActiveMatchId(currentActorId, targetRoomCode);
+      }
+    },
+    [authUser, currentActorId, lobbyTransport, updateLocalActiveMatchId]
+  );
+
+  // Sync activeMatchId on profile for real online matches (never for bot/local matches).
+  useEffect(() => {
+    if (screen !== 'playing' || room.opponent !== 'online' || !room.roomCode) {
+      return;
+    }
+    const isActiveOnline =
+      (room.status === 'playing' || room.status === 'round_over') &&
+      Boolean(room.guestUid);
+    if (isActiveOnline) {
+      if (profileRef.current.activeMatchId !== room.roomCode) {
+        persistActiveMatchId(room.roomCode);
+      }
+      return;
+    }
+    if (
+      (room.status === 'abandoned' || room.status === 'cancelled') &&
+      profileRef.current.activeMatchId === room.roomCode
+    ) {
+      persistActiveMatchId(null);
+    }
+  }, [
+    persistActiveMatchId,
+    room.guestUid,
+    room.opponent,
+    room.roomCode,
+    room.status,
+    screen,
+  ]);
+
+  // Presence tracking during an active online match: mark disconnectedAt on tab close/offline
+  // WITHOUT forfeiting immediately, and clear disconnectedAt when the player returns.
+  useEffect(() => {
+    if (
+      screen !== 'playing' ||
+      room.opponent !== 'online' ||
+      !room.roomCode ||
+      !room.guestUid ||
+      (room.status !== 'playing' && room.status !== 'round_over')
+    ) {
+      return;
+    }
+    const code = room.roomCode;
+    const localSide: Player = room.localSide ?? 'white';
+    const roomSnapshot = {
+      hostUid: room.hostUid,
+      guestUid: room.guestUid,
+      status: room.status,
+    };
+
+    if (room.disconnectedAt?.[localSide]) {
+      void clearPlayerDisconnected(
+        transportRef.current,
+        code,
+        localSide,
+        roomSnapshot
+      );
+    }
+
+    const markOffline = () => {
+      void markPlayerDisconnected(
+        transportRef.current,
+        code,
+        localSide,
+        Date.now(),
+        roomSnapshot
+      );
+    };
+
+    const markOnline = () => {
+      if (document.visibilityState === 'visible') {
+        void clearPlayerDisconnected(
+          transportRef.current,
+          code,
+          localSide,
+          roomSnapshot
+        );
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        markOffline();
+      } else if (document.visibilityState === 'visible') {
+        markOnline();
+      }
+    };
+
+    window.addEventListener('pagehide', markOffline);
+    window.addEventListener('beforeunload', markOffline);
+    window.addEventListener('offline', markOffline);
+    window.addEventListener('online', markOnline);
+    window.addEventListener('focus', markOnline);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.removeEventListener('pagehide', markOffline);
+      window.removeEventListener('beforeunload', markOffline);
+      window.removeEventListener('offline', markOffline);
+      window.removeEventListener('online', markOnline);
+      window.removeEventListener('focus', markOnline);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [
+    room.disconnectedAt,
+    room.guestUid,
+    room.hostUid,
+    room.localSide,
+    room.opponent,
+    room.roomCode,
+    room.status,
+    screen,
+  ]);
+
+  // Check once per session/account if the player has an unfinished online match to reconnect to.
+  useEffect(() => {
+    if (
+      authLoading ||
+      (authUser ? !cloudProfileLoaded : !guestEntered) ||
+      !currentActorId
+    ) {
+      return;
+    }
+    if (
+      screen === 'playing' &&
+      roomRef.current.opponent === 'online' &&
+      (roomRef.current.status === 'playing' ||
+        roomRef.current.status === 'round_over')
+    ) {
+      return;
+    }
+    const checkKey = `${currentActorId}:${lobbyTransport}`;
+    if (reconnectCheckedForRef.current === checkKey) {
+      return;
+    }
+    reconnectCheckedForRef.current = checkKey;
+
+    let cancelled = false;
+    void findActiveTableForUser(
+      lobbyTransport,
+      currentActorId,
+      profileRef.current.activeMatchId
+    )
+      .then((res) => {
+        if (cancelled) return;
+        if (res.staleActiveMatchId) {
+          persistActiveMatchId(null);
+        }
+        if (!res.room) return;
+        // If user opened the matching invite link (?room=NRD-XXXX), let invite auto-join reconnect directly.
+        if (
+          initialRoomParam &&
+          normalizeRoomCode(initialRoomParam) ===
+            normalizeRoomCode(res.room.roomCode)
+        ) {
+          return;
+        }
+        setReconnectError(null);
+        setReconnectCandidate(res.room);
+      })
+      .catch((err) => {
+        console.warn('[reconnect] Failed to check active match:', err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authLoading,
+    authUser,
+    cloudProfileLoaded,
+    currentActorId,
+    guestEntered,
+    initialRoomParam,
+    lobbyTransport,
+    persistActiveMatchId,
+    screen,
+  ]);
+
   const attachOnlineRoom = useCallback(
     (code: string, actorId: string, transport: LobbyTransportKind) => {
       detachOnlineRoom();
@@ -1357,6 +1584,18 @@ export default function App() {
           const prevRoom = roomRef.current;
 
           if (docData.status === 'waiting') {
+            if (docData.hostUid !== actorId && docData.guestUid === null) {
+              detachOnlineRoom();
+              setMatchRatingFeedback(null);
+              setScreen('lobby');
+              return;
+            }
+            if (prevRoom.status === 'match_over') {
+              recordedMatchIdRef.current = null;
+              timeoutClaimedKeyRef.current = null;
+              setMatchRatingFeedback(null);
+              resetDiceRollVisuals();
+            }
             roomRef.current = nextRoom;
             setRoom(nextRoom);
             if (screenRef.current !== 'playing') {
@@ -1376,6 +1615,14 @@ export default function App() {
             screenRef.current === 'playing' &&
             prevRoom.roomCode === nextRoom.roomCode
           ) {
+            if (
+              prevRoom.status === 'match_over' &&
+              nextRoom.status === 'playing'
+            ) {
+              recordedMatchIdRef.current = null;
+              timeoutClaimedKeyRef.current = null;
+              setMatchRatingFeedback(null);
+            }
             if (
               (nextRoom.status === 'round_over' ||
                 nextRoom.status === 'match_over') &&
@@ -1584,6 +1831,374 @@ export default function App() {
     screen,
   ]);
 
+  // Keep ticking clock while opponent is disconnected or surrender rematch offer is pending.
+  useEffect(() => {
+    if (screen !== 'playing' || room.opponent !== 'online') return;
+    const localSide: Player = room.localSide ?? 'white';
+    const oppSide: Player = localSide === 'white' ? 'black' : 'white';
+    const waitingDisconnect =
+      (room.status === 'playing' || room.status === 'round_over') &&
+      Boolean(room.disconnectedAt?.[oppSide]);
+    const waitingRematch =
+      room.status === 'match_over' &&
+      room.winReason === 'surrender' &&
+      Boolean(room.rematchOffer?.expiresAtMs) &&
+      (!room.rematchOffer?.outcome || room.rematchOffer.outcome === 'pending');
+    if (!waitingDisconnect && !waitingRematch) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [
+    room.disconnectedAt,
+    room.localSide,
+    room.opponent,
+    room.rematchOffer?.expiresAtMs,
+    room.rematchOffer?.outcome,
+    room.status,
+    room.winReason,
+    screen,
+  ]);
+
+  // Claim technical timeout victory if disconnected opponent exceeds DISCONNECT_WAIT_TIMEOUT_MS.
+  useEffect(() => {
+    if (
+      screen !== 'playing' ||
+      room.opponent !== 'online' ||
+      !room.roomCode ||
+      !room.guestUid ||
+      (room.status !== 'playing' && room.status !== 'round_over')
+    ) {
+      return;
+    }
+    const localSide: Player = room.localSide ?? 'white';
+    const oppSide: Player = localSide === 'white' ? 'black' : 'white';
+    const oppDisconnectedAt = room.disconnectedAt?.[oppSide] ?? null;
+    if (!oppDisconnectedAt) return;
+    if (nowMs - oppDisconnectedAt < DISCONNECT_WAIT_TIMEOUT_MS) return;
+
+    const claimKey = `${room.roomCode}:disconnect_timeout:${oppSide}:${oppDisconnectedAt}`;
+    if (timeoutClaimedKeyRef.current === claimKey) return;
+    timeoutClaimedKeyRef.current = claimKey;
+
+    void claimTimeoutVictory(lobbyTransport, room.roomCode, oppSide)
+      .then((updatedDoc) => {
+        if (updatedDoc && updatedDoc.status === 'match_over') {
+          const settledRoom = firestoreDocToRoomState(
+            updatedDoc,
+            currentActorId
+          );
+          roomRef.current = settledRoom;
+          setRoom(settledRoom);
+        }
+      })
+      .catch(() => {
+        window.setTimeout(() => {
+          if (timeoutClaimedKeyRef.current === claimKey) {
+            timeoutClaimedKeyRef.current = null;
+          }
+        }, 2000);
+      });
+  }, [
+    currentActorId,
+    lobbyTransport,
+    nowMs,
+    room.disconnectedAt,
+    room.guestUid,
+    room.localSide,
+    room.opponent,
+    room.roomCode,
+    room.status,
+    screen,
+  ]);
+
+  const finishMatchAndReopenOrRedirect = useCallback(
+    async (finishedRoom: RoomState, guestNotice: string) => {
+      const code = finishedRoom.roomCode;
+      const isHost = Boolean(
+        finishedRoom.hostUid && finishedRoom.hostUid === currentActorId
+      );
+      const stake = finishedRoom.stake ?? 0;
+
+      persistActiveMatchId(null);
+      if (
+        typeof window !== 'undefined' &&
+        window.location.search.includes('room=')
+      ) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+
+      if (!isHost || !code) {
+        detachOnlineRoom();
+        setMatchRatingFeedback(null);
+        setOnlineError(guestNotice);
+        setScreen('lobby');
+        return;
+      }
+
+      clearScheduledTimers();
+      aiRunningTurnRef.current = null;
+      lastOpeningRollKeyRef.current = null;
+      lastDiceRollKeyRef.current = null;
+      resetDiceRollVisuals();
+      setSelectedSource(null);
+      setMatchRatingFeedback(null);
+      recordedMatchIdRef.current = null;
+      timeoutClaimedKeyRef.current = null;
+
+      try {
+        if (stake === 0) {
+          const reopened = await reopenFreeTableToWaiting(
+            transportRef.current,
+            code,
+            Date.now()
+          );
+          if (reopened) {
+            const waitingRoom = firestoreDocToRoomState(reopened, currentActorId);
+            roomRef.current = waitingRoom;
+            setRoom(waitingRoom);
+            setOnlineError(null);
+            setScreen('playing');
+            return;
+          }
+        } else {
+          const created = await createLobbyTable({
+            transport: lobbyTransport,
+            mode: finishedRoom.mode,
+            targetScore: finishedRoom.targetScore,
+            scoringMode: finishedRoom.scoringMode,
+            colorChoice: finishedRoom.colorChoice ?? 'auto',
+            stake,
+            rakePercent: finishedRoom.rakePercent,
+            profile: profileRef.current,
+            hostUid: currentActorId,
+          });
+          const waitingRoom = firestoreDocToRoomState(created, currentActorId);
+          roomRef.current = waitingRoom;
+          setRoom(waitingRoom);
+          setOnlineError(null);
+          setScreen('playing');
+          attachOnlineRoom(created.roomCode, currentActorId, lobbyTransport);
+          return;
+        }
+      } catch (err) {
+        detachOnlineRoom();
+        setOnlineError(
+          err instanceof Error
+            ? err.message
+            : 'Не удалось заново открыть стол. Возвращаемся в лобби.'
+        );
+        setScreen('lobby');
+        return;
+      }
+
+      detachOnlineRoom();
+      setScreen('lobby');
+    },
+    [
+      attachOnlineRoom,
+      clearScheduledTimers,
+      currentActorId,
+      detachOnlineRoom,
+      lobbyTransport,
+      persistActiveMatchId,
+      resetDiceRollVisuals,
+    ]
+  );
+
+  // When a match finishes by timeout (disconnect grace period or turn timer),
+  // skip "Play again?" completely: guest returns to lobby, host stays at waiting table.
+  useEffect(() => {
+    if (
+      screen !== 'playing' ||
+      room.opponent !== 'online' ||
+      room.status !== 'match_over' ||
+      room.winReason !== 'timeout' ||
+      !room.roomCode
+    ) {
+      return;
+    }
+    const key = `${room.roomCode}:${room.seriesNumber ?? 1}:timeout`;
+    if (timeoutRedirectedKeyRef.current === key) return;
+    if (matchRatingFeedback?.status === 'saving') return;
+    if ((room.stake ?? 0) > 0 && !room.payoutSettled) {
+      const safetyTimer = window.setTimeout(() => {
+        if (timeoutRedirectedKeyRef.current === key) return;
+        timeoutRedirectedKeyRef.current = key;
+        void finishMatchAndReopenOrRedirect(
+          roomRef.current,
+          'Матч завершён по истечении таймера. Вы возвращены в лобби.'
+        );
+      }, 3500);
+      return () => window.clearTimeout(safetyTimer);
+    }
+
+    const timer = window.setTimeout(() => {
+      if (timeoutRedirectedKeyRef.current === key) return;
+      timeoutRedirectedKeyRef.current = key;
+      void finishMatchAndReopenOrRedirect(
+        roomRef.current,
+        'Матч завершён по истечении таймера. Вы возвращены в лобби.'
+      );
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [
+    finishMatchAndReopenOrRedirect,
+    matchRatingFeedback?.status,
+    room.opponent,
+    room.payoutSettled,
+    room.roomCode,
+    room.seriesNumber,
+    room.stake,
+    room.status,
+    room.winReason,
+    screen,
+  ]);
+
+  // Monitor post-surrender "Хотите сыграть ещё?" timer and outcome.
+  useEffect(() => {
+    if (
+      screen !== 'playing' ||
+      room.opponent !== 'online' ||
+      room.status !== 'match_over' ||
+      room.winReason !== 'surrender' ||
+      !room.roomCode
+    ) {
+      return;
+    }
+    const code = room.roomCode;
+    const offer = room.rematchOffer;
+    const outcome = offer?.outcome ?? 'pending';
+    const expiresAtMs = offer?.expiresAtMs ?? null;
+    const matchKey = `${code}:${room.seriesNumber ?? 1}:surrender`;
+
+    if (
+      outcome === 'pending' &&
+      expiresAtMs &&
+      nowMs >= expiresAtMs &&
+      rematchTimedOutKeyRef.current !== matchKey
+    ) {
+      rematchTimedOutKeyRef.current = matchKey;
+      void markTableRematchTimeout(lobbyTransport, code, nowMs);
+      return;
+    }
+
+    if (outcome === 'declined' || outcome === 'timeout') {
+      if (rematchFinalizedKeyRef.current === matchKey) return;
+      if (matchRatingFeedback?.status === 'saving') return;
+      rematchFinalizedKeyRef.current = matchKey;
+      void finishMatchAndReopenOrRedirect(
+        roomRef.current,
+        outcome === 'declined'
+          ? 'Реванш отклонён. Вы возвращены в лобби.'
+          : 'Время ожидания ответа истекло. Вы возвращены в лобби.'
+      );
+      return;
+    }
+
+    // Paid match rematch: host creates a brand-new room with same rules/stake; guest auto-joins it.
+    if (outcome === 'accepted' && (room.stake ?? 0) > 0) {
+      const isHost = Boolean(room.hostUid && room.hostUid === currentActorId);
+      const nextCode = offer?.nextRoomCode ?? null;
+      if (isHost && !nextCode) {
+        if (paidRematchCreatingKeyRef.current === matchKey) return;
+        if (matchRatingFeedback?.status === 'saving') return;
+        paidRematchCreatingKeyRef.current = matchKey;
+        void (async () => {
+          try {
+            const created = await createLobbyTable({
+              transport: lobbyTransport,
+              mode: roomRef.current.mode,
+              targetScore: roomRef.current.targetScore,
+              scoringMode: roomRef.current.scoringMode,
+              colorChoice: roomRef.current.colorChoice ?? 'auto',
+              stake: roomRef.current.stake ?? 0,
+              rakePercent: roomRef.current.rakePercent,
+              profile: profileRef.current,
+              hostUid: currentActorId,
+            });
+            await setTableRematchNextRoomCode(
+              lobbyTransport,
+              code,
+              created.roomCode
+            );
+            const nextRoom = firestoreDocToRoomState(created, currentActorId);
+            clearScheduledTimers();
+            resetDiceRollVisuals();
+            setSelectedSource(null);
+            setMatchRatingFeedback(null);
+            recordedMatchIdRef.current = null;
+            timeoutClaimedKeyRef.current = null;
+            roomRef.current = nextRoom;
+            setRoom(nextRoom);
+            setNowMs(Date.now());
+            setScreen('playing');
+            attachOnlineRoom(created.roomCode, currentActorId, lobbyTransport);
+          } catch (err) {
+            setOnlineError(
+              err instanceof Error
+                ? err.message
+                : 'Не удалось создать стол для реванша.'
+            );
+            detachOnlineRoom();
+            setScreen('lobby');
+          }
+        })();
+      } else if (!isHost && nextCode) {
+        if (rematchNextRoomJoinedRef.current === nextCode) return;
+        rematchNextRoomJoinedRef.current = nextCode;
+        void (async () => {
+          try {
+            const res = await joinLobbyTable({
+              transport: lobbyTransport,
+              tableId: nextCode,
+              profile: profileRef.current,
+              guestUid: currentActorId,
+            });
+            const nextRoom = firestoreDocToRoomState(res.room, currentActorId);
+            clearScheduledTimers();
+            resetDiceRollVisuals();
+            setSelectedSource(null);
+            setMatchRatingFeedback(null);
+            recordedMatchIdRef.current = null;
+            timeoutClaimedKeyRef.current = null;
+            roomRef.current = nextRoom;
+            setRoom(nextRoom);
+            setNowMs(Date.now());
+            setScreen('playing');
+            attachOnlineRoom(res.room.roomCode, currentActorId, lobbyTransport);
+          } catch (err) {
+            setOnlineError(
+              err instanceof Error
+                ? err.message
+                : 'Не удалось подключиться к реваншу.'
+            );
+            detachOnlineRoom();
+            setScreen('lobby');
+          }
+        })();
+      }
+    }
+  }, [
+    attachOnlineRoom,
+    clearScheduledTimers,
+    currentActorId,
+    detachOnlineRoom,
+    finishMatchAndReopenOrRedirect,
+    lobbyTransport,
+    matchRatingFeedback?.status,
+    nowMs,
+    resetDiceRollVisuals,
+    room.hostUid,
+    room.opponent,
+    room.rematchOffer,
+    room.roomCode,
+    room.seriesNumber,
+    room.stake,
+    room.status,
+    room.winReason,
+    screen,
+  ]);
+
   // Sync document.body.dataset.state
   useEffect(() => {
     const gating =
@@ -1667,6 +2282,7 @@ export default function App() {
               modeStats: res.modeStats,
               lastRatedRoomCode: code,
               lastRatedMatchKey: res.matchKey,
+              activeMatchId: null,
             };
             profileRef.current = nextProfile;
             savePlayerProfile(nextProfile);
@@ -1711,6 +2327,7 @@ export default function App() {
                 ? 'Нет прав Firestore для записи рейтинга и статистики (permission-denied). Опубликуйте обновлённые firestore.rules в Firebase Console (Админ-панель → Магазин → «Скопировать firestore.rules»).'
                 : 'Ошибка сохранения рейтинга и статистики матча в Firestore. Подробности записаны в консоль.',
             });
+            persistActiveMatchId(null);
           });
       };
       attemptRecord(0);
@@ -1728,16 +2345,22 @@ export default function App() {
     const roundsPlayedDelta = Math.max(1, Math.round(room.roundNumber || 1));
     const wonByMars = marsWinsDelta > 0 && myWonMatch;
     const prevProfile = profileRef.current;
-    const nextProfile = recordMatchOutcome(prevProfile, {
-      won: myWonMatch,
-      wonByMars,
-      marsWinsDelta,
-      marsLossesDelta,
-      roundsPlayedDelta,
-      mode: room.mode,
-      isOnline: true,
-    });
+    const nextProfile: PlayerProfile = {
+      ...recordMatchOutcome(prevProfile, {
+        won: myWonMatch,
+        wonByMars,
+        marsWinsDelta,
+        marsLossesDelta,
+        roundsPlayedDelta,
+        mode: room.mode,
+        isOnline: true,
+      }),
+      activeMatchId: null,
+    };
     profileRef.current = nextProfile;
+    savePlayerProfile(nextProfile);
+    const tgUser = getTelegramUserContext();
+    if (tgUser) saveTelegramLocalProfile(tgUser.id, nextProfile);
     setProfile(nextProfile);
     setMatchRatingFeedback({
       matchKey,
@@ -1763,6 +2386,7 @@ export default function App() {
     room.scores,
     room.seriesNumber,
     room.status,
+    persistActiveMatchId,
     screen,
   ]);
 
@@ -1805,9 +2429,25 @@ export default function App() {
               turnStartedAtMs: nextRoom.turnStartedAtMs,
               reserveBankMs: nextRoom.reserveBankMs,
             }
-          ).catch((err) => {
-            console.error('Failed to push online move:', err);
-          });
+          )
+            .then((result) => {
+              if (!result.applied) {
+                setOnlineError(
+                  result.reason === 'not_found'
+                    ? 'Комната больше не существует.'
+                    : 'Ход не сохранён: матч уже завершён или закрыт.'
+                );
+              }
+            })
+            .catch((err) => {
+              console.error('Failed to push online move:', err);
+              const isPerm = isPermissionDeniedError(err);
+              setOnlineError(
+                isPerm
+                  ? 'Нет прав Firestore для сохранения хода (permission-denied). Возможно, матч уже завершён, либо не опубликованы актуальные firestore.rules.'
+                  : 'Не удалось сохранить ход. Проверьте соединение.'
+              );
+            });
         }
       }
     },
@@ -2871,18 +3511,20 @@ export default function App() {
           roomSnapshot
         ).catch(() => {});
       } else if (
-        (currentRoom.stake ?? 0) > 0 &&
-        (currentRoom.status === 'playing' || currentRoom.status === 'round_over')
+        (currentRoom.status === 'playing' || currentRoom.status === 'round_over') &&
+        Boolean(currentRoom.guestUid)
       ) {
-        const forfeited = forfeitMatchByLeave(
-          currentRoom,
-          currentRoom.localSide ?? 'white'
-        );
-        void pushTableRoundResolution(
+        // Keep the online match active so the player can reconnect instead of instantly forfeiting.
+        void markPlayerDisconnected(
           transportRef.current,
           currentRoom.roomCode,
-          forfeited
+          currentRoom.localSide ?? 'white',
+          Date.now(),
+          roomSnapshot
         ).catch(() => {});
+        if (profileRef.current.activeMatchId !== currentRoom.roomCode) {
+          persistActiveMatchId(currentRoom.roomCode);
+        }
       } else if (
         currentRoom.status !== 'abandoned' &&
         currentRoom.status !== 'cancelled' &&
@@ -2893,6 +3535,8 @@ export default function App() {
           currentRoom.roomCode,
           roomSnapshot
         ).catch(() => {});
+      } else if (profileRef.current.activeMatchId === currentRoom.roomCode) {
+        persistActiveMatchId(null);
       }
     }
     detachOnlineRoom();
@@ -2907,7 +3551,194 @@ export default function App() {
     setOnlineError(null);
     setMatchRatingFeedback(null);
     setScreen('lobby');
-  }, [clearScheduledTimers, detachOnlineRoom, resetDiceRollVisuals]);
+  }, [clearScheduledTimers, detachOnlineRoom, persistActiveMatchId, resetDiceRollVisuals]);
+
+  const handleReconnectToMatch = useCallback(async () => {
+    if (!reconnectCandidate) return;
+    setReconnectBusy(true);
+    setReconnectError(null);
+    try {
+      preloadSkinAssets(activeSkinAssets);
+      const fresh = await findActiveTableForUser(
+        lobbyTransport,
+        currentActorId,
+        reconnectCandidate.roomCode
+      );
+      const targetDoc =
+        fresh.room &&
+        normalizeRoomCode(fresh.room.roomCode) ===
+          normalizeRoomCode(reconnectCandidate.roomCode)
+          ? fresh.room
+          : null;
+      if (!targetDoc) {
+        persistActiveMatchId(null);
+        setReconnectCandidate(null);
+        setOnlineError('Матч уже завершён или недоступен.');
+        return;
+      }
+
+      const nextRoom = firestoreDocToRoomState(targetDoc, currentActorId);
+      const localSide: Player = nextRoom.localSide ?? 'white';
+      if (nextRoom.roomCode) {
+        void clearPlayerDisconnected(
+          lobbyTransport,
+          nextRoom.roomCode,
+          localSide,
+          {
+            hostUid: nextRoom.hostUid,
+            guestUid: nextRoom.guestUid,
+            status: nextRoom.status,
+          }
+        );
+      }
+
+      clearScheduledTimers();
+      aiRunningTurnRef.current = null;
+      lastOpeningRollKeyRef.current = null;
+      lastDiceRollKeyRef.current = null;
+      resetDiceRollVisuals();
+      setSelectedSource(null);
+      setMatchRatingFeedback(null);
+      setOnlineError(null);
+
+      roomRef.current = nextRoom;
+      setRoom(nextRoom);
+      setNowMs(Date.now());
+      setReconnectCandidate(null);
+      setScreen('playing');
+      attachOnlineRoom(targetDoc.roomCode, currentActorId, lobbyTransport);
+    } catch (err) {
+      setReconnectError(
+        err instanceof Error
+          ? err.message
+          : 'Не удалось вернуться в игру. Попробуйте ещё раз.'
+      );
+    } finally {
+      setReconnectBusy(false);
+    }
+  }, [
+    activeSkinAssets,
+    attachOnlineRoom,
+    clearScheduledTimers,
+    currentActorId,
+    lobbyTransport,
+    persistActiveMatchId,
+    reconnectCandidate,
+    resetDiceRollVisuals,
+  ]);
+
+  const handleSurrenderReconnectMatch = useCallback(async () => {
+    if (!reconnectCandidate) return;
+    setReconnectBusy(true);
+    setReconnectError(null);
+    const code = reconnectCandidate.roomCode;
+    try {
+      const fresh = await findActiveTableForUser(
+        lobbyTransport,
+        currentActorId,
+        code
+      );
+      const targetDoc =
+        fresh.room &&
+        normalizeRoomCode(fresh.room.roomCode) === normalizeRoomCode(code)
+          ? fresh.room
+          : null;
+
+      if (targetDoc) {
+        const currentRoomState = firestoreDocToRoomState(
+          targetDoc,
+          currentActorId
+        );
+        const localSide: Player = currentRoomState.localSide ?? 'white';
+        const forfeited = forfeitMatchByLeave(currentRoomState, localSide);
+        await pushTableRoundResolution(lobbyTransport, code, forfeited);
+
+        if (lobbyTransport === 'firebase' && authUser) {
+          try {
+            const res = await recordOnlineMatchOutcomeInFirestore(
+              currentActorId,
+              code
+            );
+            if (res) {
+              const prevProfile = profileRef.current;
+              const nextProfile: PlayerProfile = {
+                ...prevProfile,
+                rating: res.rating,
+                gamesPlayed: res.gamesPlayed,
+                wins: res.wins,
+                losses: res.losses,
+                currentWinStreak: res.currentWinStreak,
+                bestWinStreak: res.bestWinStreak,
+                stats: res.stats,
+                modeStats: res.modeStats,
+                lastRatedRoomCode: code,
+                lastRatedMatchKey: res.matchKey,
+                activeMatchId: null,
+              };
+              profileRef.current = nextProfile;
+              savePlayerProfile(nextProfile);
+              const tgUser = getTelegramUserContext();
+              if (tgUser) saveTelegramLocalProfile(tgUser.id, nextProfile);
+              setProfile(nextProfile);
+              setCloudProfileSynced(true);
+            }
+          } catch (err) {
+            const isPermDenied = isPermissionDeniedError(err);
+            console.error('[reconnect] Failed to record surrender outcome:', err);
+            setOnlineError(
+              isPermDenied
+                ? 'Сдача засчитана, но нет прав Firestore для записи рейтинга (permission-denied). Опубликуйте firestore.rules.'
+                : 'Сдача засчитана, но не удалось обновить рейтинг в Firestore.'
+            );
+          }
+        } else {
+          const oppSide: Player = localSide === 'white' ? 'black' : 'white';
+          const marsCounts = resolveSeriesMarsCounts(forfeited);
+          const prevProfile = profileRef.current;
+          const nextProfile: PlayerProfile = {
+            ...recordMatchOutcome(prevProfile, {
+              won: false,
+              wonByMars: false,
+              marsWinsDelta: marsCounts[localSide],
+              marsLossesDelta: marsCounts[oppSide],
+              roundsPlayedDelta: Math.max(1, Math.round(forfeited.roundNumber || 1)),
+              mode: forfeited.mode,
+              isOnline: true,
+            }),
+            activeMatchId: null,
+          };
+          profileRef.current = nextProfile;
+          savePlayerProfile(nextProfile);
+          const tgUser = getTelegramUserContext();
+          if (tgUser) saveTelegramLocalProfile(tgUser.id, nextProfile);
+          setProfile(nextProfile);
+        }
+      }
+
+      persistActiveMatchId(null);
+      if (
+        typeof window !== 'undefined' &&
+        window.location.search.includes('room=')
+      ) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+      setReconnectCandidate(null);
+    } catch (err) {
+      setReconnectError(
+        err instanceof Error
+          ? err.message
+          : 'Не удалось завершить матч. Проверьте соединение и попробуйте снова.'
+      );
+    } finally {
+      setReconnectBusy(false);
+    }
+  }, [
+    authUser,
+    currentActorId,
+    lobbyTransport,
+    persistActiveMatchId,
+    reconnectCandidate,
+  ]);
 
   const handleNextRound = useCallback(() => {
     clearScheduledTimers();
@@ -2978,20 +3809,78 @@ export default function App() {
         : currentRoom.opponent === 'local'
         ? currentRoom.boardState.currentPlayer
         : currentRoom.localSide ?? 'white';
-    const nextRoom = surrenderCurrentRound(currentRoom, surrenderingSide);
-    roomRef.current = nextRoom;
-    setRoom(nextRoom);
 
     if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
+      const forfeited: RoomState = {
+        ...forfeitMatchByLeave(currentRoom, surrenderingSide),
+        rematchOffer: {
+          votes: { white: null, black: null },
+          expiresAtMs: Date.now() + REMATCH_OFFER_TIMEOUT_MS,
+          outcome: 'pending',
+          nextRoomCode: null,
+        },
+      };
+      roomRef.current = forfeited;
+      setRoom(forfeited);
+      setNowMs(Date.now());
       void pushTableRoundResolution(
         transportRef.current,
         currentRoom.roomCode,
-        nextRoom
+        forfeited
       ).catch((err) => {
         console.error('Failed to push surrender:', err);
       });
+      return;
     }
-  }, [clearScheduledTimers, screen]);
+
+    const nextRoom = surrenderCurrentRound(currentRoom, surrenderingSide);
+    roomRef.current = nextRoom;
+    setRoom(nextRoom);
+  }, [clearScheduledTimers, resetDiceRollVisuals, screen]);
+
+  const handleRematchVote = useCallback(
+    async (vote: 'yes' | 'no') => {
+      const currentRoom = roomRef.current;
+      if (
+        currentRoom.opponent !== 'online' ||
+        currentRoom.status !== 'match_over' ||
+        !currentRoom.roomCode
+      ) {
+        return;
+      }
+      const localSide: Player = currentRoom.localSide ?? 'white';
+      setRematchBusy(true);
+      try {
+        const updated = await voteTableRematch(
+          lobbyTransport,
+          currentRoom.roomCode,
+          localSide,
+          vote,
+          Date.now()
+        );
+        if (updated) {
+          const nextRoom = firestoreDocToRoomState(updated, currentActorId);
+          roomRef.current = nextRoom;
+          setRoom(nextRoom);
+          setNowMs(Date.now());
+          if (updated.status === 'playing') {
+            clearScheduledTimers();
+            resetDiceRollVisuals();
+            setSelectedSource(null);
+            setMatchRatingFeedback(null);
+            recordedMatchIdRef.current = null;
+            timeoutClaimedKeyRef.current = null;
+          }
+        }
+      } catch (err) {
+        console.error('Failed to submit rematch vote:', err);
+        setOnlineError('Не удалось отправить ответ на реванш.');
+      } finally {
+        setRematchBusy(false);
+      }
+    },
+    [clearScheduledTimers, currentActorId, lobbyTransport, resetDiceRollVisuals]
+  );
 
   const handleSaveProfile = useCallback(
     (updated: PlayerProfile) => {
@@ -3857,9 +4746,43 @@ export default function App() {
                 ? matchRatingFeedback
                 : null
             }
+            rematchSecondsLeft={
+              room.opponent === 'online' &&
+              room.status === 'match_over' &&
+              room.winReason === 'surrender' &&
+              room.rematchOffer?.expiresAtMs
+                ? Math.max(
+                    0,
+                    Math.ceil((room.rematchOffer.expiresAtMs - nowMs) / 1000)
+                  )
+                : null
+            }
+            rematchBusy={rematchBusy}
+            onRematchYes={() => {
+              void handleRematchVote('yes');
+            }}
+            onRematchNo={() => {
+              void handleRematchVote('no');
+            }}
             onNextRound={handleNextRound}
             onRematch={handleRematch}
             onBackToMenu={handleBackToMenu}
+          />
+        )}
+      {reconnectCandidate &&
+        screen === 'lobby' &&
+        !showSplash &&
+        !showRegistrationGate && (
+          <ReconnectMatchModal
+            room={firestoreDocToRoomState(reconnectCandidate, currentActorId)}
+            busy={reconnectBusy}
+            error={reconnectError}
+            onReconnect={() => {
+              void handleReconnectToMatch();
+            }}
+            onSurrender={() => {
+              void handleSurrenderReconnectMatch();
+            }}
           />
         )}
       <SplashScreen visible={showSplash} />

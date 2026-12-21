@@ -638,7 +638,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'name', 'email', 'country', 'preferredLanguage', 'avatar', 'rating', 'stats',
           'gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak', 'modeStats',
-          'lastRatedRoomCode', 'lastRatedMatchKey',
+          'lastRatedRoomCode', 'lastRatedMatchKey', 'activeMatchId',
           'coinsBalance', 'initial1000Granted', 'initial1000GrantedAt', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'lastRescueClaimAt',
           'lastAdRewardClaimAt', 'adRewardDailyCount', 'adRewardDailyKey',
           'equippedBoardSkinId', 'equippedCheckerSkinId', 'equippedDiceSkinId',
@@ -670,6 +670,7 @@ service cloud.firestore {
         && (!('modeStats' in data) || isValidPlayerModeStats(data.modeStats))
         && (!('lastRatedRoomCode' in data) || data.lastRatedRoomCode == null || isValidRoomCode(data.lastRatedRoomCode))
         && (!('lastRatedMatchKey' in data) || data.lastRatedMatchKey == null || isValidId(data.lastRatedMatchKey))
+        && (!('activeMatchId' in data) || data.activeMatchId == null || isValidRoomCode(data.activeMatchId))
         && (!('coinsBalance' in data) || (data.coinsBalance is int && data.coinsBalance >= 0))
         && (!('initial1000Granted' in data) || data.initial1000Granted is bool)
         && (!('initial1000GrantedAt' in data) || data.initial1000GrantedAt == null || data.initial1000GrantedAt is timestamp)
@@ -1372,8 +1373,9 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/users/$(userId)/ratedMatches/$(matchKey))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'rating', 'gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak',
-          'stats', 'modeStats', 'lastRatedRoomCode', 'lastRatedMatchKey', 'updatedAt'
+          'stats', 'modeStats', 'lastRatedRoomCode', 'lastRatedMatchKey', 'activeMatchId', 'updatedAt'
         ])
+        && (!('activeMatchId' in incoming()) || incoming().activeMatchId == null)
         && incoming().rating == expectedOnlineMatchRating(existing().rating, won)
         && isValidOnlineMatchStatsDelta(existing(), incoming(), won, marsWonDelta, marsLostDelta, roundsDelta)
         && isValidOnlineMatchModeStatsDelta(existing(), incoming().modeStats, room.mode, won, marsWonDelta, marsLostDelta, roundsDelta);
@@ -2059,6 +2061,7 @@ service cloud.firestore {
         && (!('modeStats' in incoming()) || isValidInitialModeStats(incoming().modeStats))
         && (!('lastRatedRoomCode' in incoming()) || incoming().lastRatedRoomCode == null)
         && (!('lastRatedMatchKey' in incoming()) || incoming().lastRatedMatchKey == null)
+        && (!('activeMatchId' in incoming()) || incoming().activeMatchId == null)
         && (!('coinsBalance' in incoming()) || incoming().coinsBalance == 1000)
         && (!('initial1000Granted' in incoming()) || incoming().initial1000Granted == true)
         && (!('initial1000GrantedAt' in incoming()) || incoming().initial1000GrantedAt == request.time)
@@ -2194,6 +2197,19 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['isBanned', 'bannedReason', 'bannedAt', 'updatedAt'])
         && (!('isBanned' in incoming()) || incoming().isBanned is bool)
         && (!('bannedReason' in incoming()) || incoming().bannedReason == null || (incoming().bannedReason is string && incoming().bannedReason.size() <= 200))
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (
+          (!('createdAt' in existing()) || existing().createdAt == null)
+            ? incoming().createdAt == request.time
+            : incoming().createdAt == existing().createdAt
+        )
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isUserDocOwnedByCaller(existing(), userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['activeMatchId', 'updatedAt'])
+        && (!('activeMatchId' in incoming()) || incoming().activeMatchId == null || isValidRoomCode(incoming().activeMatchId))
         && (!('uid' in existing()) || incoming().uid == existing().uid)
         && (
           (!('createdAt' in existing()) || existing().createdAt == null)
@@ -2703,6 +2719,18 @@ service cloud.firestore {
             && (!('stake' in existing()) || incoming().stake == existing().stake)
             && (!('rakePercent' in existing()) || incoming().rakePercent == existing().rakePercent)
             && (
+              !incoming().diff(existing()).affectedKeys().hasAny(['disconnectedAt'])
+              || !('disconnectedAt' in incoming())
+              || incoming().disconnectedAt == null
+              || incoming().disconnectedAt is map
+            )
+            && (
+              !incoming().diff(existing()).affectedKeys().hasAny(['rematchOffer'])
+              || !('rematchOffer' in incoming())
+              || incoming().rematchOffer == null
+              || incoming().rematchOffer is map
+            )
+            && (
               (
                 isActorOwner(existing().hostUid)
                 && existing().status == 'waiting'
@@ -2739,6 +2767,15 @@ service cloud.firestore {
                 && (!('stake' in existing()) || existing().stake == 0 || incoming().status != 'match_over')
               )
             )
+          )
+          || (
+            (isActorOwner(existing().hostUid) || (existing().guestUid != null && isActorOwner(existing().guestUid)))
+            && existing().status == 'match_over'
+            && 'stake' in existing()
+            && existing().stake > 0
+            && incoming().diff(existing()).affectedKeys().hasOnly(['rematchOffer', 'updatedAt'])
+            && (!('rematchOffer' in incoming()) || incoming().rematchOffer == null || incoming().rematchOffer is map)
+            && incoming().updatedAt == request.time
           )
           || (
             isAdmin()

@@ -407,7 +407,7 @@ export function timeoutCurrentMatch(
   room: RoomState,
   losingSide: Player
 ): RoomState {
-  if (room.status !== 'playing') return room;
+  if (room.status !== 'playing' && room.status !== 'round_over') return room;
   const winner: Player = losingSide === 'white' ? 'black' : 'white';
   const needed = Math.max(1, room.targetScore - room.scores[winner]);
   const nextScores = {
