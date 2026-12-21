@@ -1,8 +1,10 @@
 import { ActiveSkinAssets } from './skinShop';
 
 // Module-level decoded image cache keeps active skin bitmaps hot in RAM so
-// newly mounted flying checkers and rolling dice never flash a blank frame.
+// checkers and rolling dice never flash a blank frame or re-decode textures.
 const decodedImageCache = new Map<string, HTMLImageElement>();
+const decodePromiseCache = new Map<string, Promise<boolean>>();
+const preloadedSignatureSet = new Set<string>();
 
 export function collectSkinAssetUrls(assets?: ActiveSkinAssets): string[] {
   if (!assets) return [];
@@ -27,25 +29,73 @@ export function collectSkinAssetUrls(assets?: ActiveSkinAssets): string[] {
   return Array.from(unique);
 }
 
-export function preloadImageUrl(url?: string): void {
-  if (!url || typeof Image === 'undefined') return;
-  if (decodedImageCache.has(url)) return;
-  const img = new Image();
-  img.decoding = 'sync';
-  img.src = url;
-  decodedImageCache.set(url, img);
-  if (typeof img.decode === 'function') {
-    img.decode().catch(() => {
-      // Errors are surfaced by component onError handlers when rendered.
-    });
-  }
+export function getSkinAssetSignature(assets?: ActiveSkinAssets): string {
+  const urls = collectSkinAssetUrls(assets);
+  if (urls.length === 0) return '';
+  return urls.sort().join('\n');
 }
 
-export function preloadSkinAssets(assets?: ActiveSkinAssets): void {
-  if (!assets) return;
-  for (const url of collectSkinAssetUrls(assets)) {
-    preloadImageUrl(url);
+export function preloadImageUrl(url?: string): Promise<boolean> {
+  if (!url || typeof Image === 'undefined') {
+    return Promise.resolve(false);
   }
+  const existingPromise = decodePromiseCache.get(url);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const img = new Image();
+  img.decoding = 'sync';
+  decodedImageCache.set(url, img);
+
+  const promise = new Promise<boolean>((resolve) => {
+    const finish = (ok: boolean) => {
+      resolve(ok);
+    };
+
+    const startDecode = () => {
+      if (typeof img.decode === 'function') {
+        img.decode().then(
+          () => finish(true),
+          () => finish(img.complete && img.naturalWidth > 0)
+        );
+      } else {
+        finish(img.complete && img.naturalWidth > 0);
+      }
+    };
+
+    img.src = url;
+    if (img.complete) {
+      if (img.naturalWidth > 0) {
+        startDecode();
+      } else {
+        finish(false);
+      }
+      return;
+    }
+
+    img.addEventListener('load', () => startDecode(), { once: true });
+    img.addEventListener('error', () => finish(false), { once: true });
+    if (typeof img.decode === 'function') {
+      // Trigger decode early in parallel without rejecting unhandled promises.
+      img.decode().catch(() => {});
+    }
+  });
+
+  decodePromiseCache.set(url, promise);
+  return promise;
+}
+
+export function preloadSkinAssets(assets?: ActiveSkinAssets): Promise<void> {
+  if (!assets) return Promise.resolve();
+  const signature = getSkinAssetSignature(assets);
+  if (!signature) return Promise.resolve();
+  if (preloadedSignatureSet.has(signature)) {
+    return Promise.resolve();
+  }
+  preloadedSignatureSet.add(signature);
+  const urls = collectSkinAssetUrls(assets);
+  return Promise.all(urls.map((url) => preloadImageUrl(url))).then(() => undefined);
 }
 
 export function isSkinImageCached(url?: string): boolean {

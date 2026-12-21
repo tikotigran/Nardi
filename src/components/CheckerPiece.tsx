@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { adjustHexColor } from '../game/boardTheme';
 import { preloadImageUrl } from '../game/skinImagePreloader';
 import { describeSkinImageSource } from '../game/skinShop';
@@ -22,7 +22,7 @@ interface CheckerPieceProps {
   dedicatedImage?: boolean;
 }
 
-export const CheckerPiece: React.FC<CheckerPieceProps> = ({
+const CheckerPieceComponent: React.FC<CheckerPieceProps> = ({
   owner,
   diameterPx,
   shadowDirection = 'down',
@@ -39,15 +39,15 @@ export const CheckerPiece: React.FC<CheckerPieceProps> = ({
   imageUrl,
   dedicatedImage = false,
 }) => {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    setImgFailed(false);
     if (imageUrl) {
-      preloadImageUrl(imageUrl);
+      void preloadImageUrl(imageUrl);
     }
   }, [imageUrl]);
 
+  const imgFailed = Boolean(imageUrl && failedUrl === imageUrl);
   const useCustomImage = Boolean(imageUrl && !imgFailed);
   const isWhite = owner === 'white';
   const depthScale = Math.max(0, Math.min(1.5, reliefDepth / 65));
@@ -107,15 +107,16 @@ export const CheckerPiece: React.FC<CheckerPieceProps> = ({
       : `inset 1.5px 2.5px ${Math.round(5 * (0.4 + 0.6 * depthScale))}px rgba(0, 0, 0, ${insetAlpha}), inset -1px -1px 2px rgba(255, 218, 174, ${Math.min(0.4, 0.24 * depthScale)}), 0 0.75px 1px rgba(255, 220, 180, 0.14)`,
   };
 
-  const handleImageError = () => {
-    setImgFailed(true);
+  const handleImageError = useCallback(() => {
+    if (!imageUrl) return;
+    setFailedUrl(imageUrl);
     if (typeof console !== 'undefined') {
       console.warn('[skin:checkers] Failed to load custom image, falling back to preset:', {
         owner,
         source: describeSkinImageSource(imageUrl),
       });
     }
-  };
+  }, [imageUrl, owner]);
 
   return (
     <div
@@ -257,3 +258,6 @@ export const CheckerPiece: React.FC<CheckerPieceProps> = ({
     </div>
   );
 };
+
+export const CheckerPiece = React.memo(CheckerPieceComponent);
+CheckerPiece.displayName = 'CheckerPiece';

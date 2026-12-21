@@ -270,12 +270,10 @@
 
 @keyframes checker-arrive {
   0% {
-    transform: scale(1.12);
-    opacity: 0.78;
+    transform: scale(1.06);
   }
   100% {
     transform: scale(1);
-    opacity: 1;
   }
 }
 

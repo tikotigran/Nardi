@@ -1,4 +1,12 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   DEFAULT_BOARD_THEME,
   adjustHexColor,
@@ -6,24 +14,39 @@ import {
 } from '../game/boardTheme';
 import {
   CheckerFlightSpec,
-  CheckerLocation,
-  buildHiddenCheckerSlots,
   detectCheckerFlights,
 } from '../game/checkerAnimation';
+import {
+  CheckerPieceIdentity,
+  createCheckerRoster,
+  reconcileCheckerRoster,
+} from '../game/checkerRoster';
 import {
   buildCheckerMoveSoundKey,
   hasBoardPiecesChanged,
 } from '../game/soundEventGuard';
-import { ActiveSkinAssets, describeSkinImageSource } from '../game/skinShop';
+import {
+  ActiveSkinAssets,
+  DiceFaceKey,
+  DiceFacesMap,
+  describeSkinImageSource,
+} from '../game/skinShop';
 import { preloadSkinAssets } from '../game/skinImagePreloader';
-import { BoardThemeConfig, GameState, MoveOption, MoveStep, Player } from '../game/types';
+import {
+  BoardThemeConfig,
+  CheckerStyle,
+  GameState,
+  MoveOption,
+  MoveStep,
+  Player,
+} from '../game/types';
 import { getBoardViewLayout } from '../game/boardView';
 import {
   computeCheckerStackLayout,
   computePointCheckerGeometry,
 } from '../game/stackLayout';
 import { CheckerPiece } from './CheckerPiece';
-import { DiceTray, DieFace } from './DiceTray';
+import { PersistentBoardDice } from './DiceTray';
 import { useI18n } from '../i18n/I18nContext';
 
 interface BackgammonBoardProps {
@@ -52,27 +75,77 @@ interface BackgammonBoardProps {
   }) => void;
 }
 
-interface RenderedFlightItem {
-  spec: CheckerFlightSpec;
-  fromX: number;
-  fromY: number;
-  toX: number;
-  toY: number;
-  diameterPx: number;
+interface SlotRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
 }
 
-interface ActiveFlightBatch {
-  id: string;
-  items: RenderedFlightItem[];
-  hiddenSlots: Map<string, number>;
-  durationMs: number;
+interface BoardSlotRects {
+  points: Record<number, SlotRect>;
+  bar: Record<Player, SlotRect>;
+  bearOff: Record<Player, SlotRect>;
+  leftHalf: SlotRect | null;
+  rightHalf: SlotRect | null;
 }
 
 interface QueuedFlightStep {
   flights: CheckerFlightSpec[];
-  prevState: GameState;
   targetState: GameState;
   moveSoundKey: string;
+}
+
+interface RosterViewState {
+  roster: CheckerPieceIdentity[];
+  movingIds: Set<string>;
+  durationMs: number;
+  animate: boolean;
+  batchSeq: number;
+}
+
+function rectsAlmostEqual(a: SlotRect | null | undefined, b: SlotRect | null | undefined): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    Math.abs(a.left - b.left) < 0.5 &&
+    Math.abs(a.top - b.top) < 0.5 &&
+    Math.abs(a.width - b.width) < 0.5 &&
+    Math.abs(a.height - b.height) < 0.5
+  );
+}
+
+function boardSlotRectsEqual(a: BoardSlotRects | null, b: BoardSlotRects | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (!rectsAlmostEqual(a.leftHalf, b.leftHalf)) return false;
+  if (!rectsAlmostEqual(a.rightHalf, b.rightHalf)) return false;
+  if (!rectsAlmostEqual(a.bar.white, b.bar.white)) return false;
+  if (!rectsAlmostEqual(a.bar.black, b.bar.black)) return false;
+  if (!rectsAlmostEqual(a.bearOff.white, b.bearOff.white)) return false;
+  if (!rectsAlmostEqual(a.bearOff.black, b.bearOff.black)) return false;
+  for (let p = 1; p <= 24; p++) {
+    if (!rectsAlmostEqual(a.points[p], b.points[p])) return false;
+  }
+  return true;
+}
+
+function buildMergedDiceFaces(
+  primary?: DiceFacesMap,
+  fallback?: DiceFacesMap
+): DiceFacesMap | undefined {
+  if (!primary && !fallback) return undefined;
+  const merged: DiceFacesMap = {};
+  let hasAny = false;
+  const keys: DiceFaceKey[] = ['1', '2', '3', '4', '5', '6'];
+  for (const k of keys) {
+    const val = primary?.[k] ?? fallback?.[k];
+    if (val) {
+      merged[k] = val;
+      hasAny = true;
+    }
+  }
+  return hasAny ? merged : undefined;
 }
 
 function buildPointSvgPath(params: {
@@ -126,6 +199,395 @@ function buildPointSvgPath(params: {
   } Q ${leftBaseX} ${baseEdgeY} ${leftBaseX + cr} ${baseEdgeY} Z`;
 }
 
+interface BoardTriangleDefsProps {
+  svgUid: string;
+  oddColor: string;
+  evenColor: string;
+}
+
+const BoardTriangleDefs: React.FC<BoardTriangleDefsProps> = React.memo(
+  ({ svgUid, oddColor, evenColor }) => {
+    const oddTopStop = adjustHexColor(oddColor, 18);
+    const oddTipStop = adjustHexColor(oddColor, -20);
+    const evenTopStop = adjustHexColor(evenColor, 18);
+    const evenTipStop = adjustHexColor(evenColor, -18);
+
+    return (
+      <svg
+        width="0"
+        height="0"
+        className="pointer-events-none absolute overflow-hidden"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={`${svgUid}-pt-odd-t`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={oddTopStop} />
+            <stop offset="55%" stopColor={oddColor} />
+            <stop offset="100%" stopColor={oddTipStop} />
+          </linearGradient>
+          <linearGradient id={`${svgUid}-pt-odd-b`} x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stopColor={oddTopStop} />
+            <stop offset="55%" stopColor={oddColor} />
+            <stop offset="100%" stopColor={oddTipStop} />
+          </linearGradient>
+          <linearGradient id={`${svgUid}-pt-even-t`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={evenTopStop} />
+            <stop offset="55%" stopColor={evenColor} />
+            <stop offset="100%" stopColor={evenTipStop} />
+          </linearGradient>
+          <linearGradient id={`${svgUid}-pt-even-b`} x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stopColor={evenTopStop} />
+            <stop offset="55%" stopColor={evenColor} />
+            <stop offset="100%" stopColor={evenTipStop} />
+          </linearGradient>
+          <pattern
+            id={`${svgUid}-grain`}
+            width="12"
+            height="48"
+            patternUnits="userSpaceOnUse"
+          >
+            <line
+              x1="2"
+              y1="0"
+              x2="2"
+              y2="48"
+              stroke="#180b04"
+              strokeWidth="0.7"
+              strokeOpacity="0.16"
+            />
+            <line
+              x1="5.5"
+              y1="0"
+              x2="5.5"
+              y2="48"
+              stroke="#f5d5a7"
+              strokeWidth="0.6"
+              strokeOpacity="0.11"
+            />
+            <line
+              x1="9.5"
+              y1="0"
+              x2="9.5"
+              y2="48"
+              stroke="#180b04"
+              strokeWidth="0.8"
+              strokeOpacity="0.14"
+            />
+          </pattern>
+        </defs>
+      </svg>
+    );
+  }
+);
+BoardTriangleDefs.displayName = 'BoardTriangleDefs';
+
+interface PointTriangleSvgProps {
+  svgUid: string;
+  isOdd: boolean;
+  isTop: boolean;
+  W: number;
+  H: number;
+  pointPathD: string;
+  pointBorderColor: string;
+  shouldHideDefaultPoints: boolean;
+}
+
+const PointTriangleSvg: React.FC<PointTriangleSvgProps> = React.memo(
+  ({
+    svgUid,
+    isOdd,
+    isTop,
+    W,
+    H,
+    pointPathD,
+    pointBorderColor,
+    shouldHideDefaultPoints,
+  }) => {
+    if (shouldHideDefaultPoints) {
+      return null;
+    }
+    const fillId = isOdd
+      ? `${svgUid}-pt-odd-${isTop ? 't' : 'b'}`
+      : `${svgUid}-pt-even-${isTop ? 't' : 'b'}`;
+    const grainId = `${svgUid}-grain`;
+
+    return (
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute inset-0 h-full w-full"
+        aria-hidden="true"
+      >
+        <path d={pointPathD} fill={`url(#${fillId})`} />
+        <path d={pointPathD} fill={`url(#${grainId})`} />
+        <path
+          d={pointPathD}
+          fill="none"
+          stroke={pointBorderColor}
+          strokeOpacity={0.9}
+          strokeWidth={1.35}
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+);
+PointTriangleSvg.displayName = 'PointTriangleSvg';
+
+interface BoardPointButtonProps {
+  pointNum: number;
+  isTop: boolean;
+  count: number;
+  owner: Player | null;
+  isSourceLegal: boolean;
+  isTargetLegal: boolean;
+  targetDieValue: number | null;
+  targetIsHit: boolean;
+  svgUid: string;
+  W: number;
+  H: number;
+  pointPathD: string;
+  pointBorderColor: string;
+  shouldHideDefaultPoints: boolean;
+  onPointClick: (pointNum: number) => void;
+}
+
+const BoardPointButton: React.FC<BoardPointButtonProps> = React.memo(
+  ({
+    pointNum,
+    isTop,
+    count,
+    owner,
+    isSourceLegal,
+    isTargetLegal,
+    targetDieValue,
+    targetIsHit,
+    svgUid,
+    W,
+    H,
+    pointPathD,
+    pointBorderColor,
+    shouldHideDefaultPoints,
+    onPointClick,
+  }) => {
+    const isOdd = pointNum % 2 === 1;
+    const ownerText =
+      count > 0 ? `${count} ${owner === 'white' ? 'бел.' : 'чёрн.'}` : 'пусто';
+
+    const ariaLabel =
+      isTargetLegal && targetDieValue !== null
+        ? `Пункт ${pointNum}: пойти сюда (+${targetDieValue})${
+            targetIsHit ? ', со сбиванием' : ''
+          }`
+        : isSourceLegal
+        ? `Пункт ${pointNum}: ${ownerText}, выбрать для хода`
+        : `Пункт ${pointNum}: ${ownerText}`;
+
+    return (
+      <button
+        type="button"
+        onClick={() => onPointClick(pointNum)}
+        disabled={!isSourceLegal && !isTargetLegal}
+        data-point={pointNum}
+        data-checker-count={count}
+        aria-label={ariaLabel}
+        className={`relative z-[1] h-full w-full block overflow-visible group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5b869] ${
+          isSourceLegal || isTargetLegal ? 'cursor-pointer' : 'cursor-default'
+        }`}
+      >
+        <PointTriangleSvg
+          svgUid={svgUid}
+          isOdd={isOdd}
+          isTop={isTop}
+          W={W}
+          H={H}
+          pointPathD={pointPathD}
+          pointBorderColor={pointBorderColor}
+          shouldHideDefaultPoints={shouldHideDefaultPoints}
+        />
+      </button>
+    );
+  }
+);
+BoardPointButton.displayName = 'BoardPointButton';
+
+interface BoardNumberRailProps {
+  leftPts: number[];
+  rightPts: number[];
+  position: 'top' | 'bottom';
+  isLongMode: boolean;
+}
+
+const BoardNumberRail: React.FC<BoardNumberRailProps> = React.memo(
+  ({ leftPts, rightPts, position, isLongMode }) => (
+    <div
+      className={`shrink-0 h-4 sm:h-[18px] grid grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr] items-center ${
+        position === 'top' ? 'pb-0.5' : 'pt-0.5'
+      }`}
+      aria-hidden="true"
+    >
+      <div className="grid grid-cols-6 h-full items-center">
+        {leftPts.map((pointNum) => {
+          const isHead = isLongMode && (pointNum === 24 || pointNum === 12);
+          return (
+            <div
+              key={`num-${pointNum}`}
+              className="flex items-center justify-center select-none"
+            >
+              <span
+                className={`font-mono-tabular text-[9px] sm:text-[10px] leading-none ${
+                  isHead
+                    ? 'text-[#f3d193] font-bold'
+                    : 'text-[#bfa37b]/85 font-semibold'
+                }`}
+              >
+                {pointNum}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="h-full" />
+      <div className="grid grid-cols-6 h-full items-center">
+        {rightPts.map((pointNum) => {
+          const isHead = isLongMode && (pointNum === 24 || pointNum === 12);
+          return (
+            <div
+              key={`num-${pointNum}`}
+              className="flex items-center justify-center select-none"
+            >
+              <span
+                className={`font-mono-tabular text-[9px] sm:text-[10px] leading-none ${
+                  isHead
+                    ? 'text-[#f3d193] font-bold'
+                    : 'text-[#bfa37b]/85 font-semibold'
+                }`}
+              >
+                {pointNum}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  )
+);
+BoardNumberRail.displayName = 'BoardNumberRail';
+
+interface PersistentCheckerSlotProps {
+  id: string;
+  owner: Player;
+  locKey: string;
+  stackIndex: number;
+  x: number;
+  y: number;
+  scale: number;
+  opacity: number;
+  zIndex: number;
+  diameterPx: number;
+  shadowDirection: 'up' | 'down';
+  isSelectable: boolean;
+  isSelected: boolean;
+  isLastMoved: boolean;
+  isMoving: boolean;
+  animate: boolean;
+  durationMs: number;
+  outerColor: string;
+  innerColor: string;
+  reliefDepth: number;
+  checkerStyle: CheckerStyle;
+  imageUrl?: string;
+  dedicatedImage: boolean;
+  positioned: boolean;
+}
+
+const PersistentCheckerSlot: React.FC<PersistentCheckerSlotProps> = React.memo(
+  ({
+    id,
+    owner,
+    locKey,
+    stackIndex,
+    x,
+    y,
+    scale,
+    opacity,
+    zIndex,
+    diameterPx,
+    shadowDirection,
+    isSelectable,
+    isSelected,
+    isLastMoved,
+    isMoving,
+    animate,
+    durationMs,
+    outerColor,
+    innerColor,
+    reliefDepth,
+    checkerStyle,
+    imageUrl,
+    dedicatedImage,
+    positioned,
+  }) => {
+    const half = diameterPx / 2;
+    const outerTransform = positioned
+      ? `translate3d(${(x - half).toFixed(2)}px, ${(y - half).toFixed(2)}px, 0) scale(${scale.toFixed(4)})`
+      : 'translate3d(0px, 0px, 0) scale(0.8)';
+
+    const transition =
+      animate && positioned
+        ? `transform ${durationMs}ms cubic-bezier(0.22, 1, 0.36, 1), opacity ${durationMs}ms ease`
+        : 'none';
+
+    return (
+      <div
+        data-checker-id={id}
+        data-checker-idx={stackIndex}
+        data-checker-loc={locKey}
+        data-checker-owner={owner}
+        data-testid={isMoving ? 'flying-checker' : undefined}
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          width: `${diameterPx}px`,
+          height: `${diameterPx}px`,
+          transform: outerTransform,
+          opacity: positioned ? opacity : 0,
+          zIndex,
+          transition,
+          willChange: 'transform, opacity',
+          pointerEvents: 'none',
+        }}
+      >
+        <div
+          className={isMoving ? 'animate-checker-flight-lift' : undefined}
+          style={
+            isMoving
+              ? ({ '--checker-flight-ms': `${durationMs}ms` } as React.CSSProperties)
+              : undefined
+          }
+        >
+          <CheckerPiece
+            owner={owner}
+            diameterPx={diameterPx}
+            shadowDirection={shadowDirection}
+            isSelectable={isSelectable}
+            isSelected={isSelected}
+            isLastMoved={isLastMoved}
+            outerColor={outerColor}
+            innerColor={innerColor}
+            reliefDepth={reliefDepth}
+            checkerStyle={checkerStyle}
+            imageUrl={imageUrl}
+            dedicatedImage={dedicatedImage}
+          />
+        </div>
+      </div>
+    );
+  }
+);
+PersistentCheckerSlot.displayName = 'PersistentCheckerSlot';
+
 export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   state,
   viewerSide = 'white',
@@ -159,29 +621,21 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   const diceImageUrl = skinAssets?.diceImageUrl;
   const diceWhiteFaces = skinAssets?.diceWhiteFaces;
   const diceBlackFaces = skinAssets?.diceBlackFaces;
-  const [boardImgFailed, setBoardImgFailed] = useState(false);
-  const [leftImgFailed, setLeftImgFailed] = useState(false);
-  const [rightImgFailed, setRightImgFailed] = useState(false);
-  const [trianglesImgFailed, setTrianglesImgFailed] = useState(false);
+
+  const [failedBoardUrl, setFailedBoardUrl] = useState<string | null>(null);
+  const [failedLeftUrl, setFailedLeftUrl] = useState<string | null>(null);
+  const [failedRightUrl, setFailedRightUrl] = useState<string | null>(null);
+  const [failedTrianglesUrl, setFailedTrianglesUrl] = useState<string | null>(null);
+
+  const boardImgFailed = Boolean(boardImageUrl && failedBoardUrl === boardImageUrl);
+  const leftImgFailed = Boolean(boardLeftImageUrl && failedLeftUrl === boardLeftImageUrl);
+  const rightImgFailed = Boolean(boardRightImageUrl && failedRightUrl === boardRightImageUrl);
+  const trianglesImgFailed = Boolean(
+    boardTrianglesImageUrl && failedTrianglesUrl === boardTrianglesImageUrl
+  );
 
   useEffect(() => {
-    setBoardImgFailed(false);
-  }, [boardImageUrl]);
-
-  useEffect(() => {
-    setLeftImgFailed(false);
-  }, [boardLeftImageUrl]);
-
-  useEffect(() => {
-    setRightImgFailed(false);
-  }, [boardRightImageUrl]);
-
-  useEffect(() => {
-    setTrianglesImgFailed(false);
-  }, [boardTrianglesImageUrl]);
-
-  useEffect(() => {
-    preloadSkinAssets(skinAssets);
+    void preloadSkinAssets(skinAssets);
   }, [skinAssets]);
 
   const useCustomLeftHalf = Boolean(boardLeftImageUrl && !leftImgFailed);
@@ -212,21 +666,34 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       const b = parseInt(effectiveBarColor.slice(5, 7), 16);
       const a = Math.max(0, Math.min(1, effectiveBarOpacity / 100));
       style.background = `rgba(${r}, ${g}, ${b}, ${a})`;
-      style.borderColor = `rgba(${Math.max(0, r - 28)}, ${Math.max(0, g - 28)}, ${Math.max(0, b - 28)}, ${Math.min(1, a + 0.15)})`;
+      style.borderColor = `rgba(${Math.max(0, r - 28)}, ${Math.max(0, g - 28)}, ${Math.max(
+        0,
+        b - 28
+      )}, ${Math.min(1, a + 0.15)})`;
     } else if (effectiveBarOpacity < 100) {
       style.opacity = Math.max(0, Math.min(1, effectiveBarOpacity / 100));
     }
     return Object.keys(style).length > 0 ? style : undefined;
   }, [effectiveBarColor, effectiveBarOffset, effectiveBarOpacity]);
 
-  const resolveDiceFacesForSide = useCallback(
-    (side: Player) => {
-      const primary = side === 'white' ? diceWhiteFaces : diceBlackFaces;
-      const fallback = side === 'white' ? diceBlackFaces : diceWhiteFaces;
-      if (!primary && !fallback) return undefined;
-      return { ...(fallback ?? {}), ...(primary ?? {}) };
-    },
-    [diceBlackFaces, diceWhiteFaces]
+  // Stable memoized dice face maps keyed by individual URL values (never recreate object on renders)
+  const w1 = diceWhiteFaces?.['1'];
+  const w2 = diceWhiteFaces?.['2'];
+  const w3 = diceWhiteFaces?.['3'];
+  const w4 = diceWhiteFaces?.['4'];
+  const w5 = diceWhiteFaces?.['5'];
+  const w6 = diceWhiteFaces?.['6'];
+  const b1 = diceBlackFaces?.['1'];
+  const b2 = diceBlackFaces?.['2'];
+  const b3 = diceBlackFaces?.['3'];
+  const b4 = diceBlackFaces?.['4'];
+  const b5 = diceBlackFaces?.['5'];
+  const b6 = diceBlackFaces?.['6'];
+
+  const stableWhiteDiceFaces = useMemo(
+    () => buildMergedDiceFaces(diceWhiteFaces, diceBlackFaces),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [w1, w2, w3, w4, w5, w6, b1, b2, b3, b4, b5, b6]
   );
 
   const boardCssVars = useMemo(
@@ -236,18 +703,25 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
   const boardRootRef = useRef<HTMLDivElement | null>(null);
   const quadrantTopLeftRef = useRef<HTMLDivElement | null>(null);
+  const leftHalfRef = useRef<HTMLDivElement | null>(null);
+  const rightHalfRef = useRef<HTMLDivElement | null>(null);
+
   const [slotSize, setSlotSize] = useState<{ width: number; height: number }>({
     width: 56,
     height: 250,
   });
+  const [boardSlotRects, setBoardSlotRects] = useState<BoardSlotRects | null>(null);
 
-  useEffect(() => {
-    const el = quadrantTopLeftRef.current;
-    if (!el) return;
+  const boardLayout = getBoardViewLayout(state.config.mode, viewerSide);
+  const topSide: Player = boardLayout.topBearOffSide;
+  const bottomSide: Player = boardLayout.bottomBearOffSide;
+  const svgUid = useId().replace(/:/g, '');
 
-    const updateSize = () => {
-      const w = el.clientWidth / 6;
-      const h = el.clientHeight;
+  const measureBoardGeometry = useCallback(() => {
+    const qEl = quadrantTopLeftRef.current;
+    if (qEl) {
+      const w = qEl.clientWidth / 6;
+      const h = qEl.clientHeight;
       if (w > 12 && h > 50) {
         setSlotSize((prev) =>
           Math.abs(prev.width - w) < 0.5 && Math.abs(prev.height - h) < 0.5
@@ -255,19 +729,89 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             : { width: w, height: h }
         );
       }
+    }
+
+    const root = boardRootRef.current;
+    if (!root) return;
+    const rootRect = root.getBoundingClientRect();
+    if (rootRect.width <= 0 || rootRect.height <= 0) return;
+
+    const toRel = (el: Element | null): SlotRect | null => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      return {
+        left: r.left - rootRect.left,
+        top: r.top - rootRect.top,
+        width: r.width,
+        height: r.height,
+      };
     };
 
-    updateSize();
+    const points: Record<number, SlotRect> = {};
+    const ptNodes = root.querySelectorAll('[data-point]');
+    ptNodes.forEach((node) => {
+      const num = Number(node.getAttribute('data-point'));
+      if (Number.isFinite(num) && num >= 1 && num <= 24) {
+        const rel = toRel(node);
+        if (rel) points[num] = rel;
+      }
+    });
+
+    const barWhite = toRel(root.querySelector('[data-bar-side="white"]')) ?? {
+      left: rootRect.width / 2,
+      top: rootRect.height * 0.65,
+      width: 0,
+      height: 0,
+    };
+    const barBlack = toRel(root.querySelector('[data-bar-side="black"]')) ?? {
+      left: rootRect.width / 2,
+      top: rootRect.height * 0.35,
+      width: 0,
+      height: 0,
+    };
+
+    const pickTray = (side: Player): SlotRect => {
+      const desktop = toRel(root.querySelector(`[data-testid="bearoff-${side}"]`));
+      if (desktop) return desktop;
+      const mobile = toRel(root.querySelector(`[data-testid="bearoff-mobile-${side}"]`));
+      if (mobile) return mobile;
+      return { left: rootRect.width - 28, top: rootRect.height / 2, width: 0, height: 0 };
+    };
+
+    const nextRects: BoardSlotRects = {
+      points,
+      bar: { white: barWhite, black: barBlack },
+      bearOff: { white: pickTray('white'), black: pickTray('black') },
+      leftHalf: toRel(leftHalfRef.current),
+      rightHalf: toRel(rightHalfRef.current),
+    };
+
+    setBoardSlotRects((prev) => (boardSlotRectsEqual(prev, nextRects) ? prev : nextRects));
+  }, []);
+
+  useLayoutEffect(() => {
+    measureBoardGeometry();
 
     if (typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(() => updateSize());
-      ro.observe(el);
+      const ro = new ResizeObserver(() => measureBoardGeometry());
+      if (boardRootRef.current) ro.observe(boardRootRef.current);
+      if (quadrantTopLeftRef.current) ro.observe(quadrantTopLeftRef.current);
       return () => ro.disconnect();
     }
 
-    window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
-  }, []);
+    window.addEventListener('resize', measureBoardGeometry);
+    return () => window.removeEventListener('resize', measureBoardGeometry);
+  }, [
+    measureBoardGeometry,
+    boardLayout.rotated,
+    effectiveBarWidth,
+    effectiveBarOffset,
+    resolvedTheme.frameWidthPx,
+    resolvedTheme.showPointNumbers,
+    resolvedTheme.boardMaxHeightPercent,
+    previewMode,
+  ]);
 
   const geometry = useMemo(
     () =>
@@ -285,32 +829,30 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     ]
   );
 
-  const boardLayout = getBoardViewLayout(state.config.mode, viewerSide);
-  const topSide: Player = boardLayout.topBearOffSide;
-  const bottomSide: Player = boardLayout.bottomBearOffSide;
-  const svgUid = useId().replace(/:/g, '');
-
   const topPointsSet = useMemo(
     () => new Set<number>([...boardLayout.topLeft, ...boardLayout.topRight]),
     [boardLayout.topLeft, boardLayout.topRight]
   );
 
-  // Visual state queue for smooth sequential checker flight animations
+  // Visual state + persistent 30-checker roster for zero-remount smooth GPU transitions
   const [displayedPiecesState, setDisplayedPiecesState] = useState<GameState>(state);
-  const [activeFlightBatch, setActiveFlightBatch] = useState<ActiveFlightBatch | null>(
-    null
-  );
-  const [flightMoved, setFlightMoved] = useState(false);
+  const [rosterView, setRosterView] = useState<RosterViewState>(() => ({
+    roster: createCheckerRoster(state),
+    movingIds: new Set<string>(),
+    durationMs: resolvedTheme.checkerAnimationDurationMs,
+    animate: false,
+    batchSeq: 0,
+  }));
 
   const prevPropStateRef = useRef<GameState>(state);
   const latestPropStateRef = useRef<GameState>(state);
+  const rosterRef = useRef<CheckerPieceIdentity[]>(rosterView.roster);
+  rosterRef.current = rosterView.roster;
   const flightQueueRef = useRef<QueuedFlightStep[]>([]);
   const isBatchRunningRef = useRef(false);
   const lastClaimedMoveSoundKeyRef = useRef<string | null>(null);
   const lastPlayedMoveSoundKeyRef = useRef<string | null>(null);
   const flightTimerRef = useRef<number | null>(null);
-  const raf1Ref = useRef<number | null>(null);
-  const raf2Ref = useRef<number | null>(null);
   const animationDurationRef = useRef(resolvedTheme.checkerAnimationDurationMs);
   animationDurationRef.current = resolvedTheme.checkerAnimationDurationMs;
   const onCheckerLandedRef = useRef(onCheckerLanded);
@@ -331,147 +873,26 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     []
   );
 
-  const clearFlightTimers = useCallback(() => {
+  const clearFlightTimer = useCallback(() => {
     if (flightTimerRef.current !== null) {
       window.clearTimeout(flightTimerRef.current);
       flightTimerRef.current = null;
-    }
-    if (raf1Ref.current !== null) {
-      window.cancelAnimationFrame(raf1Ref.current);
-      raf1Ref.current = null;
-    }
-    if (raf2Ref.current !== null) {
-      window.cancelAnimationFrame(raf2Ref.current);
-      raf2Ref.current = null;
     }
   }, []);
 
   useEffect(() => {
     return () => {
-      clearFlightTimers();
+      clearFlightTimer();
     };
-  }, [clearFlightTimers]);
-
-  const measureLocationCenter = useCallback(
-    (
-      loc: CheckerLocation,
-      owner: Player,
-      stackIndex: number,
-      totalCountAtLoc: number
-    ): { x: number; y: number; diameterPx: number } | null => {
-      const root = boardRootRef.current;
-      if (!root) return null;
-      const rootRect = root.getBoundingClientRect();
-      if (rootRect.width <= 0 || rootRect.height <= 0) return null;
-
-      const { checkerDiameter: D, basePad, maxStackHeight } = geometry;
-
-      if (typeof loc === 'number') {
-        const ptEl = root.querySelector(
-          `[data-point="${loc}"]`
-        ) as HTMLElement | null;
-        if (!ptEl) return null;
-        const rect = ptEl.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return null;
-        const isTop = topPointsSet.has(loc);
-        const stack = computeCheckerStackLayout({
-          count: Math.max(1, totalCountAtLoc),
-          checkerDiameter: D,
-          maxStackHeight,
-          stepPercent: resolvedTheme.checkerStepPercent,
-        });
-        const offset =
-          stack.offsets[Math.min(stackIndex, stack.offsets.length - 1)] ?? 0;
-        const x = rect.left - rootRect.left + rect.width / 2;
-        const y = isTop
-          ? rect.top - rootRect.top + basePad + offset + D / 2
-          : rect.bottom - rootRect.top - basePad - offset - D / 2;
-        return { x, y, diameterPx: D };
-      }
-
-      if (loc === 'bar') {
-        const barEl = root.querySelector(
-          `[data-bar-side="${owner}"]`
-        ) as HTMLElement | null;
-        if (!barEl) return null;
-        const rect = barEl.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return null;
-        const barDiameter = Math.max(16, Math.min(28, Math.round(D * 0.72)));
-        return {
-          x: rect.left - rootRect.left + rect.width / 2,
-          y: rect.top - rootRect.top + rect.height / 2,
-          diameterPx: barDiameter,
-        };
-      }
-
-      // Bear-off tray: pick whichever (desktop or mobile) is currently visible
-      const desktopTray = root.querySelector(
-        `[data-testid="bearoff-${owner}"]`
-      ) as HTMLElement | null;
-      const mobileTray = root.querySelector(
-        `[data-testid="bearoff-mobile-${owner}"]`
-      ) as HTMLElement | null;
-      const candidates = [desktopTray, mobileTray];
-      for (const el of candidates) {
-        if (!el) continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          return {
-            x: rect.left - rootRect.left + rect.width / 2,
-            y: rect.top - rootRect.top + rect.height / 2,
-            diameterPx: Math.max(18, Math.round(D * 0.85)),
-          };
-        }
-      }
-      return null;
-    },
-    [geometry, resolvedTheme.checkerStepPercent, topPointsSet]
-  );
+  }, [clearFlightTimer]);
 
   const startNextQueuedBatch = useCallback(() => {
-    clearFlightTimers();
+    clearFlightTimer();
 
     while (flightQueueRef.current.length > 0) {
       const nextStep = flightQueueRef.current.shift()!;
-      const renderedItems: RenderedFlightItem[] = [];
-
-      for (const spec of nextStep.flights) {
-        const srcTotal =
-          typeof spec.from === 'number'
-            ? nextStep.prevState.points[spec.from]?.count ?? 1
-            : spec.from === 'bar'
-            ? nextStep.prevState.bar[spec.owner]
-            : nextStep.prevState.borneOff[spec.owner];
-        const dstTotal =
-          typeof spec.to === 'number'
-            ? nextStep.targetState.points[spec.to]?.count ?? 1
-            : spec.to === 'bar'
-            ? nextStep.targetState.bar[spec.owner]
-            : nextStep.targetState.borneOff[spec.owner];
-
-        const fromPos = measureLocationCenter(
-          spec.from,
-          spec.owner,
-          spec.sourceStackIndex,
-          Math.max(1, srcTotal)
-        );
-        const toPos = measureLocationCenter(
-          spec.to,
-          spec.owner,
-          spec.destStackIndex,
-          Math.max(1, dstTotal)
-        );
-        if (!fromPos || !toPos) continue;
-        renderedItems.push({
-          spec,
-          fromX: fromPos.x,
-          fromY: fromPos.y,
-          toX: toPos.x,
-          toY: toPos.y,
-          diameterPx: Math.max(fromPos.diameterPx, toPos.diameterPx),
-        });
-      }
-
+      const transition = reconcileCheckerRoster(rosterRef.current, nextStep.targetState);
+      rosterRef.current = transition.roster;
       setDisplayedPiecesState(nextStep.targetState);
 
       const isHit =
@@ -481,7 +902,19 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         nextStep.flights.some((f) => f.to === 'off') ||
         nextStep.targetState.lastMove?.to === 'off';
 
-      if (renderedItems.length === 0) {
+      const maxDuration = nextStep.flights.reduce(
+        (acc, item) => Math.max(acc, item.durationMs),
+        100
+      );
+
+      if (nextStep.flights.length === 0 || transition.movedIds.size === 0) {
+        setRosterView((prev) => ({
+          roster: transition.roster,
+          movingIds: new Set<string>(),
+          durationMs: maxDuration,
+          animate: false,
+          batchSeq: prev.batchSeq + 1,
+        }));
         emitCheckerLandedOnce(nextStep.moveSoundKey, {
           flights: nextStep.flights,
           isHit,
@@ -491,29 +924,15 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       }
 
       isBatchRunningRef.current = true;
-      const maxDuration = renderedItems.reduce(
-        (acc, item) => Math.max(acc, item.spec.durationMs),
-        100
-      );
-      const batchId = renderedItems.map((i) => i.spec.id).join('_');
-
-      setFlightMoved(false);
-      setActiveFlightBatch({
-        id: batchId,
-        items: renderedItems,
-        hiddenSlots: buildHiddenCheckerSlots(nextStep.flights),
+      setRosterView((prev) => ({
+        roster: transition.roster,
+        movingIds: transition.movedIds,
         durationMs: maxDuration,
-      });
-
-      raf1Ref.current = window.requestAnimationFrame(() => {
-        raf2Ref.current = window.requestAnimationFrame(() => {
-          setFlightMoved(true);
-        });
-      });
+        animate: true,
+        batchSeq: prev.batchSeq + 1,
+      }));
 
       flightTimerRef.current = window.setTimeout(() => {
-        setActiveFlightBatch(null);
-        setFlightMoved(false);
         isBatchRunningRef.current = false;
         emitCheckerLandedOnce(nextStep.moveSoundKey, {
           flights: nextStep.flights,
@@ -523,7 +942,17 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         if (flightQueueRef.current.length > 0) {
           startNextQueuedBatch();
         } else {
-          setDisplayedPiecesState(latestPropStateRef.current);
+          const latest = latestPropStateRef.current;
+          const settled = reconcileCheckerRoster(rosterRef.current, latest);
+          rosterRef.current = settled.roster;
+          setDisplayedPiecesState(latest);
+          setRosterView((prev) => ({
+            roster: settled.roster,
+            movingIds: new Set<string>(),
+            durationMs: prev.durationMs,
+            animate: false,
+            batchSeq: prev.batchSeq + 1,
+          }));
         }
       }, maxDuration + 24);
 
@@ -531,29 +960,44 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     }
 
     isBatchRunningRef.current = false;
-    setActiveFlightBatch(null);
-    setFlightMoved(false);
-    setDisplayedPiecesState(latestPropStateRef.current);
-  }, [clearFlightTimers, emitCheckerLandedOnce, measureLocationCenter]);
+    const latest = latestPropStateRef.current;
+    const settled = reconcileCheckerRoster(rosterRef.current, latest);
+    rosterRef.current = settled.roster;
+    setDisplayedPiecesState(latest);
+    setRosterView((prev) => ({
+      roster: settled.roster,
+      movingIds: new Set<string>(),
+      durationMs: prev.durationMs,
+      animate: false,
+      batchSeq: prev.batchSeq + 1,
+    }));
+  }, [clearFlightTimer, emitCheckerLandedOnce]);
 
   useEffect(() => {
     const prev = prevPropStateRef.current;
     prevPropStateRef.current = state;
 
-    // Reset / new round / mode change -> snap cleanly without stale flights or sound keys
+    // Reset / new round / mode change -> snap deterministically without stale flights or sound keys
     if (
       state.config.mode !== prev.config.mode ||
       state.turnNumber < prev.turnNumber ||
       state.turnNumber - prev.turnNumber > 1
     ) {
-      clearFlightTimers();
+      clearFlightTimer();
       flightQueueRef.current = [];
       isBatchRunningRef.current = false;
       lastClaimedMoveSoundKeyRef.current = null;
       lastPlayedMoveSoundKeyRef.current = null;
-      setActiveFlightBatch(null);
-      setFlightMoved(false);
+      const freshRoster = createCheckerRoster(state);
+      rosterRef.current = freshRoster;
       setDisplayedPiecesState(state);
+      setRosterView((prevView) => ({
+        roster: freshRoster,
+        movingIds: new Set<string>(),
+        durationMs: animationDurationRef.current,
+        animate: false,
+        batchSeq: prevView.batchSeq + 1,
+      }));
       return;
     }
 
@@ -571,7 +1015,16 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       moveSoundKey === lastPlayedMoveSoundKeyRef.current
     ) {
       if (!isBatchRunningRef.current && flightQueueRef.current.length === 0) {
+        const reconciled = reconcileCheckerRoster(rosterRef.current, state);
+        rosterRef.current = reconciled.roster;
         setDisplayedPiecesState(state);
+        setRosterView((prevView) => ({
+          roster: reconciled.roster,
+          movingIds: new Set<string>(),
+          durationMs: prevView.durationMs,
+          animate: false,
+          batchSeq: prevView.batchSeq + 1,
+        }));
       }
       return;
     }
@@ -588,11 +1041,19 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         state,
         animationDurationRef.current
       );
-      clearFlightTimers();
+      clearFlightTimer();
       flightQueueRef.current = [];
       isBatchRunningRef.current = false;
-      setActiveFlightBatch(null);
+      const reconciled = reconcileCheckerRoster(rosterRef.current, state);
+      rosterRef.current = reconciled.roster;
       setDisplayedPiecesState(state);
+      setRosterView((prevView) => ({
+        roster: reconciled.roster,
+        movingIds: new Set<string>(),
+        durationMs: animationDurationRef.current,
+        animate: false,
+        batchSeq: prevView.batchSeq + 1,
+      }));
       if (reducedFlights.length > 0 || state.lastMove) {
         emitCheckerLandedOnce(moveSoundKey, {
           flights: reducedFlights,
@@ -614,7 +1075,6 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     );
 
     if (flights.length === 0) {
-      // Pieces moved in a bulk jump (e.g., lagged multi-move snapshot): play at most once
       if (state.lastMove) {
         emitCheckerLandedOnce(moveSoundKey, {
           flights: [],
@@ -623,14 +1083,22 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         });
       }
       if (!isBatchRunningRef.current && flightQueueRef.current.length === 0) {
+        const reconciled = reconcileCheckerRoster(rosterRef.current, state);
+        rosterRef.current = reconciled.roster;
         setDisplayedPiecesState(state);
+        setRosterView((prevView) => ({
+          roster: reconciled.roster,
+          movingIds: new Set<string>(),
+          durationMs: prevView.durationMs,
+          animate: false,
+          batchSeq: prevView.batchSeq + 1,
+        }));
       }
       return;
     }
 
     flightQueueRef.current.push({
       flights,
-      prevState: prev,
       targetState: state,
       moveSoundKey,
     });
@@ -638,15 +1106,9 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     if (!isBatchRunningRef.current) {
       startNextQueuedBatch();
     }
-  }, [
-    clearFlightTimers,
-    emitCheckerLandedOnce,
-    previewMode,
-    startNextQueuedBatch,
-    state,
-  ]);
+  }, [clearFlightTimer, emitCheckerLandedOnce, startNextQueuedBatch, state]);
 
-  const isAnimating = activeFlightBatch !== null;
+  const isAnimating = rosterView.movingIds.size > 0;
 
   useEffect(() => {
     onAnimatingChange?.(isAnimating);
@@ -656,332 +1118,114 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   const { points, bar, borneOff, lastMove } = displayedPiecesState;
   const { currentPlayer, config, turnPhase, openingRoll } = state;
 
-  const legalSources = new Set<number | 'bar'>(legalSteps.map((s) => s.from));
-
-  const getOptionForTarget = (target: number | 'off'): MoveOption | undefined =>
-    moveOptionsForSelected.find((opt) => opt.to === target);
-
-  const renderRailNumberCell = (pointNum: number) => {
-    const isWhiteHead = config.mode === 'long' && pointNum === 24;
-    const isBlackHead = config.mode === 'long' && pointNum === 12;
-    return (
-      <div
-        key={`num-${pointNum}`}
-        className="flex items-center justify-center select-none"
-      >
-        <span
-          className={`font-mono-tabular text-[9px] sm:text-[10px] leading-none ${
-            isWhiteHead || isBlackHead
-              ? 'text-[#f3d193] font-bold'
-              : 'text-[#bfa37b]/85 font-semibold'
-          }`}
-        >
-          {pointNum}
-        </span>
-      </div>
-    );
-  };
-
-  const renderNumberRail = (leftPts: number[], rightPts: number[], position: 'top' | 'bottom') => (
-    <div
-      className={`shrink-0 h-4 sm:h-[18px] grid grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr] items-center ${
-        position === 'top' ? 'pb-0.5' : 'pt-0.5'
-      }`}
-      aria-hidden="true"
-    >
-      <div className="grid grid-cols-6 h-full items-center">
-        {leftPts.map(renderRailNumberCell)}
-      </div>
-      <div className="h-full" />
-      <div className="grid grid-cols-6 h-full items-center">
-        {rightPts.map(renderRailNumberCell)}
-      </div>
-    </div>
+  const legalSources = useMemo(
+    () => new Set<number | 'bar'>(legalSteps.map((s) => s.from)),
+    [legalSteps]
   );
 
-  const oddTopStop = adjustHexColor(resolvedTheme.oddPointColor, 18);
-  const oddMidStop = resolvedTheme.oddPointColor;
-  const oddTipStop = adjustHexColor(resolvedTheme.oddPointColor, -20);
+  const optionByTargetMap = useMemo(() => {
+    const map = new Map<number | 'off', MoveOption>();
+    for (const opt of moveOptionsForSelected) {
+      if (!map.has(opt.to)) {
+        map.set(opt.to, opt);
+      }
+    }
+    return map;
+  }, [moveOptionsForSelected]);
 
-  const evenTopStop = adjustHexColor(resolvedTheme.evenPointColor, 18);
-  const evenMidStop = resolvedTheme.evenPointColor;
-  const evenTipStop = adjustHexColor(resolvedTheme.evenPointColor, -18);
+  // Keep latest click handlers in refs so memoized BoardPointButton instances stay stable
+  const clickStateRef = useRef({
+    effectiveIsHumanTurn,
+    legalSources,
+    optionByTargetMap,
+    onExecuteOption,
+    onSelectSource,
+  });
+  clickStateRef.current = {
+    effectiveIsHumanTurn,
+    legalSources,
+    optionByTargetMap,
+    onExecuteOption,
+    onSelectSource,
+  };
+
+  const handlePointClick = useCallback((pointNum: number) => {
+    const ctx = clickStateRef.current;
+    if (!ctx.effectiveIsHumanTurn) return;
+    const targetOption = ctx.optionByTargetMap.get(pointNum);
+    if (targetOption) {
+      ctx.onExecuteOption(targetOption);
+      return;
+    }
+    if (ctx.legalSources.has(pointNum)) {
+      ctx.onSelectSource(pointNum);
+    }
+  }, []);
+
+  const topPointPathD = useMemo(
+    () =>
+      buildPointSvgPath({
+        W: geometry.pointWidth,
+        H: geometry.pointHeight,
+        checkerRadius: geometry.checkerDiameter / 2,
+        cornerRadiusPx: resolvedTheme.triangleCornerRadiusPx,
+        triangleHeightPercent: resolvedTheme.triangleHeightPercent,
+        isTop: true,
+      }),
+    [
+      geometry.checkerDiameter,
+      geometry.pointHeight,
+      geometry.pointWidth,
+      resolvedTheme.triangleCornerRadiusPx,
+      resolvedTheme.triangleHeightPercent,
+    ]
+  );
+
+  const bottomPointPathD = useMemo(
+    () =>
+      buildPointSvgPath({
+        W: geometry.pointWidth,
+        H: geometry.pointHeight,
+        checkerRadius: geometry.checkerDiameter / 2,
+        cornerRadiusPx: resolvedTheme.triangleCornerRadiusPx,
+        triangleHeightPercent: resolvedTheme.triangleHeightPercent,
+        isTop: false,
+      }),
+    [
+      geometry.checkerDiameter,
+      geometry.pointHeight,
+      geometry.pointWidth,
+      resolvedTheme.triangleCornerRadiusPx,
+      resolvedTheme.triangleHeightPercent,
+    ]
+  );
 
   const renderPoint = (pointNum: number, isTop: boolean) => {
     const pt = points[pointNum];
     const isSourceLegal = effectiveIsHumanTurn && legalSources.has(pointNum);
-    const isSelected = !isAnimating && selectedSource === pointNum;
-    const targetOption = effectiveIsHumanTurn ? getOptionForTarget(pointNum) : undefined;
-    const isTargetLegal = Boolean(targetOption);
-    const isOdd = pointNum % 2 === 1;
-    const isLastDest = !isAnimating && lastMove?.to === pointNum;
-
-    const { pointWidth: W, pointHeight: H, checkerDiameter: D, basePad, maxStackHeight } =
-      geometry;
-    const R = D / 2;
-
-    const pointPathD = buildPointSvgPath({
-      W,
-      H,
-      checkerRadius: R,
-      cornerRadiusPx: resolvedTheme.triangleCornerRadiusPx,
-      triangleHeightPercent: resolvedTheme.triangleHeightPercent,
-      isTop,
-    });
-
-    const stack = computeCheckerStackLayout({
-      count: pt.count,
-      checkerDiameter: D,
-      maxStackHeight,
-      stepPercent: resolvedTheme.checkerStepPercent,
-    });
-
-    const handleClick = () => {
-      if (!effectiveIsHumanTurn) return;
-      if (targetOption) {
-        onExecuteOption(targetOption);
-        return;
-      }
-      if (isSourceLegal) {
-        onSelectSource(pointNum);
-      }
-    };
-
-    const ownerText =
-      pt.count > 0
-        ? `${pt.count} ${pt.owner === 'white' ? 'бел.' : 'чёрн.'}`
-        : 'пусто';
-
-    const ariaLabel = targetOption
-      ? `Пункт ${pointNum}: пойти сюда (+${targetOption.totalDieValue})${
-          targetOption.hitsCount > 0 ? ', со сбиванием' : ''
-        }`
-      : isSourceLegal
-      ? `Пункт ${pointNum}: ${ownerText}, выбрать для хода`
-      : `Пункт ${pointNum}: ${ownerText}`;
-
-    const fillId = isOdd
-      ? `${svgUid}-pt-odd-${isTop ? 't' : 'b'}`
-      : `${svgUid}-pt-even-${isTop ? 't' : 'b'}`;
-    const grainId = `${svgUid}-grain-${pointNum}`;
-
-    const isHitTarget = Boolean(targetOption && targetOption.hitsCount > 0);
-    const ghostLandingOffset = (() => {
-      if (!isTargetLegal || !targetOption) return 0;
-      if (isHitTarget) return 0;
-      const nextStack = computeCheckerStackLayout({
-        count: pt.count + 1,
-        checkerDiameter: D,
-        maxStackHeight,
-        stepPercent: resolvedTheme.checkerStepPercent,
-      });
-      return nextStack.offsets[nextStack.offsets.length - 1] ?? 0;
-    })();
+    const targetOption = effectiveIsHumanTurn
+      ? optionByTargetMap.get(pointNum)
+      : undefined;
 
     return (
-      <button
+      <BoardPointButton
         key={pointNum}
-        type="button"
-        onClick={handleClick}
-        disabled={!isSourceLegal && !isTargetLegal}
-        data-point={pointNum}
-        data-checker-count={pt.count}
-        aria-label={ariaLabel}
-        className={`relative z-[1] h-full w-full block overflow-visible group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5b869] ${
-          isSourceLegal || isTargetLegal ? 'cursor-pointer' : 'cursor-default'
-        }`}
-      >
-        {/* Clean Wooden Triangle Inlay with Rounded Base & Continuous Warm Chamfer */}
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          preserveAspectRatio="none"
-          className="absolute inset-0 w-full h-full pointer-events-none"
-          aria-hidden="true"
-        >
-          <defs>
-            <linearGradient
-              id={fillId}
-              x1="0"
-              y1={isTop ? '0' : '1'}
-              x2="0"
-              y2={isTop ? '1' : '0'}
-            >
-              {isOdd ? (
-                <>
-                  <stop offset="0%" stopColor={oddTopStop} />
-                  <stop offset="55%" stopColor={oddMidStop} />
-                  <stop offset="100%" stopColor={oddTipStop} />
-                </>
-              ) : (
-                <>
-                  <stop offset="0%" stopColor={evenTopStop} />
-                  <stop offset="55%" stopColor={evenMidStop} />
-                  <stop offset="100%" stopColor={evenTipStop} />
-                </>
-              )}
-            </linearGradient>
-            <pattern
-              id={grainId}
-              width="12"
-              height="48"
-              patternUnits="userSpaceOnUse"
-            >
-              <line x1="2" y1="0" x2="2" y2="48" stroke="#180b04" strokeWidth="0.7" strokeOpacity="0.16" />
-              <line x1="5.5" y1="0" x2="5.5" y2="48" stroke="#f5d5a7" strokeWidth="0.6" strokeOpacity="0.11" />
-              <line x1="9.5" y1="0" x2="9.5" y2="48" stroke="#180b04" strokeWidth="0.8" strokeOpacity="0.14" />
-            </pattern>
-          </defs>
-
-          {/* Clean wood-inlay triangle with rounded base (hidden when custom triangles layer or baked half art is active) */}
-          {!shouldHideDefaultPoints && (
-            <>
-              <path
-                d={pointPathD}
-                fill={`url(#${fillId})`}
-              />
-
-              {/* Subtle vertical woodgrain overlay */}
-              <path
-                d={pointPathD}
-                fill={`url(#${grainId})`}
-              />
-            </>
-          )}
-
-          {/* Subtle wooden point border (never draws neon yellow/green triangle highlight outlines) */}
-          {!shouldHideDefaultPoints && (
-            <path
-              d={pointPathD}
-              fill="none"
-              stroke={resolvedTheme.pointBorderColor}
-              strokeOpacity={0.9}
-              strokeWidth={1.35}
-              strokeLinejoin="round"
-            />
-          )}
-        </svg>
-
-        {/* All Checkers Stacked with Realistic Overlap & Increasing Z-Index */}
-        {pt.count > 0 &&
-          pt.owner &&
-          (() => {
-            const hiddenAtPoint =
-              activeFlightBatch?.hiddenSlots.get(`pt:${pointNum}:${pt.owner}`) ?? 0;
-            return stack.offsets.map((offset, idx) => {
-              if (idx >= pt.count - hiddenAtPoint) {
-                return null;
-              }
-              const isTopChecker = idx === pt.count - 1;
-            const posStyle: React.CSSProperties = isTop
-              ? {
-                  top: `${basePad + offset}px`,
-                  zIndex: 10 + idx,
-                }
-              : {
-                  bottom: `${basePad + offset}px`,
-                  zIndex: 10 + idx,
-                };
-
-            const pieceOuter =
-              pt.owner === 'white'
-                ? resolvedTheme.whiteCheckerColor
-                : resolvedTheme.blackCheckerColor;
-            const pieceInner =
-              pt.owner === 'white'
-                ? resolvedTheme.whiteCheckerInnerColor
-                : resolvedTheme.blackCheckerInnerColor;
-
-            return (
-              <div
-                key={idx}
-                data-checker-idx={idx}
-                style={posStyle}
-                className="absolute left-1/2 -translate-x-1/2 flex justify-center pointer-events-none"
-              >
-                <CheckerPiece
-                  owner={pt.owner as Player}
-                  diameterPx={D}
-                  shadowDirection={isTop ? 'up' : 'down'}
-                  isSelectable={isTopChecker && isSourceLegal && !isSelected}
-                  isSelected={isTopChecker && isSelected}
-                  isLastMoved={isTopChecker && isLastDest}
-                  outerColor={pieceOuter}
-                  innerColor={pieceInner}
-                  reliefDepth={resolvedTheme.checkerReliefDepth}
-                  checkerStyle={resolvedTheme.checkerStyle}
-                  imageUrl={
-                    pt.owner === 'white'
-                      ? checkerWhiteImageUrl ?? checkerImageUrl
-                      : checkerBlackImageUrl ?? checkerImageUrl
-                  }
-                  dedicatedImage={Boolean(
-                    pt.owner === 'white' ? checkerWhiteImageUrl : checkerBlackImageUrl
-                  )}
-                />
-              </div>
-            );
-          });
-        })()}
-
-        {/* Legal Destination Ghost Checker Hint (matches current player's equipped checker skin) */}
-        {isTargetLegal && targetOption && (() => {
-          const ghostOuter =
-            currentPlayer === 'white'
-              ? resolvedTheme.whiteCheckerColor
-              : resolvedTheme.blackCheckerColor;
-          const ghostInner =
-            currentPlayer === 'white'
-              ? resolvedTheme.whiteCheckerInnerColor
-              : resolvedTheme.blackCheckerInnerColor;
-          const ghostImageUrl =
-            currentPlayer === 'white'
-              ? checkerWhiteImageUrl ?? checkerImageUrl
-              : checkerBlackImageUrl ?? checkerImageUrl;
-          const ghostDedicated = Boolean(
-            currentPlayer === 'white' ? checkerWhiteImageUrl : checkerBlackImageUrl
-          );
-          return (
-            <div
-              data-testid="move-hint-checker"
-              data-hint-point={pointNum}
-              style={
-                isTop
-                  ? { top: `${basePad + ghostLandingOffset}px`, zIndex: 35 }
-                  : { bottom: `${basePad + ghostLandingOffset}px`, zIndex: 35 }
-              }
-              className="absolute left-1/2 -translate-x-1/2 flex items-center justify-center pointer-events-none transition-transform duration-150 group-hover:scale-105"
-            >
-              <CheckerPiece
-                owner={currentPlayer}
-                diameterPx={D}
-                shadowDirection={isTop ? 'up' : 'down'}
-                isGhostHint
-                isHitHint={isHitTarget}
-                outerColor={ghostOuter}
-                innerColor={ghostInner}
-                reliefDepth={resolvedTheme.checkerReliefDepth}
-                checkerStyle={resolvedTheme.checkerStyle}
-                imageUrl={ghostImageUrl}
-                dedicatedImage={ghostDedicated}
-              />
-              <span
-                data-testid="move-hint-badge"
-                className={`absolute ${
-                  isTop ? '-bottom-1.5' : '-top-1.5'
-                } -right-1.5 min-w-[20px] h-[18px] px-1 rounded-full border flex items-center justify-center text-[9px] font-mono-tabular font-bold shadow-md ${
-                  isHitTarget
-                    ? 'bg-[#b91c1c] border-[#fca5a5] text-white'
-                    : 'bg-[#15803d] border-[#86efac] text-white'
-                }`}
-              >
-                {isHitTarget
-                  ? `+${targetOption.totalDieValue}!`
-                  : `+${targetOption.totalDieValue}`}
-              </span>
-            </div>
-          );
-        })()}
-      </button>
+        pointNum={pointNum}
+        isTop={isTop}
+        count={pt.count}
+        owner={pt.owner}
+        isSourceLegal={isSourceLegal}
+        isTargetLegal={Boolean(targetOption)}
+        targetDieValue={targetOption ? targetOption.totalDieValue : null}
+        targetIsHit={Boolean(targetOption && targetOption.hitsCount > 0)}
+        svgUid={svgUid}
+        W={geometry.pointWidth}
+        H={geometry.pointHeight}
+        pointPathD={isTop ? topPointPathD : bottomPointPathD}
+        pointBorderColor={resolvedTheme.pointBorderColor}
+        shouldHideDefaultPoints={shouldHideDefaultPoints}
+        onPointClick={handlePointClick}
+      />
     );
   };
 
@@ -989,13 +1233,6 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     const canSelectSideBar =
       effectiveIsHumanTurn && currentPlayer === side && legalSources.has('bar');
     const count = bar[side];
-    const hiddenAtBar = activeFlightBatch?.hiddenSlots.get(`bar:${side}`) ?? 0;
-    const barDiameter = Math.max(16, Math.min(28, Math.round(geometry.checkerDiameter * 0.72)));
-    const barStack = computeCheckerStackLayout({
-      count,
-      checkerDiameter: barDiameter,
-      maxStackHeight: Math.max(64, Math.floor(geometry.pointHeight * 0.62)),
-    });
 
     return (
       <button
@@ -1010,56 +1247,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             ? 'cursor-pointer ring-2 ring-[#22c55e]/85 bg-[#22c55e]/10'
             : 'cursor-default'
         }`}
-      >
-        {count > 0 && (
-          <div
-            className="relative w-full"
-            style={{ height: `${barStack.totalHeight}px` }}
-          >
-            {barStack.offsets.map((offset, idx) => {
-              if (idx >= count - hiddenAtBar) {
-                return null;
-              }
-              const isTopChecker = idx === count - 1;
-              return (
-                <div
-                  key={idx}
-                  style={{ top: `${offset}px`, zIndex: 10 + idx }}
-                  className="absolute left-1/2 -translate-x-1/2 pointer-events-none"
-                >
-                  <CheckerPiece
-                    owner={side}
-                    diameterPx={barDiameter}
-                    shadowDirection="down"
-                    isSelectable={isTopChecker && canSelectSideBar && selectedSource !== 'bar'}
-                    isSelected={isTopChecker && canSelectSideBar && selectedSource === 'bar'}
-                    outerColor={
-                      side === 'white'
-                        ? resolvedTheme.whiteCheckerColor
-                        : resolvedTheme.blackCheckerColor
-                    }
-                    innerColor={
-                      side === 'white'
-                        ? resolvedTheme.whiteCheckerInnerColor
-                        : resolvedTheme.blackCheckerInnerColor
-                    }
-                    reliefDepth={resolvedTheme.checkerReliefDepth}
-                    checkerStyle={resolvedTheme.checkerStyle}
-                    imageUrl={
-                      side === 'white'
-                        ? checkerWhiteImageUrl ?? checkerImageUrl
-                        : checkerBlackImageUrl ?? checkerImageUrl
-                    }
-                    dedicatedImage={Boolean(
-                      side === 'white' ? checkerWhiteImageUrl : checkerBlackImageUrl
-                    )}
-                  />
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </button>
+      />
     );
   };
 
@@ -1081,14 +1269,12 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           : 'border-x-2 py-3 px-1'
       }`}
     >
-      {/* Brass Hinge Top */}
       {!isUltraNarrowBar && (
         <div className="w-3.5 h-2 rounded-sm bg-gradient-to-b from-[#e1b96f] to-[#8a6128] border border-[#593d16] opacity-85" />
       )}
 
       {!isZeroBar && renderBarSlot(boardLayout.topBarSide)}
 
-      {/* Center Label */}
       {!isUltraNarrowBar && (
         <span className="text-[9px] font-semibold tracking-widest uppercase text-[#9b7a52] select-none [writing-mode:vertical-rl] rotate-180">
           {t('boardBarLabel')}
@@ -1097,14 +1283,13 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
       {!isZeroBar && renderBarSlot(boardLayout.bottomBarSide)}
 
-      {/* Brass Hinge Bottom */}
       {!isUltraNarrowBar && (
         <div className="w-3.5 h-2 rounded-sm bg-gradient-to-b from-[#e1b96f] to-[#8a6128] border border-[#593d16] opacity-85" />
       )}
     </div>
   );
 
-  const bearOffOption = effectiveIsHumanTurn ? getOptionForTarget('off') : undefined;
+  const bearOffOption = effectiveIsHumanTurn ? optionByTargetMap.get('off') : undefined;
 
   const renderBearOffTray = (side: Player, position: 'top' | 'bottom') => {
     const canBearOffSide = Boolean(bearOffOption && currentPlayer === side);
@@ -1120,7 +1305,10 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         ? resolvedTheme.whiteCheckerInnerColor
         : resolvedTheme.blackCheckerInnerColor;
     const checkerBarStyle: React.CSSProperties = {
-      background: `linear-gradient(90deg, ${adjustHexColor(sideOuter, side === 'white' ? 12 : 16)} 0%, ${sideInner} 52%, ${adjustHexColor(sideOuter, -28)} 100%)`,
+      background: `linear-gradient(90deg, ${adjustHexColor(
+        sideOuter,
+        side === 'white' ? 12 : 16
+      )} 0%, ${sideInner} 52%, ${adjustHexColor(sideOuter, -28)} 100%)`,
       border: `1px solid ${adjustHexColor(sideOuter, side === 'white' ? -42 : 32)}`,
     };
     const ariaPrefix = side === 'white' ? t('white') : t('black');
@@ -1195,7 +1383,10 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         ? resolvedTheme.whiteCheckerInnerColor
         : resolvedTheme.blackCheckerInnerColor;
     const checkerEdgeStyle: React.CSSProperties = {
-      background: `linear-gradient(180deg, ${adjustHexColor(sideOuter, side === 'white' ? 12 : 16)} 0%, ${sideInner} 52%, ${adjustHexColor(sideOuter, -28)} 100%)`,
+      background: `linear-gradient(180deg, ${adjustHexColor(
+        sideOuter,
+        side === 'white' ? 12 : 16
+      )} 0%, ${sideInner} 52%, ${adjustHexColor(sideOuter, -28)} 100%)`,
       border: `1px solid ${adjustHexColor(sideOuter, side === 'white' ? -42 : 32)}`,
     };
     const ariaPrefix = side === 'white' ? t('white') : t('black');
@@ -1265,13 +1456,56 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     );
   };
 
+  // Precompute stack layouts once per point / bar for deterministic placement
+  const { checkerDiameter: D, basePad, maxStackHeight } = geometry;
+  const barDiameter = Math.max(16, Math.min(28, Math.round(D * 0.72)));
+  const barMaxHeight = Math.max(64, Math.floor(geometry.pointHeight * 0.62));
+
+  const pointStackOffsets = useMemo(() => {
+    const out: Record<number, number[]> = {};
+    for (let p = 1; p <= 24; p++) {
+      const count = points[p]?.count ?? 0;
+      if (count > 0) {
+        out[p] = computeCheckerStackLayout({
+          count,
+          checkerDiameter: D,
+          maxStackHeight,
+          stepPercent: resolvedTheme.checkerStepPercent,
+        }).offsets;
+      } else {
+        out[p] = [];
+      }
+    }
+    return out;
+  }, [D, maxStackHeight, points, resolvedTheme.checkerStepPercent]);
+
+  const barStacks = useMemo(
+    () => ({
+      white: computeCheckerStackLayout({
+        count: bar.white,
+        checkerDiameter: barDiameter,
+        maxStackHeight: barMaxHeight,
+      }),
+      black: computeCheckerStackLayout({
+        count: bar.black,
+        checkerDiameter: barDiameter,
+        maxStackHeight: barMaxHeight,
+      }),
+    }),
+    [bar.black, bar.white, barDiameter, barMaxHeight]
+  );
+
   const grooveHeight = resolvedTheme.showRailGroove
     ? Math.max(0, Math.round(resolvedTheme.railGrooveHeightPx))
     : 0;
-  const boardContainerStyle = {
-    ...boardCssVars,
-    '--board-bar-w': `${effectiveBarWidth}px`,
-  } as React.CSSProperties;
+  const boardContainerStyle = useMemo(
+    () =>
+      ({
+        ...boardCssVars,
+        '--board-bar-w': `${effectiveBarWidth}px`,
+      }) as React.CSSProperties,
+    [boardCssVars, effectiveBarWidth]
+  );
 
   const mobileBoardMaxHeight =
     resolvedTheme.boardMaxHeightPercent >= 98
@@ -1280,6 +1514,13 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   const previewFieldMinHeightPx = Math.round(
     230 + resolvedTheme.boardMaxHeightPercent * 3.1
   );
+
+  const whiteCheckerImage = checkerWhiteImageUrl ?? checkerImageUrl;
+  const blackCheckerImage = checkerBlackImageUrl ?? checkerImageUrl;
+  const hasDedicatedWhiteChecker = Boolean(checkerWhiteImageUrl);
+  const hasDedicatedBlackChecker = Boolean(checkerBlackImageUrl);
+
+  const isLongMode = config.mode === 'long';
 
   return (
     <div
@@ -1292,6 +1533,13 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       data-rotated={boardLayout.rotated ? 'true' : 'false'}
       data-animating={isAnimating ? 'true' : 'false'}
     >
+      {/* Shared SVG gradients & woodgrain pattern (single instance instead of 24x duplicates) */}
+      <BoardTriangleDefs
+        svgUid={svgUid}
+        oddColor={resolvedTheme.oddPointColor}
+        evenColor={resolvedTheme.evenPointColor}
+      />
+
       {/* Mobile Top Horizontal Bear-off Tray (< 768px) */}
       {renderHorizontalBearOffTray(boardLayout.topBearOffSide, 'top')}
 
@@ -1312,7 +1560,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-4"
+            className="pointer-events-none absolute inset-0 z-[40] flex items-center justify-center p-4"
           >
             <div className="px-5 py-3 rounded-xl bg-[#1b110b]/95 border border-[#d4a359] text-[#faf2e4] font-semibold text-sm sm:text-base shadow-2xl">
               {t('boardNoMovesBanner')}
@@ -1323,8 +1571,14 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1fr_52px] lg:grid-cols-[1fr_58px] md:gap-2">
           {/* Playing Field Container */}
           <div className="flex flex-col h-full min-h-0">
-            {resolvedTheme.showPointNumbers &&
-              renderNumberRail(boardLayout.topLeft, boardLayout.topRight, 'top')}
+            {resolvedTheme.showPointNumbers && (
+              <BoardNumberRail
+                leftPts={boardLayout.topLeft}
+                rightPts={boardLayout.topRight}
+                position="top"
+                isLongMode={isLongMode}
+              />
+            )}
 
             {/* Main Playing Field: Left 6 | Bar | Right 6 */}
             <div
@@ -1351,14 +1605,19 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                     src={boardImageUrl}
                     alt=""
                     draggable={false}
+                    loading="eager"
+                    decoding="sync"
                     data-testid="board-custom-skin-image"
                     onError={() => {
-                      setBoardImgFailed(true);
+                      setFailedBoardUrl(boardImageUrl);
                       if (typeof console !== 'undefined') {
-                        console.warn('[skin:board] Failed to load custom image, falling back to preset:', {
-                          boardId: skinAssets?.boardId,
-                          source: describeSkinImageSource(boardImageUrl),
-                        });
+                        console.warn(
+                          '[skin:board] Failed to load custom image, falling back to preset:',
+                          {
+                            boardId: skinAssets?.boardId,
+                            source: describeSkinImageSource(boardImageUrl),
+                          }
+                        );
                       }
                     }}
                     className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover"
@@ -1374,9 +1633,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   src={boardTrianglesImageUrl}
                   alt=""
                   draggable={false}
+                  loading="eager"
+                  decoding="sync"
                   data-testid="board-triangles-layer-image"
                   onError={() => {
-                    setTrianglesImgFailed(true);
+                    setFailedTrianglesUrl(boardTrianglesImageUrl);
                     if (typeof console !== 'undefined') {
                       console.warn('[skin:board] Failed to load triangles layer:', {
                         boardId: skinAssets?.boardId,
@@ -1387,7 +1648,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   className="pointer-events-none absolute inset-0 z-[1] h-full w-full object-fill"
                 />
               )}
-              {/* Clean invisible clickable board area to roll dice without covering the center */}
+              {/* Clean invisible clickable board area to roll dice */}
               {canClickBoardToRoll && (
                 <button
                   type="button"
@@ -1398,20 +1659,26 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                       ? t('boardClickOpening')
                       : t('boardClickRoll')
                   }
-                  className="absolute inset-0 z-25 bg-transparent hover:bg-black/5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e5b869]"
+                  className="absolute inset-0 z-[10] bg-transparent hover:bg-black/5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e5b869]"
                 />
               )}
 
-              {/* Left Quadrant (Opponent's Half for dice placement) */}
-              <div className="relative z-[2] grid grid-rows-2 h-full min-h-0" data-testid="quadrant-left">
+              {/* Left Quadrant */}
+              <div
+                ref={leftHalfRef}
+                className="relative z-[2] grid grid-rows-2 h-full min-h-0"
+                data-testid="quadrant-left"
+              >
                 {useCustomLeftHalf && boardLeftImageUrl && (
                   <img
                     src={boardLeftImageUrl}
                     alt=""
                     draggable={false}
+                    loading="eager"
+                    decoding="sync"
                     data-testid="board-left-half-image"
                     onError={() => {
-                      setLeftImgFailed(true);
+                      setFailedLeftUrl(boardLeftImageUrl);
                       if (typeof console !== 'undefined') {
                         console.warn('[skin:board] Failed to load left half image:', {
                           boardId: skinAssets?.boardId,
@@ -1453,199 +1720,78 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 >
                   {boardLayout.bottomLeft.map((p) => renderPoint(p, false))}
                 </div>
+              </div>
 
-              {/* On-Board Dice: Left Half (Opponent's roll or Opponent's opening die) */}
-              {turnPhase === 'opening_roll' && openingRoll ? (
-                (() => {
-                  const leftDie =
-                    topSide === 'white' ? openingRoll.whiteDie : openingRoll.blackDie;
-                  if (leftDie === null && !openingRoll.isTie) return null;
-                  return (
+              {/* Center Bar */}
+              {renderBarSection()}
+
+              {/* Right Quadrant */}
+              <div
+                ref={rightHalfRef}
+                className="relative z-[2] grid grid-rows-2 h-full min-h-0"
+                data-testid="quadrant-right"
+              >
+                {useCustomRightHalf && boardRightImageUrl && (
+                  <img
+                    src={boardRightImageUrl}
+                    alt=""
+                    draggable={false}
+                    loading="eager"
+                    decoding="sync"
+                    data-testid="board-right-half-image"
+                    onError={() => {
+                      setFailedRightUrl(boardRightImageUrl);
+                      if (typeof console !== 'undefined') {
+                        console.warn('[skin:board] Failed to load right half image:', {
+                          boardId: skinAssets?.boardId,
+                          source: describeSkinImageSource(boardRightImageUrl),
+                        });
+                      }
+                    }}
+                    className={`pointer-events-none absolute inset-0 z-0 h-full w-full ${
+                      useBakedPointsArt ? 'object-fill' : 'object-cover'
+                    }`}
+                  />
+                )}
+                {grooveHeight > 0 && !useCustomRightHalf && (
+                  <>
                     <div
-                      className="pointer-events-none absolute inset-0 z-20"
-                      data-testid="board-opening-die-left"
-                    >
-                      {leftDie !== null && (
-                        <DieFace
-                          value={leftDie}
-                          rolling={
-                            openingDiceRolling
-                              ? openingDiceRolling[topSide]
-                              : diceRolling
-                          }
-                          onBoard
-                          throwFromSide="left"
-                          diceStyle={resolvedTheme.diceStyle}
-                          diceImageUrl={diceImageUrl}
-                          diceFaceImages={resolveDiceFacesForSide(topSide)}
-                          diceSizePercent={resolvedTheme.diceSizePercent}
-                          diceAnimationType={resolvedTheme.diceAnimationType}
-                          diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
-                          rollNonce={
-                            openingDiceNonce
-                              ? openingDiceNonce[topSide]
-                              : diceRollNonce
-                          }
-                          dieIndex={0}
-                        />
-                      )}
-                      <span className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[23%] px-2 py-0.5 rounded bg-[#1b1008]/82 text-[10px] font-semibold text-[#ecdcc4] shadow">
-                        {topSide === 'white' ? t('white') : t('black')}
-                      </span>
-                    </div>
-                  );
-                })()
-              ) : (
-                state.dice &&
-                currentPlayer !== viewerSide && (
-                  <div
-                    className="pointer-events-none absolute inset-0 z-20"
-                    data-testid="board-dice-left"
-                  >
-                    <DiceTray
-                      dice={state.dice}
-                      diceSlots={state.diceSlots}
-                      rolling={diceRolling}
-                      onBoard
-                      throwFromSide="left"
-                      diceStyle={resolvedTheme.diceStyle}
-                      diceImageUrl={diceImageUrl}
-                      diceFaceImages={resolveDiceFacesForSide(currentPlayer)}
-                      diceSizePercent={resolvedTheme.diceSizePercent}
-                      diceAnimationType={resolvedTheme.diceAnimationType}
-                      diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
-                      rollNonce={diceRollNonce}
+                      className="pointer-events-none absolute inset-x-0 top-0 z-0 wood-groove-top"
+                      style={{ height: `${grooveHeight}px` }}
+                      aria-hidden="true"
                     />
-                  </div>
-                )
-              )}
-            </div>
-
-            {/* Center Bar */}
-            {renderBarSection()}
-
-            {/* Right Quadrant (Viewer's Half for dice placement) */}
-            <div className="relative z-[2] grid grid-rows-2 h-full min-h-0" data-testid="quadrant-right">
-              {useCustomRightHalf && boardRightImageUrl && (
-                <img
-                  src={boardRightImageUrl}
-                  alt=""
-                  draggable={false}
-                  data-testid="board-right-half-image"
-                  onError={() => {
-                    setRightImgFailed(true);
-                    if (typeof console !== 'undefined') {
-                      console.warn('[skin:board] Failed to load right half image:', {
-                        boardId: skinAssets?.boardId,
-                        source: describeSkinImageSource(boardRightImageUrl),
-                      });
-                    }
-                  }}
-                  className={`pointer-events-none absolute inset-0 z-0 h-full w-full ${
-                    useBakedPointsArt ? 'object-fill' : 'object-cover'
+                    <div
+                      className="pointer-events-none absolute inset-x-0 bottom-0 z-0 wood-groove-bottom"
+                      style={{ height: `${grooveHeight}px` }}
+                      aria-hidden="true"
+                    />
+                  </>
+                )}
+                <div
+                  className={`relative z-[1] grid grid-cols-6 h-full min-h-0 ${
+                    useBakedPointsArt ? '' : 'border-b border-[#b99c70]/45'
                   }`}
-                />
-              )}
-              {grooveHeight > 0 && !useCustomRightHalf && (
-                <>
-                  <div
-                    className="pointer-events-none absolute inset-x-0 top-0 z-0 wood-groove-top"
-                    style={{ height: `${grooveHeight}px` }}
-                    aria-hidden="true"
-                  />
-                  <div
-                    className="pointer-events-none absolute inset-x-0 bottom-0 z-0 wood-groove-bottom"
-                    style={{ height: `${grooveHeight}px` }}
-                    aria-hidden="true"
-                  />
-                </>
-              )}
-              <div
-                className={`relative z-[1] grid grid-cols-6 h-full min-h-0 ${
-                  useBakedPointsArt ? '' : 'border-b border-[#b99c70]/45'
-                }`}
-                data-testid="quadrant-top-right"
-              >
-                {boardLayout.topRight.map((p) => renderPoint(p, true))}
+                  data-testid="quadrant-top-right"
+                >
+                  {boardLayout.topRight.map((p) => renderPoint(p, true))}
+                </div>
+                <div
+                  className="relative z-[1] grid grid-cols-6 h-full min-h-0"
+                  data-testid="quadrant-bottom-right"
+                >
+                  {boardLayout.bottomRight.map((p) => renderPoint(p, false))}
+                </div>
               </div>
-              <div
-                className="relative z-[1] grid grid-cols-6 h-full min-h-0"
-                data-testid="quadrant-bottom-right"
-              >
-                {boardLayout.bottomRight.map((p) => renderPoint(p, false))}
-              </div>
+            </div>
 
-              {/* On-Board Dice: Right Half (Viewer's roll or Viewer's opening die) */}
-              {turnPhase === 'opening_roll' && openingRoll ? (
-                (() => {
-                  const rightDie =
-                    bottomSide === 'white'
-                      ? openingRoll.whiteDie
-                      : openingRoll.blackDie;
-                  if (rightDie === null && !openingRoll.isTie) return null;
-                  return (
-                    <div
-                      className="pointer-events-none absolute inset-0 z-20"
-                      data-testid="board-opening-die-right"
-                    >
-                      {rightDie !== null && (
-                        <DieFace
-                          value={rightDie}
-                          rolling={
-                            openingDiceRolling
-                              ? openingDiceRolling[bottomSide]
-                              : diceRolling
-                          }
-                          onBoard
-                          throwFromSide="right"
-                          diceStyle={resolvedTheme.diceStyle}
-                          diceImageUrl={diceImageUrl}
-                          diceFaceImages={resolveDiceFacesForSide(bottomSide)}
-                          diceSizePercent={resolvedTheme.diceSizePercent}
-                          diceAnimationType={resolvedTheme.diceAnimationType}
-                          diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
-                          rollNonce={
-                            openingDiceNonce
-                              ? openingDiceNonce[bottomSide]
-                              : diceRollNonce
-                          }
-                          dieIndex={1}
-                        />
-                      )}
-                      <span className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[23%] px-2 py-0.5 rounded bg-[#1b1008]/82 text-[10px] font-semibold text-[#ecdcc4] shadow">
-                        {bottomSide === 'white' ? t('white') : t('black')}
-                      </span>
-                    </div>
-                  );
-                })()
-              ) : (
-                state.dice &&
-                currentPlayer === viewerSide && (
-                  <div
-                    className="pointer-events-none absolute inset-0 z-20"
-                    data-testid="board-dice-right"
-                  >
-                    <DiceTray
-                      dice={state.dice}
-                      diceSlots={state.diceSlots}
-                      rolling={diceRolling}
-                      onBoard
-                      throwFromSide="right"
-                      diceStyle={resolvedTheme.diceStyle}
-                      diceImageUrl={diceImageUrl}
-                      diceFaceImages={resolveDiceFacesForSide(currentPlayer)}
-                      diceSizePercent={resolvedTheme.diceSizePercent}
-                      diceAnimationType={resolvedTheme.diceAnimationType}
-                      diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
-                      rollNonce={diceRollNonce}
-                    />
-                  </div>
-                )
-              )}
-            </div>
-            </div>
-            {resolvedTheme.showPointNumbers &&
-              renderNumberRail(boardLayout.bottomLeft, boardLayout.bottomRight, 'bottom')}
+            {resolvedTheme.showPointNumbers && (
+              <BoardNumberRail
+                leftPts={boardLayout.bottomLeft}
+                rightPts={boardLayout.bottomRight}
+                position="bottom"
+                isLongMode={isLongMode}
+              />
+            )}
           </div>
 
           {/* Desktop/Tablet Right Side Bear-off Trays (>= 768px) */}
@@ -1663,76 +1809,326 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       {/* Mobile Bottom Horizontal Bear-off Tray (< 768px) */}
       {renderHorizontalBearOffTray(boardLayout.bottomBearOffSide, 'bottom')}
 
-      {/* Smooth Flying Checker Overlay Layer */}
-      {activeFlightBatch && activeFlightBatch.items.length > 0 && (
+      {/* Persistent 30-Checker Layer: all 30 <img> elements stay mounted forever and move via GPU transform */}
+      <div
+        className="pointer-events-none absolute inset-0 z-[15] overflow-visible"
+        data-testid="checker-piece-layer"
+        aria-hidden="true"
+      >
+        {rosterView.roster.map((piece) => {
+          const isWhite = piece.owner === 'white';
+          const outerColor = isWhite
+            ? resolvedTheme.whiteCheckerColor
+            : resolvedTheme.blackCheckerColor;
+          const innerColor = isWhite
+            ? resolvedTheme.whiteCheckerInnerColor
+            : resolvedTheme.blackCheckerInnerColor;
+          const imageUrl = isWhite ? whiteCheckerImage : blackCheckerImage;
+          const dedicatedImage = isWhite
+            ? hasDedicatedWhiteChecker
+            : hasDedicatedBlackChecker;
+
+          let x = 0;
+          let y = 0;
+          let scale = 1;
+          let opacity = 1;
+          let zIndex = 10 + piece.stackIndex;
+          let shadowDirection: 'up' | 'down' = 'down';
+          let isSelectable = false;
+          let isSelected = false;
+          let isLastMoved = false;
+          const isMoving = rosterView.movingIds.has(piece.id);
+
+          if (boardSlotRects) {
+            if (typeof piece.loc === 'number') {
+              const rect = boardSlotRects.points[piece.loc];
+              const pt = points[piece.loc];
+              const offsets = pointStackOffsets[piece.loc];
+              if (rect && pt) {
+                const isTop = topPointsSet.has(piece.loc);
+                const offset =
+                  offsets[Math.min(piece.stackIndex, Math.max(0, offsets.length - 1))] ?? 0;
+                x = rect.left + rect.width / 2;
+                y = isTop
+                  ? rect.top + basePad + offset + D / 2
+                  : rect.top + rect.height - basePad - offset - D / 2;
+                shadowDirection = isTop ? 'up' : 'down';
+                const isTopChecker = piece.stackIndex === pt.count - 1;
+                const isSourceLegal = effectiveIsHumanTurn && legalSources.has(piece.loc);
+                isSelected =
+                  isTopChecker && !isAnimating && selectedSource === piece.loc;
+                isSelectable = isTopChecker && isSourceLegal && !isSelected;
+                isLastMoved =
+                  isTopChecker && !isAnimating && lastMove?.to === piece.loc;
+              } else {
+                opacity = 0;
+              }
+            } else if (piece.loc === 'bar') {
+              const rect = boardSlotRects.bar[piece.owner];
+              const barStack = barStacks[piece.owner];
+              const count = bar[piece.owner];
+              if (rect && rect.width > 0 && rect.height > 0) {
+                const offset =
+                  barStack.offsets[
+                    Math.min(piece.stackIndex, Math.max(0, barStack.offsets.length - 1))
+                  ] ?? 0;
+                x = rect.left + rect.width / 2;
+                y =
+                  rect.top +
+                  (rect.height - barStack.totalHeight) / 2 +
+                  offset +
+                  barDiameter / 2;
+                scale = D > 0 ? barDiameter / D : 0.72;
+                const isTopChecker = piece.stackIndex === count - 1;
+                const canSelectSideBar =
+                  effectiveIsHumanTurn &&
+                  currentPlayer === piece.owner &&
+                  legalSources.has('bar');
+                isSelected =
+                  isTopChecker && canSelectSideBar && selectedSource === 'bar';
+                isSelectable =
+                  isTopChecker && canSelectSideBar && selectedSource !== 'bar';
+              } else {
+                opacity = 0;
+              }
+            } else {
+              // Borne off: keep mounted with opacity 0 over bear-off tray so <img> never unmounts
+              const tray = boardSlotRects.bearOff[piece.owner];
+              x = tray.left + tray.width / 2;
+              y = tray.top + tray.height / 2;
+              scale = 0.72;
+              opacity = 0;
+              zIndex = 5;
+            }
+          }
+
+          if (isMoving) {
+            zIndex = 60;
+          } else if (isSelected) {
+            zIndex = 35;
+          }
+
+          return (
+            <PersistentCheckerSlot
+              key={piece.id}
+              id={piece.id}
+              owner={piece.owner}
+              locKey={String(piece.loc)}
+              stackIndex={piece.stackIndex}
+              x={x}
+              y={y}
+              scale={scale}
+              opacity={opacity}
+              zIndex={zIndex}
+              diameterPx={D}
+              shadowDirection={shadowDirection}
+              isSelectable={isSelectable}
+              isSelected={isSelected}
+              isLastMoved={isLastMoved}
+              isMoving={isMoving}
+              animate={rosterView.animate}
+              durationMs={rosterView.durationMs}
+              outerColor={outerColor}
+              innerColor={innerColor}
+              reliefDepth={resolvedTheme.checkerReliefDepth}
+              checkerStyle={resolvedTheme.checkerStyle}
+              imageUrl={imageUrl}
+              dedicatedImage={dedicatedImage}
+              positioned={boardSlotRects !== null}
+            />
+          );
+        })}
+      </div>
+
+      {/* Legal Destination Ghost Hint Layer (above resting checkers, below dice) */}
+      {effectiveIsHumanTurn && boardSlotRects && moveOptionsForSelected.length > 0 && (
         <div
-          key={activeFlightBatch.id}
-          className="pointer-events-none absolute inset-0 z-40 overflow-visible"
-          data-testid="checker-flight-layer"
+          className="pointer-events-none absolute inset-0 z-[20] overflow-visible"
+          data-testid="move-hint-layer"
           aria-hidden="true"
         >
-          {activeFlightBatch.items.map((item) => {
-            const half = item.diameterPx / 2;
-            const targetX = flightMoved ? item.toX - half : item.fromX - half;
-            const targetY = flightMoved ? item.toY - half : item.fromY - half;
-            const outerColor =
-              item.spec.owner === 'white'
+          {moveOptionsForSelected.map((targetOption) => {
+            if (typeof targetOption.to !== 'number') return null;
+            const pointNum = targetOption.to;
+            const rect = boardSlotRects.points[pointNum];
+            if (!rect) return null;
+            const isTop = topPointsSet.has(pointNum);
+            const pt = points[pointNum];
+            const isHitTarget = targetOption.hitsCount > 0;
+            const ghostLandingOffset = isHitTarget
+              ? 0
+              : (() => {
+                  const nextStack = computeCheckerStackLayout({
+                    count: pt.count + 1,
+                    checkerDiameter: D,
+                    maxStackHeight,
+                    stepPercent: resolvedTheme.checkerStepPercent,
+                  });
+                  return nextStack.offsets[nextStack.offsets.length - 1] ?? 0;
+                })();
+            const x = rect.left + rect.width / 2 - D / 2;
+            const y = isTop
+              ? rect.top + basePad + ghostLandingOffset
+              : rect.top + rect.height - basePad - ghostLandingOffset - D;
+            const ghostOuter =
+              currentPlayer === 'white'
                 ? resolvedTheme.whiteCheckerColor
                 : resolvedTheme.blackCheckerColor;
-            const innerColor =
-              item.spec.owner === 'white'
+            const ghostInner =
+              currentPlayer === 'white'
                 ? resolvedTheme.whiteCheckerInnerColor
                 : resolvedTheme.blackCheckerInnerColor;
+            const ghostImageUrl =
+              currentPlayer === 'white' ? whiteCheckerImage : blackCheckerImage;
+            const ghostDedicated =
+              currentPlayer === 'white'
+                ? hasDedicatedWhiteChecker
+                : hasDedicatedBlackChecker;
 
             return (
               <div
-                key={item.spec.id}
-                data-testid="flying-checker"
+                key={`hint-${pointNum}`}
+                data-testid="move-hint-checker"
+                data-hint-point={pointNum}
                 style={{
                   position: 'absolute',
                   top: 0,
                   left: 0,
-                  width: `${item.diameterPx}px`,
-                  height: `${item.diameterPx}px`,
-                  transform: `translate3d(${targetX}px, ${targetY}px, 0)`,
-                  transition: flightMoved
-                    ? `transform ${item.spec.durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`
-                    : 'none',
-                  willChange: 'transform',
+                  width: `${D}px`,
+                  height: `${D}px`,
+                  transform: `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`,
                 }}
+                className="flex items-center justify-center pointer-events-none"
               >
-                <div
-                  className={flightMoved ? 'animate-checker-flight-lift' : ''}
-                  style={
-                    {
-                      '--checker-flight-ms': `${item.spec.durationMs}ms`,
-                    } as React.CSSProperties
-                  }
+                <CheckerPiece
+                  owner={currentPlayer}
+                  diameterPx={D}
+                  shadowDirection={isTop ? 'up' : 'down'}
+                  isGhostHint
+                  isHitHint={isHitTarget}
+                  outerColor={ghostOuter}
+                  innerColor={ghostInner}
+                  reliefDepth={resolvedTheme.checkerReliefDepth}
+                  checkerStyle={resolvedTheme.checkerStyle}
+                  imageUrl={ghostImageUrl}
+                  dedicatedImage={ghostDedicated}
+                />
+                <span
+                  data-testid="move-hint-badge"
+                  className={`absolute ${
+                    isTop ? '-bottom-1.5' : '-top-1.5'
+                  } -right-1.5 min-w-[20px] h-[18px] px-1 rounded-full border flex items-center justify-center text-[9px] font-mono-tabular font-bold shadow-md ${
+                    isHitTarget
+                      ? 'bg-[#b91c1c] border-[#fca5a5] text-white'
+                      : 'bg-[#15803d] border-[#86efac] text-white'
+                  }`}
                 >
-                  <CheckerPiece
-                    owner={item.spec.owner}
-                    diameterPx={item.diameterPx}
-                    outerColor={outerColor}
-                    innerColor={innerColor}
-                    reliefDepth={resolvedTheme.checkerReliefDepth}
-                    checkerStyle={resolvedTheme.checkerStyle}
-                    imageUrl={
-                      item.spec.owner === 'white'
-                        ? checkerWhiteImageUrl ?? checkerImageUrl
-                        : checkerBlackImageUrl ?? checkerImageUrl
-                    }
-                    dedicatedImage={Boolean(
-                      item.spec.owner === 'white'
-                        ? checkerWhiteImageUrl
-                        : checkerBlackImageUrl
-                    )}
-                  />
-                </div>
+                  {isHitTarget
+                    ? `+${targetOption.totalDieValue}!`
+                    : `+${targetOption.totalDieValue}`}
+                </span>
               </div>
             );
           })}
         </div>
       )}
+
+      {/* Persistent 2-Dice Overlay Layer: die-0 and die-1 stay mounted across rolls & turn changes, always light/white skin */}
+      {boardSlotRects?.leftHalf &&
+        boardSlotRects?.rightHalf &&
+        (() => {
+          const isOpening = turnPhase === 'opening_roll' && Boolean(openingRoll);
+          const hasTurnDice = !isOpening && Boolean(state.dice);
+          const diceMode: 'hidden' | 'opening' | 'turn' = isOpening
+            ? 'opening'
+            : hasTurnDice
+            ? 'turn'
+            : 'hidden';
+          const isDouble = Boolean(state.dice && state.dice[0] === state.dice[1]);
+          const doubleUsedMask =
+            hasTurnDice && isDouble && state.diceSlots.length === 4
+              ? state.diceSlots.map((s) => (s.used ? '1' : '0')).join('')
+              : '';
+
+          let die0Value = 1;
+          let die0Used = false;
+          let die0Visible = false;
+          let die0Rolling = false;
+          let die0RollNonce = diceRollNonce;
+
+          let die1Value = 1;
+          let die1Used = false;
+          let die1Visible = false;
+          let die1Rolling = false;
+          let die1RollNonce = diceRollNonce;
+
+          let openingLeftLabel: string | undefined;
+          let openingRightLabel: string | undefined;
+
+          if (isOpening && openingRoll) {
+            const leftVal =
+              topSide === 'white' ? openingRoll.whiteDie : openingRoll.blackDie;
+            const rightVal =
+              bottomSide === 'white' ? openingRoll.whiteDie : openingRoll.blackDie;
+            die0Value = leftVal ?? 1;
+            die0Visible = leftVal !== null;
+            die0Rolling = openingDiceRolling ? openingDiceRolling[topSide] : diceRolling;
+            die0RollNonce = openingDiceNonce ? openingDiceNonce[topSide] : diceRollNonce;
+
+            die1Value = rightVal ?? 1;
+            die1Visible = rightVal !== null;
+            die1Rolling = openingDiceRolling ? openingDiceRolling[bottomSide] : diceRolling;
+            die1RollNonce = openingDiceNonce ? openingDiceNonce[bottomSide] : diceRollNonce;
+
+            if (leftVal !== null || openingRoll.isTie) {
+              openingLeftLabel = topSide === 'white' ? t('white') : t('black');
+            }
+            if (rightVal !== null || openingRoll.isTie) {
+              openingRightLabel = bottomSide === 'white' ? t('white') : t('black');
+            }
+          } else if (state.dice) {
+            die0Value = state.diceSlots[0]?.value ?? state.dice[0];
+            die1Value = state.diceSlots[1]?.value ?? state.dice[1];
+            die0Used = isDouble
+              ? state.diceSlots.every((s) => s.used)
+              : Boolean(state.diceSlots[0]?.used);
+            die1Used = isDouble
+              ? state.diceSlots.filter((s) => !s.used).length <= 1
+              : Boolean(state.diceSlots[1]?.used);
+            die0Visible = true;
+            die1Visible = true;
+            die0Rolling = diceRolling;
+            die1Rolling = diceRolling;
+          }
+
+          return (
+            <PersistentBoardDice
+              leftRect={boardSlotRects.leftHalf}
+              rightRect={boardSlotRects.rightHalf}
+              mode={diceMode}
+              throwFromSide={currentPlayer === viewerSide ? 'right' : 'left'}
+              die0Value={die0Value}
+              die0Used={die0Used}
+              die0Visible={die0Visible}
+              die0Rolling={die0Rolling}
+              die0RollNonce={die0RollNonce}
+              die1Value={die1Value}
+              die1Used={die1Used}
+              die1Visible={die1Visible}
+              die1Rolling={die1Rolling}
+              die1RollNonce={die1RollNonce}
+              doubleUsedMask={doubleUsedMask}
+              openingLeftLabel={openingLeftLabel}
+              openingRightLabel={openingRightLabel}
+              diceStyle={resolvedTheme.diceStyle}
+              diceImageUrl={diceImageUrl}
+              diceFaceImages={stableWhiteDiceFaces}
+              diceSizePercent={resolvedTheme.diceSizePercent}
+              diceAnimationType={resolvedTheme.diceAnimationType}
+              diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
+            />
+          );
+        })()}
     </div>
   );
 };
