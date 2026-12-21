@@ -183,6 +183,14 @@ service cloud.firestore {
         && (
           val == ''
           || (
+            category == 'board'
+            && val.matches('^/assets/skins/[a-zA-Z0-9_-]+\\.(png|webp|jpg|jpeg)$')
+          )
+          || (
+            category in ['checkers', 'dice']
+            && val.matches('^/assets/skins/[a-zA-Z0-9_-]+\\.(png|webp)$')
+          )
+          || (
             val.size() <= 2048
             && val.matches('^https://.*')
             && !val.matches('^https://[^?#]*\\.(svg|SVG|svgz|SVGZ|gif|GIF)([?#].*)?$')
@@ -230,6 +238,85 @@ service cloud.firestore {
         && (!('blackCheckerInnerColor' in colors) || isValidHexColor(colors.blackCheckerInnerColor));
     }
 
+    function isValidBoardHalfImageUrl(val) {
+      return val is string
+        && (
+          val == ''
+          || val.matches('^/assets/skins/[a-zA-Z0-9_-]+\\.(png|webp|jpg|jpeg)$')
+          || (
+            val.size() <= 2048
+            && val.matches('^https://.*')
+            && !val.matches('^https://[^?#]*\\.(svg|SVG|svgz|SVGZ|gif|GIF)([?#].*)?$')
+          )
+          || (
+            val.size() <= 180000
+            && val.matches('^data:image/(png|webp|jpeg|jpg);base64,.*')
+          )
+        );
+    }
+
+    function isValidAlphaPartImageUrl(val, maxLen) {
+      return val is string
+        && (
+          val == ''
+          || val.matches('^/assets/skins/[a-zA-Z0-9_-]+\\.(png|webp)$')
+          || (
+            val.size() <= 2048
+            && val.matches('^https://.*')
+            && !val.matches('^https://[^?#]*\\.(svg|SVG|svgz|SVGZ|gif|GIF|jpg|JPG|jpeg|JPEG)([?#].*)?$')
+          )
+          || (
+            val.size() <= maxLen
+            && val.matches('^data:image/(png|webp);base64,.*')
+          )
+        );
+    }
+
+    function isValidShopItemBoardParts(parts) {
+      return parts is map
+        && parts.size() <= 8
+        && parts.keys().hasOnly([
+          'leftHalfImageUrl', 'rightHalfImageUrl', 'trianglesLayerImageUrl',
+          'hideDefaultPoints', 'barWidthPx', 'barOffsetPx', 'barColor', 'barOpacity'
+        ])
+        && (!('leftHalfImageUrl' in parts) || isValidBoardHalfImageUrl(parts.leftHalfImageUrl))
+        && (!('rightHalfImageUrl' in parts) || isValidBoardHalfImageUrl(parts.rightHalfImageUrl))
+        && (!('trianglesLayerImageUrl' in parts) || isValidAlphaPartImageUrl(parts.trianglesLayerImageUrl, 180000))
+        && (!('hideDefaultPoints' in parts) || parts.hideDefaultPoints is bool)
+        && (!('barWidthPx' in parts) || (parts.barWidthPx is int && parts.barWidthPx >= 0 && parts.barWidthPx <= 64))
+        && (!('barOffsetPx' in parts) || (parts.barOffsetPx is int && parts.barOffsetPx >= -40 && parts.barOffsetPx <= 40))
+        && (!('barColor' in parts) || isValidHexColor(parts.barColor))
+        && (!('barOpacity' in parts) || (parts.barOpacity is int && parts.barOpacity >= 0 && parts.barOpacity <= 100));
+    }
+
+    function isValidShopItemCheckerParts(parts) {
+      return parts is map
+        && parts.size() <= 2
+        && parts.keys().hasOnly(['whiteImageUrl', 'blackImageUrl'])
+        && (!('whiteImageUrl' in parts) || isValidAlphaPartImageUrl(parts.whiteImageUrl, 160000))
+        && (!('blackImageUrl' in parts) || isValidAlphaPartImageUrl(parts.blackImageUrl, 160000));
+    }
+
+    function isValidShopItemDiceFacesMap(faces) {
+      return faces is map
+        && faces.size() <= 6
+        && faces.keys().hasOnly(['1', '2', '3', '4', '5', '6'])
+        && (!('1' in faces) || isValidAlphaPartImageUrl(faces['1'], 64000))
+        && (!('2' in faces) || isValidAlphaPartImageUrl(faces['2'], 64000))
+        && (!('3' in faces) || isValidAlphaPartImageUrl(faces['3'], 64000))
+        && (!('4' in faces) || isValidAlphaPartImageUrl(faces['4'], 64000))
+        && (!('5' in faces) || isValidAlphaPartImageUrl(faces['5'], 64000))
+        && (!('6' in faces) || isValidAlphaPartImageUrl(faces['6'], 64000));
+    }
+
+    function isValidShopItemDiceParts(parts) {
+      return parts is map
+        && parts.size() <= 2
+        && parts.keys().hasOnly(['whiteFaces', 'blackFaces'])
+        && (!('whiteFaces' in parts) || isValidShopItemDiceFacesMap(parts.whiteFaces))
+        && (!('blackFaces' in parts) || isValidShopItemDiceFacesMap(parts.blackFaces));
+    }
+
     function isValidShopItemDoc(data, itemId) {
       return data.keys().hasAll([
           'id', 'category', 'name', 'description', 'priceCoins',
@@ -238,8 +325,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'category', 'name', 'description', 'priceCoins',
           'currency', 'isActive', 'sortOrder', 'previewImageUrl',
-          'isDefault', 'boardPatch', 'checkerStyle', 'checkerColors',
-          'diceStyle', 'previewSwatches', 'createdAt', 'updatedAt', 'updatedBy'
+          'isDefault', 'boardPatch', 'boardParts', 'checkerStyle',
+          'checkerColors', 'checkerParts', 'diceStyle', 'diceParts',
+          'previewSwatches', 'createdAt', 'updatedAt', 'updatedBy'
         ])
         && data.id == itemId
         && itemId.matches('^[a-zA-Z0-9_-]{2,64}$')
@@ -253,9 +341,12 @@ service cloud.firestore {
         && (!('previewImageUrl' in data) || isValidPreviewImageUrl(data.previewImageUrl, data.category))
         && (!('isDefault' in data) || data.isDefault is bool)
         && (!('boardPatch' in data) || isValidShopItemBoardPatch(data.boardPatch))
+        && (!('boardParts' in data) || isValidShopItemBoardParts(data.boardParts))
         && (!('checkerStyle' in data) || data.checkerStyle in ['classic', 'smooth', 'premium'])
         && (!('checkerColors' in data) || isValidShopItemCheckerColors(data.checkerColors))
+        && (!('checkerParts' in data) || isValidShopItemCheckerParts(data.checkerParts))
         && (!('diceStyle' in data) || data.diceStyle in ['classic', 'dark_gold', 'tactile_3d'])
+        && (!('diceParts' in data) || isValidShopItemDiceParts(data.diceParts))
         && (!('previewSwatches' in data) || (
           data.previewSwatches is list
           && data.previewSwatches.size() == 3

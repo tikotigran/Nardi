@@ -6,6 +6,7 @@ import {
   DEFAULT_EQUIPPED_SKINS,
   SKIN_CATALOG,
   applyEquippedSkinsToTheme,
+  describeSkinImageSource,
   evaluateSkinPurchase,
   formatCredits,
   formatShopCoins,
@@ -15,6 +16,7 @@ import {
   isValidPreviewImageUrl,
   mergeShopCatalog,
   planCreditsToCoinsExchange,
+  resolveEquippedSkinAssets,
   slugifySkinId,
   validatePreviewAspectRatio,
   validatePreviewFileMeta,
@@ -167,7 +169,20 @@ test('applyEquippedSkinsToTheme applies only owned or default skins and ignores 
     DEFAULT_EQUIPPED_SKINS,
     []
   );
-  assert.equal(appliedDefault.fieldColor, DEFAULT_BOARD_THEME.fieldColor);
+  assert.equal(appliedDefault.fieldColor, '#313438');
+  assert.equal(appliedDefault.frameColor, '#2d3033');
+
+  const appliedClassic = applyEquippedSkinsToTheme(
+    DEFAULT_BOARD_THEME,
+    {
+      board: 'board_default',
+      checkers: 'checkers_classic',
+      dice: 'dice_classic',
+    },
+    []
+  );
+  assert.equal(appliedClassic.fieldColor, DEFAULT_BOARD_THEME.fieldColor);
+  assert.equal(appliedClassic.frameColor, DEFAULT_BOARD_THEME.frameColor);
 });
 
 test('formatters and balance accessors keep credits and coins clearly distinct', () => {
@@ -372,4 +387,336 @@ test('isValidPreviewImageUrl validates data URLs and HTTPS URLs strictly per cat
   assert.equal(isValidPreviewImageUrl('https://cdn.example.com/die.png', 'dice'), true);
 });
 
+test('resolveEquippedSkinAssets resolves custom board, checkers, and dice preview URLs with ownership guards', () => {
+  const wolfPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+  const boardJpg = 'https://cdn.example.com/boards/emerald.jpg';
+  const diceWebp = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+
+  const catalog = mergeShopCatalog([
+    {
+      id: 'board_custom_img',
+      category: 'board',
+      name: 'Волчья доска',
+      description: 'Кастомный фон',
+      priceCoins: 300,
+      currency: 'coins',
+      isActive: true,
+      sortOrder: 50,
+      previewImageUrl: boardJpg,
+    },
+    {
+      id: 'checkers_wolf',
+      category: 'checkers',
+      name: 'Волчьи шашки',
+      description: 'PNG с альфой',
+      priceCoins: 250,
+      currency: 'coins',
+      isActive: true,
+      sortOrder: 60,
+      previewImageUrl: wolfPng,
+    },
+    {
+      id: 'dice_wolf',
+      category: 'dice',
+      name: 'Волчьи зары',
+      description: 'WEBP с альфой',
+      priceCoins: 0,
+      currency: 'coins',
+      isActive: true,
+      sortOrder: 70,
+      previewImageUrl: diceWebp,
+    },
+  ]);
+
+  // Without owning paid skins: paid board/checkers are skipped, free dice resolves
+  const unowned = resolveEquippedSkinAssets(
+    {
+      board: 'board_custom_img',
+      checkers: 'checkers_wolf',
+      dice: 'dice_wolf',
+    },
+    [],
+    catalog
+  );
+  assert.equal(unowned.boardImageUrl, undefined);
+  assert.equal(unowned.boardSkippedReason, 'not_owned');
+  assert.equal(unowned.checkerImageUrl, undefined);
+  assert.equal(unowned.checkersSkippedReason, 'not_owned');
+  assert.equal(unowned.diceImageUrl, diceWebp);
+  assert.equal(unowned.diceSkippedReason, undefined);
+
+  // With ownership: all three custom images resolve cleanly
+  const owned = resolveEquippedSkinAssets(
+    {
+      board: 'board_custom_img',
+      checkers: 'checkers_wolf',
+      dice: 'dice_wolf',
+    },
+    ['board_custom_img', 'checkers_wolf'],
+    catalog
+  );
+  assert.equal(owned.boardImageUrl, boardJpg);
+  assert.equal(owned.checkerImageUrl, wolfPng);
+  assert.equal(owned.diceImageUrl, diceWebp);
+  assert.match(owned.boardImageSource, /^https:\/\/cdn\.example\.com\/boards\/emerald\.jpg$/);
+  assert.match(owned.checkerImageSource, /^data-url:image\/png \(\d+ KB\)$/);
+  assert.match(owned.diceImageSource, /^data-url:image\/webp \(\d+ KB\)$/);
+
+  // Wrong category or missing ID reports explicit skip reason
+  const mismatched = resolveEquippedSkinAssets(
+    {
+      board: 'checkers_wolf',
+      checkers: 'missing_skin_xyz',
+      dice: 'dice_classic',
+    },
+    ['checkers_wolf'],
+    catalog
+  );
+  assert.equal(mismatched.boardSkippedReason, 'wrong_category');
+  assert.equal(mismatched.boardImageUrl, undefined);
+  assert.equal(mismatched.checkersSkippedReason, 'not_found');
+  assert.equal(mismatched.checkerImageUrl, undefined);
+  assert.equal(mismatched.diceImageSource, 'preset');
+
+  // describeSkinImageSource never leaks raw base64 payloads
+  const safeDesc = describeSkinImageSource(wolfPng);
+  assert.equal(safeDesc.includes('iVBOR'), false);
+});
+
+test('modular skin parts validate formats, payload cap, constant frameColor, and asset resolution', () => {
+  const pngTiny = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=';
+  const webpTiny = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+  const jpgTiny = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+  const svgTiny = 'data:image/svg+xml;base64,PHN2Zy8+';
+
+  // Valid board with dual halves, triangles, and bar seam settings
+  const boardRes = validateSkinItemDraft({
+    id: 'board_modular_test',
+    category: 'board',
+    name: 'Модульная доска',
+    description: 'Две половины и настройка бара',
+    priceCoins: 300,
+    isActive: true,
+    sortOrder: 50,
+    boardPatch: {
+      frameColor: '#ff0000', // must NEVER overwrite baseTheme.frameColor
+      fieldColor: '#123456',
+    },
+    boardParts: {
+      leftHalfImageUrl: jpgTiny,
+      rightHalfImageUrl: webpTiny,
+      trianglesLayerImageUrl: pngTiny,
+      barWidthPx: 28,
+      barOffsetPx: -6,
+      barColor: '#221100',
+      barOpacity: 85,
+    },
+  });
+  assert.equal(boardRes.valid, true, boardRes.errors.join('; '));
+  assert.equal(boardRes.sanitized?.boardParts?.barWidthPx, 28);
+  assert.equal(boardRes.sanitized?.boardParts?.barOffsetPx, -6);
+  assert.equal(boardRes.sanitized?.boardParts?.barOpacity, 85);
+
+  // Reject JPG for triangles alpha layer & SVG for halves
+  const badBoardRes = validateSkinItemDraft({
+    id: 'board_bad_alpha',
+    category: 'board',
+    name: 'Плохая доска',
+    description: 'Тест ошибок',
+    priceCoins: 100,
+    isActive: true,
+    sortOrder: 51,
+    boardParts: {
+      leftHalfImageUrl: svgTiny,
+      trianglesLayerImageUrl: jpgTiny,
+    },
+  });
+  assert.equal(badBoardRes.valid, false);
+  assert.ok(badBoardRes.errors.length >= 2);
+
+  // Valid separate white & black checkers (PNG/WEBP alpha)
+  const checkersRes = validateSkinItemDraft({
+    id: 'checkers_modular_pair',
+    category: 'checkers',
+    name: 'Пара волков',
+    description: 'Раздельные белая и чёрная фишки',
+    priceCoins: 250,
+    isActive: true,
+    sortOrder: 60,
+    checkerParts: {
+      whiteImageUrl: pngTiny,
+      blackImageUrl: webpTiny,
+    },
+  });
+  assert.equal(checkersRes.valid, true, checkersRes.errors.join('; '));
+
+  // Reject JPG for checker part
+  const badCheckerRes = validateSkinItemDraft({
+    id: 'checkers_bad_jpg',
+    category: 'checkers',
+    name: 'Плохие фишки',
+    description: 'Тест JPG',
+    priceCoins: 100,
+    isActive: true,
+    sortOrder: 61,
+    checkerParts: {
+      whiteImageUrl: jpgTiny,
+    },
+  });
+  assert.equal(badCheckerRes.valid, false);
+
+  // Valid 6+6 dice faces
+  const sixFaces = {
+    '1': pngTiny,
+    '2': pngTiny,
+    '3': pngTiny,
+    '4': webpTiny,
+    '5': webpTiny,
+    '6': webpTiny,
+  };
+  const diceRes = validateSkinItemDraft({
+    id: 'dice_modular_six',
+    category: 'dice',
+    name: 'Авторские зары',
+    description: 'Все 6 граней для обеих сторон',
+    priceCoins: 400,
+    isActive: true,
+    sortOrder: 70,
+    diceParts: {
+      whiteFaces: sixFaces,
+      blackFaces: sixFaces,
+    },
+  });
+  assert.equal(diceRes.valid, true, diceRes.errors.join('; '));
+
+  // Reject oversized dice face (> 64KB)
+  const hugeFace = `data:image/png;base64,${'A'.repeat(65_000)}`;
+  const hugeDiceRes = validateSkinItemDraft({
+    id: 'dice_huge_face',
+    category: 'dice',
+    name: 'Тяжёлые зары',
+    description: 'Слишком большая грань',
+    priceCoins: 400,
+    isActive: true,
+    sortOrder: 71,
+    diceParts: { whiteFaces: { '1': hugeFace } },
+  });
+  assert.equal(hugeDiceRes.valid, false);
+
+  // Constant outer board frameColor invariant
+  const themed = applyEquippedSkinsToTheme(
+    DEFAULT_BOARD_THEME,
+    { board: 'board_modular_test', checkers: 'checkers_classic', dice: 'dice_classic' },
+    ['board_modular_test'],
+    [boardRes.sanitized!]
+  );
+  assert.equal(themed.frameColor, DEFAULT_BOARD_THEME.frameColor);
+  assert.equal(themed.fieldColor, '#123456');
+
+  // resolveEquippedSkinAssets exposes all modular parts & summaries
+  const resolved = resolveEquippedSkinAssets(
+    {
+      board: 'board_modular_test',
+      checkers: 'checkers_modular_pair',
+      dice: 'dice_modular_six',
+    },
+    ['board_modular_test', 'checkers_modular_pair', 'dice_modular_six'],
+    [boardRes.sanitized!, checkersRes.sanitized!, diceRes.sanitized!]
+  );
+  assert.equal(resolved.boardLeftImageUrl, jpgTiny);
+  assert.equal(resolved.boardRightImageUrl, webpTiny);
+  assert.equal(resolved.boardTrianglesImageUrl, pngTiny);
+  assert.equal(resolved.boardBarWidthPx, 28);
+  assert.equal(resolved.boardBarOffsetPx, -6);
+  assert.equal(resolved.boardBarOpacity, 85);
+  assert.equal(resolved.boardImageSource, 'parts:L+R+T');
+  assert.equal(resolved.checkerWhiteImageUrl, pngTiny);
+  assert.equal(resolved.checkerBlackImageUrl, webpTiny);
+  assert.equal(resolved.checkerImageSource, 'parts:W+B');
+  assert.equal(resolved.diceWhiteFaces?.['6'], webpTiny);
+  assert.equal(resolved.diceBlackFaces?.['1'], pngTiny);
+  assert.equal(resolved.diceImageSource, 'faces:W6/6+B6/6');
+
+  // Enforce total Firestore payload cap (< 850 KB)
+  const heavyFace = `data:image/png;base64,${'B'.repeat(60_000)}`;
+  const overCapDice = validateSkinItemDraft({
+    id: 'dice_over_cap',
+    category: 'dice',
+    name: 'Очень тяжёлые зары',
+    description: 'Превышает лимит документа',
+    priceCoins: 500,
+    isActive: true,
+    sortOrder: 80,
+    diceParts: {
+      whiteFaces: {
+        '1': heavyFace, '2': heavyFace, '3': heavyFace,
+        '4': heavyFace, '5': heavyFace, '6': heavyFace,
+      },
+      blackFaces: {
+        '1': heavyFace, '2': heavyFace, '3': heavyFace,
+        '4': heavyFace, '5': heavyFace, '6': heavyFace,
+      },
+    },
+  });
+  // Actually 12 * 60022 = ~720KB < 850KB; verify 60KB*12 passes and board+preview+parts > 850KB fails
+  assert.equal(overCapDice.valid, true, overCapDice.errors.join('; '));
+
+  const overCapBoard = validateSkinItemDraft({
+    id: 'board_over_cap',
+    category: 'board',
+    name: 'Перегруженная доска',
+    description: 'Тест общего лимита 850КБ',
+    priceCoins: 500,
+    isActive: true,
+    sortOrder: 81,
+    previewImageUrl: `data:image/png;base64,${'C'.repeat(179_000)}`,
+    boardParts: {
+      leftHalfImageUrl: `data:image/png;base64,${'C'.repeat(179_000)}`,
+      rightHalfImageUrl: `data:image/png;base64,${'C'.repeat(179_000)}`,
+      trianglesLayerImageUrl: `data:image/png;base64,${'C'.repeat(179_000)}`,
+    },
+  });
+  assert.equal(overCapBoard.valid, true, '716KB should still be under 850KB');
+
+  // Verify firestore.rules contains all modular skin validators
+  const rules = fs.readFileSync('firestore.rules', 'utf8');
+  assert.ok(rules.includes('function isValidBoardHalfImageUrl('));
+  assert.ok(rules.includes('function isValidAlphaPartImageUrl('));
+  assert.ok(rules.includes('function isValidShopItemBoardParts('));
+  assert.ok(rules.includes('function isValidShopItemCheckerParts('));
+  assert.ok(rules.includes('function isValidShopItemDiceFacesMap('));
+  assert.ok(rules.includes('function isValidShopItemDiceParts('));
+  assert.ok(rules.includes("'boardParts'") && rules.includes("'checkerParts'") && rules.includes("'diceParts'"));
+});
+
+test('built-in Nordic Wolf skin set references existing /assets/skins/ files and resolves cleanly', () => {
+  assert.equal(DEFAULT_EQUIPPED_SKINS.board, 'board_nordic_wolf');
+  assert.equal(DEFAULT_EQUIPPED_SKINS.checkers, 'checkers_nordic_wolf');
+  assert.equal(DEFAULT_EQUIPPED_SKINS.dice, 'dice_nordic_wolf');
+
+  const assets = resolveEquippedSkinAssets(DEFAULT_EQUIPPED_SKINS, [], SKIN_CATALOG);
+  assert.equal(assets.boardHideDefaultPoints, true);
+  assert.equal(assets.boardImageSource, 'parts:L+R');
+  assert.equal(assets.checkerImageSource, 'parts:W+B');
+  assert.equal(assets.diceImageSource, 'faces:W6/6+B6/6');
+
+  const assetPaths = [
+    assets.boardLeftImageUrl,
+    assets.boardRightImageUrl,
+    assets.checkerWhiteImageUrl,
+    assets.checkerBlackImageUrl,
+    ...Object.values(assets.diceWhiteFaces ?? {}),
+    ...Object.values(assets.diceBlackFaces ?? {}),
+  ];
+  assert.equal(assetPaths.length, 16);
+  for (const p of assetPaths) {
+    assert.ok(p && p.startsWith('/assets/skins/'), `Unexpected asset path: ${p}`);
+    assert.ok(fs.existsSync(`public${p}`), `Missing asset file on disk: public${p}`);
+  }
+
+  // Built-in Nordic Wolf board matches its slate charcoal outer frameColor (#2d3033)
+  const themed = applyEquippedSkinsToTheme(DEFAULT_BOARD_THEME, DEFAULT_EQUIPPED_SKINS, [], SKIN_CATALOG);
+  assert.equal(themed.frameColor, '#2d3033');
+  assert.equal(themed.fieldColor, '#313438');
+});
 

@@ -1,11 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Coins,
   Eye,
   EyeOff,
-  Image as ImageIcon,
-  Link2,
   Loader2,
   Pencil,
   Plus,
@@ -15,31 +13,23 @@ import {
   ShoppingBag,
   Sparkles,
   Trash2,
-  Upload,
-  X,
 } from 'lucide-react';
+import { DEFAULT_BOARD_THEME } from '../game/boardTheme';
 import {
-  MAX_PREVIEW_DATA_URL_LEN,
-  MAX_SKIN_DESC_LEN,
-  MAX_SKIN_NAME_LEN,
   MAX_SKIN_PRICE_COINS,
-  PREVIEW_CATEGORY_SPECS,
   SKIN_CATALOG,
   SkinCatalogItem,
   SkinItemDraft,
   formatShopCoins,
-  isValidPreviewImageUrl,
-  slugifySkinId,
-  validatePreviewAspectRatio,
-  validatePreviewFileMeta,
   validateSkinItemDraft,
 } from '../game/skinShop';
-import { CheckerStyle, DiceStyle, SkinCategory } from '../game/types';
+import { BoardThemeConfig, SkinCategory } from '../game/types';
 import {
   adminDeleteShopItem,
   adminSaveShopItem,
   adminSeedDefaultShopItems,
 } from '../services/skinShopService';
+import { AdminSkinEditor } from './AdminSkinEditor';
 import { SkinThumbnail } from './SkinShopModal';
 
 interface AdminShopManagerProps {
@@ -49,29 +39,17 @@ interface AdminShopManagerProps {
   currentUid: string;
   currentEmail?: string | null;
   isFirebase: boolean;
+  boardTheme?: BoardThemeConfig;
   onCatalogUpdated: (items: SkinCatalogItem[]) => void;
 }
 
 type CategoryFilter = 'all' | SkinCategory;
-type PreviewSourceMode = 'preset' | 'upload' | 'url';
 
 const CATEGORY_LABELS: Record<SkinCategory, string> = {
   board: 'Доски',
   checkers: 'Фишки',
   dice: 'Зары',
 };
-
-const CHECKER_STYLE_OPTIONS: readonly { value: CheckerStyle; label: string }[] = [
-  { value: 'classic', label: 'Классика' },
-  { value: 'smooth', label: 'Гладкие' },
-  { value: 'premium', label: 'Премиум-рельеф' },
-];
-
-const DICE_STYLE_OPTIONS: readonly { value: DiceStyle; label: string }[] = [
-  { value: 'classic', label: 'Классические' },
-  { value: 'dark_gold', label: 'Чёрное золото' },
-  { value: 'tactile_3d', label: 'Объёмные 3D' },
-];
 
 const DEFAULT_BOARD_COLORS = {
   frameColor: '#24140d',
@@ -89,116 +67,6 @@ const DEFAULT_CHECKER_COLORS = {
   blackCheckerColor: '#2b211e',
   blackCheckerInnerColor: '#1d1614',
 };
-
-function compressImageToDataUrl(
-  img: HTMLImageElement,
-  category: SkinCategory,
-  sourceMime: string
-): { dataUrl: string; formatLabel: string } {
-  const spec = PREVIEW_CATEGORY_SPECS[category];
-  const preserveAlpha = spec.prefersAlpha;
-  const normalizedMime = sourceMime.toLowerCase();
-
-  const renderAtScale = (
-    maxW: number,
-    maxH: number,
-    outputMime: 'image/png' | 'image/webp' | 'image/jpeg',
-    quality?: number
-  ): string => {
-    const scale = Math.min(1, maxW / img.naturalWidth, maxH / img.naturalHeight);
-    const w = Math.max(1, Math.round(img.naturalWidth * scale));
-    const h = Math.max(1, Math.round(img.naturalHeight * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Не удалось подготовить холст для сжатия изображения.');
-    }
-    ctx.clearRect(0, 0, w, h);
-    ctx.drawImage(img, 0, 0, w, h);
-    return quality !== undefined ? canvas.toDataURL(outputMime, quality) : canvas.toDataURL(outputMime);
-  };
-
-  if (preserveAlpha) {
-    // Strictly PNG / WEBP only — NEVER convert checkers/dice to JPEG (keeps alpha transparency!)
-    const attempts: Array<['image/png' | 'image/webp', number | undefined, number]> =
-      normalizedMime === 'image/png'
-        ? [
-            ['image/png', undefined, 192],
-            ['image/png', undefined, 144],
-            ['image/webp', 0.9, 192],
-            ['image/webp', 0.82, 160],
-            ['image/webp', 0.72, 128],
-            ['image/png', undefined, 96],
-          ]
-        : [
-            ['image/webp', 0.9, 192],
-            ['image/webp', 0.82, 160],
-            ['image/webp', 0.72, 128],
-            ['image/png', undefined, 96],
-          ];
-
-    let last = '';
-    for (const [mime, q, size] of attempts) {
-      const candidate = renderAtScale(size, size, mime, q);
-      // Browsers that don't support canvas WebP encoding return image/png silently
-      last = candidate;
-      if (candidate.length <= MAX_PREVIEW_DATA_URL_LEN) {
-        const usedFmt = candidate.startsWith('data:image/webp') ? 'WEBP' : 'PNG';
-        return { dataUrl: candidate, formatLabel: usedFmt };
-      }
-    }
-    return {
-      dataUrl: last,
-      formatLabel: last.startsWith('data:image/webp') ? 'WEBP' : 'PNG',
-    };
-  }
-
-  // Board: PNG / WEBP / JPG allowed (horizontal)
-  const boardAttempts: Array<['image/png' | 'image/webp' | 'image/jpeg', number | undefined, number, number]> =
-    normalizedMime === 'image/png'
-      ? [
-          ['image/webp', 0.88, 288, 176],
-          ['image/png', undefined, 240, 146],
-          ['image/jpeg', 0.84, 288, 176],
-          ['image/jpeg', 0.72, 240, 146],
-        ]
-      : normalizedMime === 'image/jpeg'
-      ? [
-          ['image/jpeg', 0.86, 288, 176],
-          ['image/jpeg', 0.74, 240, 146],
-          ['image/jpeg', 0.65, 216, 132],
-        ]
-      : [
-          ['image/webp', 0.88, 288, 176],
-          ['image/webp', 0.78, 240, 146],
-          ['image/jpeg', 0.82, 288, 176],
-          ['image/jpeg', 0.7, 240, 146],
-        ];
-
-  let last = '';
-  for (const [mime, q, maxW, maxH] of boardAttempts) {
-    const candidate = renderAtScale(maxW, maxH, mime, q);
-    last = candidate;
-    if (candidate.length <= MAX_PREVIEW_DATA_URL_LEN) {
-      const usedFmt = candidate.startsWith('data:image/webp')
-        ? 'WEBP'
-        : candidate.startsWith('data:image/png')
-        ? 'PNG'
-        : 'JPG';
-      return { dataUrl: candidate, formatLabel: usedFmt };
-    }
-  }
-  return {
-    dataUrl: last,
-    formatLabel: last.startsWith('data:image/webp')
-      ? 'WEBP'
-      : last.startsWith('data:image/png')
-      ? 'PNG'
-      : 'JPG',
-  };
-}
 
 function createEmptyDraft(category: SkinCategory, nextSort: number): SkinItemDraft {
   return {
@@ -240,6 +108,14 @@ function itemToDraft(item: SkinCatalogItem): SkinItemDraft {
       ...DEFAULT_BOARD_COLORS,
       ...(item.boardPatch ?? {}),
     },
+    boardParts: item.boardParts ? { ...item.boardParts } : undefined,
+    checkerParts: item.checkerParts ? { ...item.checkerParts } : undefined,
+    diceParts: item.diceParts
+      ? {
+          whiteFaces: item.diceParts.whiteFaces ? { ...item.diceParts.whiteFaces } : undefined,
+          blackFaces: item.diceParts.blackFaces ? { ...item.diceParts.blackFaces } : undefined,
+        }
+      : undefined,
     previewSwatches: item.previewSwatches
       ? [...item.previewSwatches]
       : [
@@ -263,6 +139,7 @@ export const AdminShopManager: React.FC<AdminShopManagerProps> = ({
   currentUid,
   currentEmail,
   isFirebase,
+  boardTheme,
   onCatalogUpdated,
 }) => {
   const [filter, setFilter] = useState<CategoryFilter>('all');
@@ -281,11 +158,7 @@ export const AdminShopManager: React.FC<AdminShopManagerProps> = ({
   const [draft, setDraft] = useState<SkinItemDraft>(() =>
     createEmptyDraft('board', 120)
   );
-  const [previewMode, setPreviewMode] = useState<PreviewSourceMode>('preset');
-  const [previewRatioError, setPreviewRatioError] = useState<string | null>(null);
-  const [previewRatioOk, setPreviewRatioOk] = useState<string | null>(null);
   const [formBusy, setFormBusy] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setPriceDrafts((prev) => {
@@ -339,9 +212,6 @@ export const AdminShopManager: React.FC<AdminShopManagerProps> = ({
     setEditingItemId(null);
     setIdManuallyEdited(false);
     setDraft(createEmptyDraft(initialCategory, maxSort + 10));
-    setPreviewMode('preset');
-    setPreviewRatioError(null);
-    setPreviewRatioOk(null);
     setError(null);
     setFormOpen(true);
   };
@@ -350,15 +220,6 @@ export const AdminShopManager: React.FC<AdminShopManagerProps> = ({
     setEditingItemId(item.id);
     setIdManuallyEdited(true);
     setDraft(itemToDraft(item));
-    if (item.previewImageUrl?.startsWith('data:image/')) {
-      setPreviewMode('upload');
-    } else if (item.previewImageUrl?.startsWith('https://')) {
-      setPreviewMode('url');
-    } else {
-      setPreviewMode('preset');
-    }
-    setPreviewRatioError(null);
-    setPreviewRatioOk(null);
     setError(null);
     setFormOpen(true);
   };
@@ -366,174 +227,15 @@ export const AdminShopManager: React.FC<AdminShopManagerProps> = ({
   const closeForm = () => {
     setFormOpen(false);
     setEditingItemId(null);
-    setPreviewRatioError(null);
-    setPreviewRatioOk(null);
-  };
-
-  const updateDraftField = <K extends keyof SkinItemDraft>(
-    key: K,
-    value: SkinItemDraft[K]
-  ) => {
-    let formatResetWarning: string | null = null;
-    setDraft((prev) => {
-      const next = { ...prev, [key]: value };
-      if (!editingItemId && !idManuallyEdited && (key === 'name' || key === 'category')) {
-        const nextCat = (key === 'category' ? value : prev.category) as SkinCategory;
-        const nextName = String(key === 'name' ? value : prev.name);
-        if (nextName.trim()) {
-          next.id = slugifySkinId(nextCat, nextName);
-        }
-      }
-      if (key === 'category' && prev.previewImageUrl?.trim()) {
-        const nextCat = value as SkinCategory;
-        if (!isValidPreviewImageUrl(prev.previewImageUrl, nextCat)) {
-          next.previewImageUrl = '';
-          formatResetWarning = `Текущее превью сброшено: для категории «${CATEGORY_LABELS[nextCat]}» допустимы только ${PREVIEW_CATEGORY_SPECS[nextCat].formatLabel}.`;
-        }
-      }
-      return next;
-    });
-    if (key === 'category' || key === 'previewImageUrl') {
-      setPreviewRatioError(formatResetWarning);
-      setPreviewRatioOk(null);
-    }
-  };
-
-  const handleImageFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-
-    const metaCheck = validatePreviewFileMeta(draft.category, {
-      name: file.name,
-      type: file.type,
-      size: file.size,
-    });
-    if (!metaCheck.valid) {
-      setPreviewRatioOk(null);
-      setPreviewRatioError(metaCheck.error);
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) {
-        setPreviewRatioOk(null);
-        setPreviewRatioError('Не удалось прочитать файл изображения.');
-        return;
-      }
-      const img = new Image();
-      img.onload = () => {
-        const ratioCheck = validatePreviewAspectRatio(
-          draft.category,
-          img.naturalWidth,
-          img.naturalHeight
-        );
-        if (!ratioCheck.valid) {
-          setPreviewRatioOk(null);
-          setPreviewRatioError(ratioCheck.error);
-          return;
-        }
-        try {
-          const { dataUrl: compressed, formatLabel } = compressImageToDataUrl(
-            img,
-            draft.category,
-            file.type || (file.name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/webp')
-          );
-          if (compressed.length > MAX_PREVIEW_DATA_URL_LEN) {
-            setPreviewRatioOk(null);
-            setPreviewRatioError(
-              `После сжатия файл всё ещё слишком большой (${Math.round(compressed.length / 1024)} КБ, лимит ${Math.round(MAX_PREVIEW_DATA_URL_LEN / 1000)} КБ). Используйте более простое изображение.`
-            );
-            return;
-          }
-          if (!isValidPreviewImageUrl(compressed, draft.category)) {
-            setPreviewRatioOk(null);
-            setPreviewRatioError(
-              `Формат сжатого превью не соответствует категории (${PREVIEW_CATEGORY_SPECS[draft.category].formatLabel}).`
-            );
-            return;
-          }
-          setDraft((prev) => ({ ...prev, previewImageUrl: compressed }));
-          setPreviewRatioError(null);
-          setPreviewRatioOk(
-            `OK: ${formatLabel}, ${img.naturalWidth}×${img.naturalHeight} (ratio ${ratioCheck.ratio.toFixed(2)}), сжато до ${Math.round(compressed.length / 1024)} КБ`
-          );
-        } catch (err) {
-          setPreviewRatioOk(null);
-          setPreviewRatioError(
-            err instanceof Error ? err.message : 'Ошибка обработки изображения.'
-          );
-        }
-      };
-      img.onerror = () => {
-        setPreviewRatioOk(null);
-        setPreviewRatioError('Файл повреждён или не является корректным изображением.');
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleCheckUrlAspectRatio = () => {
-    const url = (draft.previewImageUrl ?? '').trim();
-    if (!url.startsWith('https://')) {
-      setPreviewRatioOk(null);
-      setPreviewRatioError('Ссылка должна начинаться с https://');
-      return;
-    }
-    if (!isValidPreviewImageUrl(url, draft.category)) {
-      setPreviewRatioOk(null);
-      setPreviewRatioError(
-        `Недопустимый формат ссылки. Для категории «${CATEGORY_LABELS[draft.category]}» разрешено: ${PREVIEW_CATEGORY_SPECS[draft.category].formatLabel} (SVG и GIF запрещены).`
-      );
-      return;
-    }
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      const ratioCheck = validatePreviewAspectRatio(
-        draft.category,
-        img.naturalWidth,
-        img.naturalHeight
-      );
-      if (!ratioCheck.valid) {
-        setPreviewRatioOk(null);
-        setPreviewRatioError(ratioCheck.error);
-      } else {
-        setPreviewRatioError(null);
-        setPreviewRatioOk(
-          `OK: ${img.naturalWidth}×${img.naturalHeight} (ratio ${ratioCheck.ratio.toFixed(2)})`
-        );
-      }
-    };
-    img.onerror = () => {
-      setPreviewRatioOk(null);
-      setPreviewRatioError(
-        'Не удалось проверить размеры по ссылке (возможно, сервер запрещает CORS). Проверьте пропорции вручную.'
-      );
-    };
-    img.src = url;
   };
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    if (
-      previewMode === 'upload' &&
-      draft.previewImageUrl &&
-      previewRatioError &&
-      !previewRatioError.startsWith('Текущее превью сброшено')
-    ) {
-      setError(previewRatioError);
-      return;
-    }
-
     const effectiveDraft: SkinItemDraft = {
       ...draft,
-      previewImageUrl: previewMode === 'preset' ? '' : (draft.previewImageUrl ?? '').trim(),
+      previewImageUrl: (draft.previewImageUrl ?? '').trim(),
       currency: 'coins',
     };
 
@@ -701,37 +403,6 @@ export const AdminShopManager: React.FC<AdminShopManagerProps> = ({
     }
   };
 
-  // Build live preview object matching SkinShopModal rendering identically
-  const livePreviewItem: SkinCatalogItem = useMemo(() => {
-    const parsedPrice = Number(draft.priceCoins);
-    const safePrice =
-      Number.isFinite(parsedPrice) && Number.isInteger(parsedPrice) && parsedPrice >= 0
-        ? parsedPrice
-        : 0;
-    const swatches: [string, string, string] = [
-      draft.boardPatch?.frameColor ?? DEFAULT_BOARD_COLORS.frameColor,
-      draft.boardPatch?.fieldColor ?? DEFAULT_BOARD_COLORS.fieldColor,
-      draft.boardPatch?.oddPointColor ?? DEFAULT_BOARD_COLORS.oddPointColor,
-    ];
-    return {
-      id: draft.id.trim() || 'preview_skin',
-      category: draft.category,
-      name: draft.name.trim() || 'Название скина',
-      description: draft.description.trim() || 'Краткое описание в одну строку',
-      priceCoins: safePrice,
-      currency: 'coins',
-      isActive: draft.isActive,
-      sortOrder: Number(draft.sortOrder) || 0,
-      previewImageUrl:
-        previewMode === 'preset' ? undefined : (draft.previewImageUrl ?? '').trim() || undefined,
-      boardPatch: draft.category === 'board' ? draft.boardPatch : undefined,
-      previewSwatches: draft.category === 'board' ? swatches : undefined,
-      checkerStyle: draft.category === 'checkers' ? draft.checkerStyle : undefined,
-      checkerColors: draft.category === 'checkers' ? draft.checkerColors : undefined,
-      diceStyle: draft.category === 'dice' ? draft.diceStyle : undefined,
-    };
-  }, [draft, previewMode]);
-
   return (
     <section
       className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5 space-y-4"
@@ -815,452 +486,20 @@ export const AdminShopManager: React.FC<AdminShopManagerProps> = ({
         </div>
       )}
 
-      {/* Add / Edit Form */}
+      {/* Add / Edit Modular Skin Editor */}
       {formOpen && (
-        <form
+        <AdminSkinEditor
+          draft={draft}
+          isEditing={Boolean(editingItemId)}
+          idManuallyEdited={idManuallyEdited}
+          baseTheme={boardTheme ?? DEFAULT_BOARD_THEME}
+          busy={formBusy}
+          error={error}
+          onChangeDraft={setDraft}
+          onToggleIdManual={setIdManuallyEdited}
           onSubmit={handleFormSubmit}
-          data-testid="admin-shop-form"
-          className="rounded-2xl border border-[var(--color-accent-border)] bg-[var(--color-surface-subtle)] p-4 space-y-4"
-        >
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--color-border-subtle)]">
-            <h3 className="text-sm font-bold text-[var(--color-text)]">
-              {editingItemId ? `Редактирование: ${editingItemId}` : 'Новый товар в магазине'}
-            </h3>
-            <button
-              type="button"
-              onClick={closeForm}
-              className="p-1 rounded-lg border border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer"
-              aria-label="Закрыть форму"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1">
-                Категория
-              </label>
-              <select
-                value={draft.category}
-                disabled={Boolean(editingItemId)}
-                onChange={(e) => updateDraftField('category', e.target.value as SkinCategory)}
-                data-testid="admin-shop-form-category"
-                className="w-full px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-xs text-[var(--color-text)] disabled:opacity-60 focus:outline-none focus:border-[var(--color-accent)]"
-              >
-                <option value="board">Доски (нарды)</option>
-                <option value="checkers">Фишки (шашки)</option>
-                <option value="dice">Зары (кубики)</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1">
-                Название (до {MAX_SKIN_NAME_LEN} симв.)
-              </label>
-              <input
-                type="text"
-                maxLength={MAX_SKIN_NAME_LEN}
-                required
-                value={draft.name}
-                onChange={(e) => updateDraftField('name', e.target.value)}
-                placeholder="Например: Сапфировый бархат"
-                data-testid="admin-shop-form-name"
-                className="w-full px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-xs text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1">
-                ID / ключ скина
-              </label>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  required
-                  readOnly={Boolean(editingItemId)}
-                  value={draft.id}
-                  onChange={(e) => {
-                    setIdManuallyEdited(true);
-                    updateDraftField('id', e.target.value);
-                  }}
-                  placeholder="board_sapphire_velvet"
-                  data-testid="admin-shop-form-id"
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] font-mono text-xs text-[var(--color-text)] read-only:opacity-60 focus:outline-none focus:border-[var(--color-accent)]"
-                />
-                {!editingItemId && (
-                  <button
-                    type="button"
-                    title="Сгенерировать ID из названия"
-                    onClick={() => {
-                      setIdManuallyEdited(false);
-                      setDraft((prev) => ({
-                        ...prev,
-                        id: slugifySkinId(prev.category, prev.name || 'custom'),
-                      }));
-                    }}
-                    className="px-2.5 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-[11px] font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer shrink-0"
-                  >
-                    Auto
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="md:col-span-2">
-              <label className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1">
-                Краткое описание в 1 строку (до {MAX_SKIN_DESC_LEN} симв.)
-              </label>
-              <input
-                type="text"
-                maxLength={MAX_SKIN_DESC_LEN}
-                value={draft.description}
-                onChange={(e) => updateDraftField('description', e.target.value)}
-                placeholder="Например: Глубокий синий фетр и матовая латунь"
-                data-testid="admin-shop-form-desc"
-                className="w-full px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-xs text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1">
-                  Цена (🪙 coins)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={MAX_SKIN_PRICE_COINS}
-                  step={1}
-                  required
-                  value={draft.priceCoins}
-                  onChange={(e) => updateDraftField('priceCoins', e.target.value)}
-                  data-testid="admin-shop-form-price"
-                  className="w-full px-3 py-2 rounded-lg border border-amber-400/45 bg-[var(--color-surface)] font-mono-tabular text-xs font-bold text-amber-200 focus:outline-none focus:border-amber-400"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1">
-                  Порядок
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={10000}
-                  step={1}
-                  required
-                  value={draft.sortOrder}
-                  onChange={(e) => updateDraftField('sortOrder', e.target.value)}
-                  data-testid="admin-shop-form-sort"
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] font-mono-tabular text-xs text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Preview source */}
-          <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface)]/80 p-3 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-[11px] font-semibold text-[var(--color-text-secondary)]">
-                Превью товара · {CATEGORY_LABELS[draft.category]} ({PREVIEW_CATEGORY_SPECS[draft.category].renderSizeLabel})
-              </div>
-              <div className="inline-flex rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-0.5 text-[11px]">
-                {(
-                  [
-                    { id: 'preset', label: 'Встроенное', Icon: ImageIcon },
-                    { id: 'upload', label: 'Файл', Icon: Upload },
-                    { id: 'url', label: 'URL', Icon: Link2 },
-                  ] as const
-                ).map(({ id, label, Icon }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      setPreviewMode(id);
-                      setPreviewRatioError(null);
-                      setPreviewRatioOk(null);
-                    }}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition cursor-pointer ${
-                      previewMode === id
-                        ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
-                        : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
-                    }`}
-                  >
-                    <Icon className="w-3 h-3" />
-                    <span>{label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div
-              data-testid="admin-shop-preview-hint"
-              className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--color-text-muted)] leading-snug"
-            >
-              Формат: <span className="font-semibold text-[var(--color-text-secondary)]">{PREVIEW_CATEGORY_SPECS[draft.category].formatLabel}</span>
-              {' · '}Пропорции: <span className="font-semibold text-[var(--color-text-secondary)]">{PREVIEW_CATEGORY_SPECS[draft.category].aspectLabel}</span>
-              {' · '}В списке: <span className="font-mono text-[var(--color-text-secondary)]">{PREVIEW_CATEGORY_SPECS[draft.category].renderSizeLabel}</span>
-              {' · '}Лимит: <span className="font-semibold text-[var(--color-text-secondary)]">до 1 МБ</span> (SVG и GIF запрещены).
-            </div>
-
-            {previewMode === 'upload' && (
-              <div className="flex flex-wrap items-center gap-2.5">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept={PREVIEW_CATEGORY_SPECS[draft.category].acceptAttr}
-                  onChange={handleImageFileSelect}
-                  data-testid="admin-shop-file-input"
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  data-testid="admin-shop-upload-btn"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text)] cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5 text-[var(--color-accent)]" />
-                  <span>Загрузить изображение</span>
-                </button>
-                {draft.previewImageUrl && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      updateDraftField('previewImageUrl', '');
-                      setPreviewRatioError(null);
-                      setPreviewRatioOk(null);
-                    }}
-                    className="text-[11px] font-semibold text-rose-300 hover:underline cursor-pointer"
-                  >
-                    Очистить
-                  </button>
-                )}
-              </div>
-            )}
-
-            {previewMode === 'url' && (
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="url"
-                  value={draft.previewImageUrl ?? ''}
-                  onChange={(e) => updateDraftField('previewImageUrl', e.target.value)}
-                  placeholder={
-                    draft.category === 'board'
-                      ? 'https://example.com/board-preview.webp'
-                      : 'https://example.com/piece-preview.png'
-                  }
-                  data-testid="admin-shop-form-url"
-                  className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
-                />
-                <button
-                  type="button"
-                  onClick={handleCheckUrlAspectRatio}
-                  className="px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text)] cursor-pointer whitespace-nowrap"
-                >
-                  Проверить пропорции
-                </button>
-              </div>
-            )}
-
-            {previewRatioError && (
-              <p
-                role="alert"
-                data-testid="admin-shop-preview-error"
-                className="text-[11px] font-semibold text-rose-300"
-              >
-                {previewRatioError}
-              </p>
-            )}
-            {previewRatioOk && (
-              <p
-                data-testid="admin-shop-preview-ok"
-                className="text-[11px] font-semibold text-emerald-300"
-              >
-                {previewRatioOk}
-              </p>
-            )}
-          </div>
-
-          {/* Category-specific style overrides */}
-          {draft.category === 'board' && (
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-              {(
-                [
-                  ['frameColor', 'Рамка'],
-                  ['fieldColor', 'Поле'],
-                  ['oddPointColor', 'Лучи 1'],
-                  ['evenPointColor', 'Лучи 2'],
-                  ['pointBorderColor', 'Обводка'],
-                ] as const
-              ).map(([fieldKey, label]) => (
-                <label
-                  key={fieldKey}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-2.5 py-1.5 text-[11px] text-[var(--color-text-secondary)]"
-                >
-                  <span>{label}</span>
-                  <input
-                    type="color"
-                    value={draft.boardPatch?.[fieldKey] ?? DEFAULT_BOARD_COLORS[fieldKey]}
-                    onChange={(e) => {
-                      const nextPatch = {
-                        ...(draft.boardPatch ?? DEFAULT_BOARD_COLORS),
-                        [fieldKey]: e.target.value,
-                      };
-                      setDraft((prev) => ({
-                        ...prev,
-                        boardPatch: nextPatch,
-                        previewSwatches: [
-                          nextPatch.frameColor ?? DEFAULT_BOARD_COLORS.frameColor,
-                          nextPatch.fieldColor ?? DEFAULT_BOARD_COLORS.fieldColor,
-                          nextPatch.oddPointColor ?? DEFAULT_BOARD_COLORS.oddPointColor,
-                        ],
-                      }));
-                    }}
-                    className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer"
-                  />
-                </label>
-              ))}
-            </div>
-          )}
-
-          {draft.category === 'checkers' && (
-            <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
-              <select
-                value={draft.checkerStyle ?? 'classic'}
-                onChange={(e) =>
-                  updateDraftField('checkerStyle', e.target.value as CheckerStyle)
-                }
-                className="px-2.5 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-xs text-[var(--color-text)]"
-              >
-                {CHECKER_STYLE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              {(
-                [
-                  ['whiteCheckerColor', 'Белая (внеш)'],
-                  ['whiteCheckerInnerColor', 'Белая (центр)'],
-                  ['blackCheckerColor', 'Чёрная (внеш)'],
-                  ['blackCheckerInnerColor', 'Чёрная (центр)'],
-                ] as const
-              ).map(([fieldKey, label]) => (
-                <label
-                  key={fieldKey}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-2.5 py-1.5 text-[11px] text-[var(--color-text-secondary)]"
-                >
-                  <span className="truncate">{label}</span>
-                  <input
-                    type="color"
-                    value={draft.checkerColors?.[fieldKey] ?? DEFAULT_CHECKER_COLORS[fieldKey]}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        checkerColors: {
-                          ...(prev.checkerColors ?? DEFAULT_CHECKER_COLORS),
-                          [fieldKey]: e.target.value,
-                        },
-                      }))
-                    }
-                    className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer shrink-0"
-                  />
-                </label>
-              ))}
-            </div>
-          )}
-
-          {draft.category === 'dice' && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-semibold text-[var(--color-text-muted)]">
-                Стиль 3D-заров:
-              </span>
-              {DICE_STYLE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => updateDraftField('diceStyle', opt.value)}
-                  className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
-                    draft.diceStyle === opt.value
-                      ? 'border-[var(--color-accent)] bg-[var(--color-surface-active)] text-[var(--color-text)]'
-                      : 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Live compact row preview (identical to SkinShopModal) */}
-          <div className="space-y-1.5">
-            <div className="text-[11px] font-semibold text-[var(--color-text-muted)]">
-              Предпросмотр строки в магазине игрока:
-            </div>
-            <div className="max-w-[540px] flex items-center gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 px-2.5 py-1.5 sm:gap-3 sm:px-3">
-              <SkinThumbnail item={livePreviewItem} />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px] font-bold leading-snug text-[var(--color-text)]">
-                  {livePreviewItem.name}
-                </div>
-                <div className="truncate text-[11px] leading-snug text-[var(--color-text-muted)]">
-                  {livePreviewItem.description}
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/12 px-1.5 py-0.5 font-mono text-[11px] font-bold leading-none text-amber-200 whitespace-nowrap">
-                  <Coins className="h-3 w-3 shrink-0" />
-                  <span>
-                    {livePreviewItem.priceCoins === 0
-                      ? 'Бесплатно'
-                      : formatShopCoins(livePreviewItem.priceCoins)}
-                  </span>
-                </span>
-                <span className="inline-flex h-7 items-center rounded-lg border border-amber-400/75 bg-gradient-to-b from-amber-500 to-amber-700 px-2.5 text-[11px] font-bold text-[#1c1008]">
-                  {livePreviewItem.priceCoins === 0 ? 'Надеть' : 'Купить'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Active toggle + actions */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--color-border-subtle)]">
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--color-text)] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={draft.isActive}
-                onChange={(e) => updateDraftField('isActive', e.target.checked)}
-                data-testid="admin-shop-form-active"
-                className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
-              />
-              <span>Активен (показывать игрокам в магазине)</span>
-            </label>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={closeForm}
-                className="px-3.5 py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text-secondary)] cursor-pointer"
-              >
-                Отмена
-              </button>
-              <button
-                type="submit"
-                disabled={formBusy}
-                data-testid="admin-shop-form-save-btn"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-xs font-bold text-[var(--color-accent-text)] cursor-pointer"
-              >
-                {formBusy ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Save className="w-3.5 h-3.5" />
-                )}
-                <span>{editingItemId ? 'Сохранить изменения' : 'Добавить в магазин'}</span>
-              </button>
-            </div>
-          </div>
-        </form>
+          onCancel={closeForm}
+        />
       )}
 
       {/* Filters + Search */}

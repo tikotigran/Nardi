@@ -14,6 +14,8 @@ import {
   buildCheckerMoveSoundKey,
   hasBoardPiecesChanged,
 } from '../game/soundEventGuard';
+import { ActiveSkinAssets, describeSkinImageSource } from '../game/skinShop';
+import { preloadSkinAssets } from '../game/skinImagePreloader';
 import { BoardThemeConfig, GameState, MoveOption, MoveStep, Player } from '../game/types';
 import { getBoardViewLayout } from '../game/boardView';
 import {
@@ -28,6 +30,7 @@ interface BackgammonBoardProps {
   state: GameState;
   viewerSide?: Player;
   theme?: BoardThemeConfig;
+  skinAssets?: ActiveSkinAssets;
   previewMode?: boolean;
   legalSteps: MoveStep[];
   moveOptionsForSelected: MoveOption[];
@@ -127,6 +130,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   state,
   viewerSide = 'white',
   theme,
+  skinAssets,
   previewMode = false,
   legalSteps,
   moveOptionsForSelected,
@@ -145,6 +149,86 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 }) => {
   const { t } = useI18n();
   const resolvedTheme = theme ?? DEFAULT_BOARD_THEME;
+  const boardImageUrl = skinAssets?.boardImageUrl;
+  const boardLeftImageUrl = skinAssets?.boardLeftImageUrl;
+  const boardRightImageUrl = skinAssets?.boardRightImageUrl;
+  const boardTrianglesImageUrl = skinAssets?.boardTrianglesImageUrl;
+  const checkerImageUrl = skinAssets?.checkerImageUrl;
+  const checkerWhiteImageUrl = skinAssets?.checkerWhiteImageUrl;
+  const checkerBlackImageUrl = skinAssets?.checkerBlackImageUrl;
+  const diceImageUrl = skinAssets?.diceImageUrl;
+  const diceWhiteFaces = skinAssets?.diceWhiteFaces;
+  const diceBlackFaces = skinAssets?.diceBlackFaces;
+  const [boardImgFailed, setBoardImgFailed] = useState(false);
+  const [leftImgFailed, setLeftImgFailed] = useState(false);
+  const [rightImgFailed, setRightImgFailed] = useState(false);
+  const [trianglesImgFailed, setTrianglesImgFailed] = useState(false);
+
+  useEffect(() => {
+    setBoardImgFailed(false);
+  }, [boardImageUrl]);
+
+  useEffect(() => {
+    setLeftImgFailed(false);
+  }, [boardLeftImageUrl]);
+
+  useEffect(() => {
+    setRightImgFailed(false);
+  }, [boardRightImageUrl]);
+
+  useEffect(() => {
+    setTrianglesImgFailed(false);
+  }, [boardTrianglesImageUrl]);
+
+  useEffect(() => {
+    preloadSkinAssets(skinAssets);
+  }, [skinAssets]);
+
+  const useCustomLeftHalf = Boolean(boardLeftImageUrl && !leftImgFailed);
+  const useCustomRightHalf = Boolean(boardRightImageUrl && !rightImgFailed);
+  const useCustomHalves = useCustomLeftHalf || useCustomRightHalf;
+  const useCustomTrianglesImage = Boolean(boardTrianglesImageUrl && !trianglesImgFailed);
+  const useBakedPointsArt = Boolean(useCustomHalves && skinAssets?.boardHideDefaultPoints);
+  const shouldHideDefaultPoints = useCustomTrianglesImage || useBakedPointsArt;
+  const useCustomBoardImage = Boolean(!useCustomHalves && boardImageUrl && !boardImgFailed);
+
+  const effectiveBarWidth =
+    skinAssets?.boardBarWidthPx !== undefined
+      ? skinAssets.boardBarWidthPx
+      : resolvedTheme.barWidthPx;
+  const effectiveBarOffset = skinAssets?.boardBarOffsetPx ?? 0;
+  const effectiveBarColor = skinAssets?.boardBarColor;
+  const effectiveBarOpacity =
+    skinAssets?.boardBarOpacity !== undefined ? skinAssets.boardBarOpacity : 100;
+
+  const customBarStyle = useMemo<React.CSSProperties | undefined>(() => {
+    const style: React.CSSProperties = {};
+    if (effectiveBarOffset !== 0) {
+      style.transform = `translateX(${effectiveBarOffset}px)`;
+    }
+    if (effectiveBarColor && /^#[0-9a-fA-F]{6}$/.test(effectiveBarColor)) {
+      const r = parseInt(effectiveBarColor.slice(1, 3), 16);
+      const g = parseInt(effectiveBarColor.slice(3, 5), 16);
+      const b = parseInt(effectiveBarColor.slice(5, 7), 16);
+      const a = Math.max(0, Math.min(1, effectiveBarOpacity / 100));
+      style.background = `rgba(${r}, ${g}, ${b}, ${a})`;
+      style.borderColor = `rgba(${Math.max(0, r - 28)}, ${Math.max(0, g - 28)}, ${Math.max(0, b - 28)}, ${Math.min(1, a + 0.15)})`;
+    } else if (effectiveBarOpacity < 100) {
+      style.opacity = Math.max(0, Math.min(1, effectiveBarOpacity / 100));
+    }
+    return Object.keys(style).length > 0 ? style : undefined;
+  }, [effectiveBarColor, effectiveBarOffset, effectiveBarOpacity]);
+
+  const resolveDiceFacesForSide = useCallback(
+    (side: Player) => {
+      const primary = side === 'white' ? diceWhiteFaces : diceBlackFaces;
+      const fallback = side === 'white' ? diceBlackFaces : diceWhiteFaces;
+      if (!primary && !fallback) return undefined;
+      return { ...(fallback ?? {}), ...(primary ?? {}) };
+    },
+    [diceBlackFaces, diceWhiteFaces]
+  );
+
   const boardCssVars = useMemo(
     () => deriveBoardSurfaceCssVars(resolvedTheme),
     [resolvedTheme]
@@ -600,7 +684,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
   const renderNumberRail = (leftPts: number[], rightPts: number[], position: 'top' | 'bottom') => (
     <div
-      className={`shrink-0 h-4 sm:h-[18px] grid grid-cols-[6fr_clamp(5px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(5px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr] items-center ${
+      className={`shrink-0 h-4 sm:h-[18px] grid grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr] items-center ${
         position === 'top' ? 'pb-0.5' : 'pt-0.5'
       }`}
       aria-hidden="true"
@@ -681,12 +765,18 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       : `${svgUid}-pt-even-${isTop ? 't' : 'b'}`;
     const grainId = `${svgUid}-grain-${pointNum}`;
 
-    const lastCheckerOffset =
-      stack.offsets.length > 0 ? stack.offsets[stack.offsets.length - 1] : 0;
-    const markerOffset =
-      pt.count === 0
-        ? basePad + Math.max(4, R * 0.45)
-        : Math.min(maxStackHeight - 24, basePad + lastCheckerOffset + D * 0.72);
+    const isHitTarget = Boolean(targetOption && targetOption.hitsCount > 0);
+    const ghostLandingOffset = (() => {
+      if (!isTargetLegal || !targetOption) return 0;
+      if (isHitTarget) return 0;
+      const nextStack = computeCheckerStackLayout({
+        count: pt.count + 1,
+        checkerDiameter: D,
+        maxStackHeight,
+        stepPercent: resolvedTheme.checkerStepPercent,
+      });
+      return nextStack.offsets[nextStack.offsets.length - 1] ?? 0;
+    })();
 
     return (
       <button
@@ -742,33 +832,33 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             </pattern>
           </defs>
 
-          {/* Clean wood-inlay triangle with rounded base */}
-          <path
-            d={pointPathD}
-            fill={`url(#${fillId})`}
-          />
+          {/* Clean wood-inlay triangle with rounded base (hidden when custom triangles layer or baked half art is active) */}
+          {!shouldHideDefaultPoints && (
+            <>
+              <path
+                d={pointPathD}
+                fill={`url(#${fillId})`}
+              />
 
-          {/* Subtle vertical woodgrain overlay */}
-          <path
-            d={pointPathD}
-            fill={`url(#${grainId})`}
-          />
+              {/* Subtle vertical woodgrain overlay */}
+              <path
+                d={pointPathD}
+                fill={`url(#${grainId})`}
+              />
+            </>
+          )}
 
-          {/* Continuous light warm bevel / chamfer along rounded base and sides */}
-          <path
-            d={pointPathD}
-            fill="none"
-            stroke={
-              isTargetLegal
-                ? '#4ade80'
-                : isSelected
-                ? '#f6d692'
-                : resolvedTheme.pointBorderColor
-            }
-            strokeOpacity={isTargetLegal || isSelected ? 1 : 0.9}
-            strokeWidth={isTargetLegal || isSelected ? 2.2 : 1.35}
-            strokeLinejoin="round"
-          />
+          {/* Subtle wooden point border (never draws neon yellow/green triangle highlight outlines) */}
+          {!shouldHideDefaultPoints && (
+            <path
+              d={pointPathD}
+              fill="none"
+              stroke={resolvedTheme.pointBorderColor}
+              strokeOpacity={0.9}
+              strokeWidth={1.35}
+              strokeLinejoin="round"
+            />
+          )}
         </svg>
 
         {/* All Checkers Stacked with Realistic Overlap & Increasing Z-Index */}
@@ -819,31 +909,78 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   innerColor={pieceInner}
                   reliefDepth={resolvedTheme.checkerReliefDepth}
                   checkerStyle={resolvedTheme.checkerStyle}
+                  imageUrl={
+                    pt.owner === 'white'
+                      ? checkerWhiteImageUrl ?? checkerImageUrl
+                      : checkerBlackImageUrl ?? checkerImageUrl
+                  }
+                  dedicatedImage={Boolean(
+                    pt.owner === 'white' ? checkerWhiteImageUrl : checkerBlackImageUrl
+                  )}
                 />
               </div>
             );
           });
         })()}
 
-        {/* Legal Destination Marker (supports single & multi-step totals) */}
-        {isTargetLegal && targetOption && (
-          <div
-            style={
-              isTop
-                ? { top: `${markerOffset}px`, zIndex: 35 }
-                : { bottom: `${markerOffset}px`, zIndex: 35 }
-            }
-            className={`absolute left-1/2 -translate-x-1/2 min-w-[26px] h-6 sm:min-w-[28px] sm:h-7 px-1 rounded-full border-2 flex items-center justify-center text-[10px] font-mono-tabular font-bold shadow-md transition-transform group-hover:scale-110 pointer-events-none ${
-              targetOption.hitsCount > 0
-                ? 'bg-[#b91c1c]/95 border-[#fca5a5] text-white'
-                : 'bg-[#15803d]/95 border-[#86efac] text-white'
-            }`}
-          >
-            {targetOption.hitsCount > 0
-              ? `+${targetOption.totalDieValue}!`
-              : `+${targetOption.totalDieValue}`}
-          </div>
-        )}
+        {/* Legal Destination Ghost Checker Hint (matches current player's equipped checker skin) */}
+        {isTargetLegal && targetOption && (() => {
+          const ghostOuter =
+            currentPlayer === 'white'
+              ? resolvedTheme.whiteCheckerColor
+              : resolvedTheme.blackCheckerColor;
+          const ghostInner =
+            currentPlayer === 'white'
+              ? resolvedTheme.whiteCheckerInnerColor
+              : resolvedTheme.blackCheckerInnerColor;
+          const ghostImageUrl =
+            currentPlayer === 'white'
+              ? checkerWhiteImageUrl ?? checkerImageUrl
+              : checkerBlackImageUrl ?? checkerImageUrl;
+          const ghostDedicated = Boolean(
+            currentPlayer === 'white' ? checkerWhiteImageUrl : checkerBlackImageUrl
+          );
+          return (
+            <div
+              data-testid="move-hint-checker"
+              data-hint-point={pointNum}
+              style={
+                isTop
+                  ? { top: `${basePad + ghostLandingOffset}px`, zIndex: 35 }
+                  : { bottom: `${basePad + ghostLandingOffset}px`, zIndex: 35 }
+              }
+              className="absolute left-1/2 -translate-x-1/2 flex items-center justify-center pointer-events-none transition-transform duration-150 group-hover:scale-105"
+            >
+              <CheckerPiece
+                owner={currentPlayer}
+                diameterPx={D}
+                shadowDirection={isTop ? 'up' : 'down'}
+                isGhostHint
+                isHitHint={isHitTarget}
+                outerColor={ghostOuter}
+                innerColor={ghostInner}
+                reliefDepth={resolvedTheme.checkerReliefDepth}
+                checkerStyle={resolvedTheme.checkerStyle}
+                imageUrl={ghostImageUrl}
+                dedicatedImage={ghostDedicated}
+              />
+              <span
+                data-testid="move-hint-badge"
+                className={`absolute ${
+                  isTop ? '-bottom-1.5' : '-top-1.5'
+                } -right-1.5 min-w-[20px] h-[18px] px-1 rounded-full border flex items-center justify-center text-[9px] font-mono-tabular font-bold shadow-md ${
+                  isHitTarget
+                    ? 'bg-[#b91c1c] border-[#fca5a5] text-white'
+                    : 'bg-[#15803d] border-[#86efac] text-white'
+                }`}
+              >
+                {isHitTarget
+                  ? `+${targetOption.totalDieValue}!`
+                  : `+${targetOption.totalDieValue}`}
+              </span>
+            </div>
+          );
+        })()}
       </button>
     );
   };
@@ -870,7 +1007,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         aria-label={side === 'black' ? `Бар чёрных: ${count}` : `Бар белых: ${count}`}
         className={`relative w-full flex-1 flex items-center justify-center py-1 px-0.5 rounded-lg transition-colors ${
           canSelectSideBar
-            ? 'cursor-pointer ring-2 ring-[#e5b869] bg-[#e5b869]/10'
+            ? 'cursor-pointer ring-2 ring-[#22c55e]/85 bg-[#22c55e]/10'
             : 'cursor-default'
         }`}
       >
@@ -908,6 +1045,14 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                     }
                     reliefDepth={resolvedTheme.checkerReliefDepth}
                     checkerStyle={resolvedTheme.checkerStyle}
+                    imageUrl={
+                      side === 'white'
+                        ? checkerWhiteImageUrl ?? checkerImageUrl
+                        : checkerBlackImageUrl ?? checkerImageUrl
+                    }
+                    dedicatedImage={Boolean(
+                      side === 'white' ? checkerWhiteImageUrl : checkerBlackImageUrl
+                    )}
                   />
                 </div>
               );
@@ -918,12 +1063,22 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     );
   };
 
-  const isUltraNarrowBar = resolvedTheme.barWidthPx < 16;
+  const isZeroBar = effectiveBarWidth <= 0;
+  const isUltraNarrowBar = effectiveBarWidth < 16;
 
   const renderBarSection = () => (
     <div
-      className={`wood-bar border-[#1a0e07] flex flex-col items-center justify-between relative overflow-visible ${
-        isUltraNarrowBar ? 'border-x py-2 px-0' : 'border-x-2 py-3 px-1'
+      style={customBarStyle}
+      data-testid="board-center-bar"
+      data-bar-width={effectiveBarWidth}
+      data-bar-offset={effectiveBarOffset}
+      data-bar-opacity={effectiveBarOpacity}
+      className={`wood-bar border-[color:var(--board-bar-border,#1a0e07)] flex flex-col items-center justify-between relative z-[5] overflow-visible ${
+        isZeroBar
+          ? 'border-x-0 p-0'
+          : isUltraNarrowBar
+          ? 'border-x py-2 px-0'
+          : 'border-x-2 py-3 px-1'
       }`}
     >
       {/* Brass Hinge Top */}
@@ -931,7 +1086,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         <div className="w-3.5 h-2 rounded-sm bg-gradient-to-b from-[#e1b96f] to-[#8a6128] border border-[#593d16] opacity-85" />
       )}
 
-      {renderBarSlot(boardLayout.topBarSide)}
+      {!isZeroBar && renderBarSlot(boardLayout.topBarSide)}
 
       {/* Center Label */}
       {!isUltraNarrowBar && (
@@ -940,7 +1095,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         </span>
       )}
 
-      {renderBarSlot(boardLayout.bottomBarSide)}
+      {!isZeroBar && renderBarSlot(boardLayout.bottomBarSide)}
 
       {/* Brass Hinge Bottom */}
       {!isUltraNarrowBar && (
@@ -1001,7 +1156,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         className={`flex-1 rounded-lg border p-1.5 flex flex-col items-center justify-between transition-all ${
           canBearOffSide
             ? 'bg-[#173620] border-[#4ade80] ring-2 ring-[#4ade80]/60 cursor-pointer hover:bg-[#1e462a]'
-            : 'bg-[#1b1009] border-[#4b311d] cursor-default'
+            : 'bg-[var(--board-tray-bg,#1b1009)] border-[color:var(--board-tray-border,#4b311d)] cursor-default'
         }`}
       >
         {position === 'top' ? countEl : labelEl}
@@ -1062,7 +1217,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         className={`md:hidden w-full min-h-[28px] px-2 py-0.5 rounded-lg border flex items-center justify-between gap-2 shrink-0 transition-all ${
           canBearOffSide
             ? 'bg-[#173620] border-[#4ade80] ring-2 ring-[#4ade80]/60 cursor-pointer hover:bg-[#1e462a]'
-            : 'bg-[var(--app-panel-bg,#1b1009)]/95 border-[var(--app-panel-border,#4b311d)] cursor-default'
+            : 'bg-[var(--board-tray-bg,#1b1009)]/95 border-[color:var(--board-tray-border,#4b311d)] cursor-default'
         }`}
       >
         <span className="inline-flex items-center gap-1 shrink-0">
@@ -1095,7 +1250,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
               className={`flex-1 max-w-[10px] h-2.5 rounded-[2px] transition-colors ${
                 i < count
                   ? ''
-                  : 'bg-[#120a05] border border-[#322013]/70'
+                  : 'bg-[var(--board-tray-bg,#120a05)] border border-[color:var(--board-tray-border,#322013)]/70'
               }`}
             />
           ))}
@@ -1115,7 +1270,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     : 0;
   const boardContainerStyle = {
     ...boardCssVars,
-    '--board-bar-w': `${resolvedTheme.barWidthPx}px`,
+    '--board-bar-w': `${effectiveBarWidth}px`,
   } as React.CSSProperties;
 
   const mobileBoardMaxHeight =
@@ -1176,10 +1331,62 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
               style={
                 previewMode ? { minHeight: `${previewFieldMinHeightPx}px` } : undefined
               }
+              data-board-skin={skinAssets?.boardId ?? 'board_default'}
+              data-board-skin-image={
+                useCustomHalves
+                  ? 'halves'
+                  : useCustomBoardImage
+                  ? 'custom'
+                  : boardImgFailed
+                  ? 'fallback'
+                  : 'preset'
+              }
               className={`relative flex-1 ${
                 previewMode ? '' : 'min-h-[200px] md:min-h-[340px] lg:min-h-0'
-              } rounded-lg wood-field border-2 border-[#27160b] shadow-inner overflow-hidden grid grid-cols-[6fr_clamp(5px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(5px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr]`}
+              } rounded-lg wood-field border-2 border-[color:var(--board-groove-border,#27160b)] shadow-inner overflow-hidden grid grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr]`}
             >
+              {useCustomBoardImage && boardImageUrl && (
+                <>
+                  <img
+                    src={boardImageUrl}
+                    alt=""
+                    draggable={false}
+                    data-testid="board-custom-skin-image"
+                    onError={() => {
+                      setBoardImgFailed(true);
+                      if (typeof console !== 'undefined') {
+                        console.warn('[skin:board] Failed to load custom image, falling back to preset:', {
+                          boardId: skinAssets?.boardId,
+                          source: describeSkinImageSource(boardImageUrl),
+                        });
+                      }
+                    }}
+                    className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(circle_at_center,rgba(0,0,0,0.08)_0%,rgba(0,0,0,0.34)_100%)]"
+                  />
+                </>
+              )}
+              {useCustomTrianglesImage && boardTrianglesImageUrl && (
+                <img
+                  src={boardTrianglesImageUrl}
+                  alt=""
+                  draggable={false}
+                  data-testid="board-triangles-layer-image"
+                  onError={() => {
+                    setTrianglesImgFailed(true);
+                    if (typeof console !== 'undefined') {
+                      console.warn('[skin:board] Failed to load triangles layer:', {
+                        boardId: skinAssets?.boardId,
+                        source: describeSkinImageSource(boardTrianglesImageUrl),
+                      });
+                    }
+                  }}
+                  className="pointer-events-none absolute inset-0 z-[1] h-full w-full object-fill"
+                />
+              )}
               {/* Clean invisible clickable board area to roll dice without covering the center */}
               {canClickBoardToRoll && (
                 <button
@@ -1196,8 +1403,28 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
               )}
 
               {/* Left Quadrant (Opponent's Half for dice placement) */}
-              <div className="relative grid grid-rows-2 h-full min-h-0" data-testid="quadrant-left">
-                {grooveHeight > 0 && (
+              <div className="relative z-[2] grid grid-rows-2 h-full min-h-0" data-testid="quadrant-left">
+                {useCustomLeftHalf && boardLeftImageUrl && (
+                  <img
+                    src={boardLeftImageUrl}
+                    alt=""
+                    draggable={false}
+                    data-testid="board-left-half-image"
+                    onError={() => {
+                      setLeftImgFailed(true);
+                      if (typeof console !== 'undefined') {
+                        console.warn('[skin:board] Failed to load left half image:', {
+                          boardId: skinAssets?.boardId,
+                          source: describeSkinImageSource(boardLeftImageUrl),
+                        });
+                      }
+                    }}
+                    className={`pointer-events-none absolute inset-0 z-0 h-full w-full ${
+                      useBakedPointsArt ? 'object-fill' : 'object-cover'
+                    }`}
+                  />
+                )}
+                {grooveHeight > 0 && !useCustomLeftHalf && (
                   <>
                     <div
                       className="pointer-events-none absolute inset-x-0 top-0 z-0 wood-groove-top"
@@ -1213,7 +1440,9 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 )}
                 <div
                   ref={quadrantTopLeftRef}
-                  className="relative z-[1] grid grid-cols-6 h-full min-h-0 border-b border-[#b99c70]/45"
+                  className={`relative z-[1] grid grid-cols-6 h-full min-h-0 ${
+                    useBakedPointsArt ? '' : 'border-b border-[#b99c70]/45'
+                  }`}
                   data-testid="quadrant-top-left"
                 >
                   {boardLayout.topLeft.map((p) => renderPoint(p, true))}
@@ -1247,6 +1476,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                           onBoard
                           throwFromSide="left"
                           diceStyle={resolvedTheme.diceStyle}
+                          diceImageUrl={diceImageUrl}
+                          diceFaceImages={resolveDiceFacesForSide(topSide)}
                           diceSizePercent={resolvedTheme.diceSizePercent}
                           diceAnimationType={resolvedTheme.diceAnimationType}
                           diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
@@ -1278,6 +1509,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                       onBoard
                       throwFromSide="left"
                       diceStyle={resolvedTheme.diceStyle}
+                      diceImageUrl={diceImageUrl}
+                      diceFaceImages={resolveDiceFacesForSide(currentPlayer)}
                       diceSizePercent={resolvedTheme.diceSizePercent}
                       diceAnimationType={resolvedTheme.diceAnimationType}
                       diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
@@ -1292,8 +1525,28 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             {renderBarSection()}
 
             {/* Right Quadrant (Viewer's Half for dice placement) */}
-            <div className="relative grid grid-rows-2 h-full min-h-0" data-testid="quadrant-right">
-              {grooveHeight > 0 && (
+            <div className="relative z-[2] grid grid-rows-2 h-full min-h-0" data-testid="quadrant-right">
+              {useCustomRightHalf && boardRightImageUrl && (
+                <img
+                  src={boardRightImageUrl}
+                  alt=""
+                  draggable={false}
+                  data-testid="board-right-half-image"
+                  onError={() => {
+                    setRightImgFailed(true);
+                    if (typeof console !== 'undefined') {
+                      console.warn('[skin:board] Failed to load right half image:', {
+                        boardId: skinAssets?.boardId,
+                        source: describeSkinImageSource(boardRightImageUrl),
+                      });
+                    }
+                  }}
+                  className={`pointer-events-none absolute inset-0 z-0 h-full w-full ${
+                    useBakedPointsArt ? 'object-fill' : 'object-cover'
+                  }`}
+                />
+              )}
+              {grooveHeight > 0 && !useCustomRightHalf && (
                 <>
                   <div
                     className="pointer-events-none absolute inset-x-0 top-0 z-0 wood-groove-top"
@@ -1308,7 +1561,9 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 </>
               )}
               <div
-                className="relative z-[1] grid grid-cols-6 h-full min-h-0 border-b border-[#b99c70]/45"
+                className={`relative z-[1] grid grid-cols-6 h-full min-h-0 ${
+                  useBakedPointsArt ? '' : 'border-b border-[#b99c70]/45'
+                }`}
                 data-testid="quadrant-top-right"
               >
                 {boardLayout.topRight.map((p) => renderPoint(p, true))}
@@ -1344,6 +1599,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                           onBoard
                           throwFromSide="right"
                           diceStyle={resolvedTheme.diceStyle}
+                          diceImageUrl={diceImageUrl}
+                          diceFaceImages={resolveDiceFacesForSide(bottomSide)}
                           diceSizePercent={resolvedTheme.diceSizePercent}
                           diceAnimationType={resolvedTheme.diceAnimationType}
                           diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
@@ -1375,6 +1632,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                       onBoard
                       throwFromSide="right"
                       diceStyle={resolvedTheme.diceStyle}
+                      diceImageUrl={diceImageUrl}
+                      diceFaceImages={resolveDiceFacesForSide(currentPlayer)}
                       diceSizePercent={resolvedTheme.diceSizePercent}
                       diceAnimationType={resolvedTheme.diceAnimationType}
                       diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
@@ -1457,6 +1716,16 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                     innerColor={innerColor}
                     reliefDepth={resolvedTheme.checkerReliefDepth}
                     checkerStyle={resolvedTheme.checkerStyle}
+                    imageUrl={
+                      item.spec.owner === 'white'
+                        ? checkerWhiteImageUrl ?? checkerImageUrl
+                        : checkerBlackImageUrl ?? checkerImageUrl
+                    }
+                    dedicatedImage={Boolean(
+                      item.spec.owner === 'white'
+                        ? checkerWhiteImageUrl
+                        : checkerBlackImageUrl
+                    )}
                   />
                 </div>
               </div>

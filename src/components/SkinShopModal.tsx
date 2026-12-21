@@ -52,18 +52,173 @@ export const SkinThumbnail: React.FC<{ item: SkinCatalogItem }> = ({ item }) => 
 
   useEffect(() => {
     setImgFailed(false);
-  }, [item.previewImageUrl]);
+  }, [item.previewImageUrl, item.boardParts, item.checkerParts, item.diceParts]);
+
+  if (item.category === 'board') {
+    const bp = item.boardParts;
+    const hasHalves = Boolean(bp?.leftHalfImageUrl || bp?.rightHalfImageUrl);
+    if (hasHalves) {
+      const barBg = bp?.barColor ?? '#1d100a';
+      const barAlpha = (bp?.barOpacity ?? 100) / 100;
+      const barW = Math.max(0, Math.min(10, Math.round((bp?.barWidthPx ?? 24) / 6)));
+      return (
+        <div
+          className="relative flex h-[44px] w-[72px] shrink-0 overflow-hidden rounded-lg border-2 border-[#311c0f] bg-[#1a0e07] shadow-inner"
+          data-testid={`skin-thumb-board-halves-${item.id}`}
+        >
+          <div className="relative flex-1 h-full overflow-hidden bg-[#2b1a0f]">
+            {bp?.leftHalfImageUrl && (
+              <img
+                src={bp.leftHalfImageUrl}
+                alt=""
+                className="h-full w-full object-cover"
+              />
+            )}
+          </div>
+          <div
+            className="h-full shrink-0 z-10"
+            style={{
+              width: `${barW}px`,
+              backgroundColor: barBg,
+              opacity: barAlpha,
+              transform: bp?.barOffsetPx
+                ? `translateX(${Math.round(bp.barOffsetPx / 6)}px)`
+                : undefined,
+            }}
+          />
+          <div className="relative flex-1 h-full overflow-hidden bg-[#2b1a0f]">
+            {bp?.rightHalfImageUrl && (
+              <img
+                src={bp.rightHalfImageUrl}
+                alt=""
+                className="h-full w-full object-cover"
+              />
+            )}
+          </div>
+          {bp?.trianglesLayerImageUrl && (
+            <img
+              src={bp.trianglesLayerImageUrl}
+              alt=""
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+            />
+          )}
+        </div>
+      );
+    }
+  }
+
+  if (item.category === 'checkers') {
+    const whiteUrl = item.checkerParts?.whiteImageUrl;
+    const blackUrl = item.checkerParts?.blackImageUrl;
+    if (whiteUrl || blackUrl) {
+      return (
+        <div
+          className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)]/90"
+          data-testid={`skin-thumb-checkers-pair-${item.id}`}
+        >
+          <div className="flex items-center -space-x-2">
+            <CheckerPiece
+              owner="white"
+              diameterPx={22}
+              outerColor={item.checkerColors?.whiteCheckerColor}
+              innerColor={item.checkerColors?.whiteCheckerInnerColor}
+              checkerStyle={item.checkerStyle ?? 'classic'}
+              imageUrl={whiteUrl ?? item.previewImageUrl}
+              dedicatedImage={Boolean(whiteUrl)}
+            />
+            <CheckerPiece
+              owner="black"
+              diameterPx={22}
+              outerColor={item.checkerColors?.blackCheckerColor}
+              innerColor={item.checkerColors?.blackCheckerInnerColor}
+              checkerStyle={item.checkerStyle ?? 'classic'}
+              imageUrl={blackUrl ?? item.previewImageUrl}
+              dedicatedImage={Boolean(blackUrl)}
+            />
+          </div>
+        </div>
+      );
+    }
+  }
+
+  if (item.category === 'dice') {
+    const wFaces = item.diceParts?.whiteFaces;
+    const bFaces = item.diceParts?.blackFaces;
+    const hasFaces =
+      Boolean(wFaces && Object.keys(wFaces).length > 0) ||
+      Boolean(bFaces && Object.keys(bFaces).length > 0);
+    if (hasFaces) {
+      return (
+        <div
+          className="relative flex h-[48px] w-[48px] shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)]/90"
+          data-testid={`skin-thumb-dice-faces-${item.id}`}
+        >
+          <div className="absolute left-0.5 top-0.5 origin-top-left scale-[0.66]">
+            <DieFace
+              value={6}
+              compact
+              diceStyle={item.diceStyle ?? 'classic'}
+              diceFaceImages={wFaces ?? bFaces}
+            />
+          </div>
+          <div className="absolute bottom-0.5 right-0.5 origin-bottom-right scale-[0.66]">
+            <DieFace
+              value={5}
+              compact
+              diceStyle={item.diceStyle ?? 'classic'}
+              diceFaceImages={bFaces ?? wFaces}
+            />
+          </div>
+        </div>
+      );
+    }
+  }
 
   if (item.previewImageUrl && !imgFailed) {
+    const handleThumbError = () => {
+      setImgFailed(true);
+      if (typeof console !== 'undefined') {
+        console.warn('[skin:shop-thumb] Failed to load preview image:', {
+          id: item.id,
+          category: item.category,
+          length: item.previewImageUrl?.length ?? 0,
+        });
+      }
+    };
     if (item.category === 'board') {
       return (
-        <div className="h-[44px] w-[72px] shrink-0 overflow-hidden rounded-lg border border-black/45 bg-black/30 shadow-inner">
+        <div className="h-[44px] w-[72px] shrink-0 overflow-hidden rounded-lg border-2 border-[#311c0f] bg-black/30 shadow-inner">
           <img
             src={item.previewImageUrl}
             alt={item.name}
-            onError={() => setImgFailed(true)}
+            onError={handleThumbError}
             className="h-full w-full object-cover"
           />
+        </div>
+      );
+    }
+    if (item.category === 'checkers') {
+      // Legacy single checker image: still show combined pair (white + black)!
+      return (
+        <div className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)]/90">
+          <div className="flex items-center -space-x-2">
+            <CheckerPiece
+              owner="white"
+              diameterPx={22}
+              outerColor={item.checkerColors?.whiteCheckerColor}
+              innerColor={item.checkerColors?.whiteCheckerInnerColor}
+              checkerStyle={item.checkerStyle ?? 'classic'}
+              imageUrl={item.previewImageUrl}
+            />
+            <CheckerPiece
+              owner="black"
+              diameterPx={22}
+              outerColor={item.checkerColors?.blackCheckerColor}
+              innerColor={item.checkerColors?.blackCheckerInnerColor}
+              checkerStyle={item.checkerStyle ?? 'classic'}
+              imageUrl={item.previewImageUrl}
+            />
+          </div>
         </div>
       );
     }
@@ -72,7 +227,7 @@ export const SkinThumbnail: React.FC<{ item: SkinCatalogItem }> = ({ item }) => 
         <img
           src={item.previewImageUrl}
           alt={item.name}
-          onError={() => setImgFailed(true)}
+          onError={handleThumbError}
           className="h-full w-full object-cover"
         />
       </div>

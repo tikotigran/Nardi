@@ -659,11 +659,20 @@ export function deriveBoardSurfaceCssVars(
   const grooveLight = adjustHexColor(theme.grooveColor, 12);
   const grooveDark = adjustHexColor(theme.grooveColor, -12);
 
+  const trayBg = adjustHexColor(theme.frameColor, -18);
+  const trayBorder = adjustHexColor(theme.frameColor, 26);
+  const grooveBorder = adjustHexColor(theme.grooveColor, -8);
+  const barBorder = adjustHexColor(theme.barColor, -14);
+
   return {
     ...deriveAppThemeCssVars(theme),
-    '--board-frame-bg': `repeating-linear-gradient(90deg, rgba(255, 215, 170, 0.015) 0px, rgba(255, 215, 170, 0.015) 2px, transparent 2px, transparent 9px), linear-gradient(145deg, ${frameLight} 0%, ${theme.frameColor} 52%, ${frameDark} 100%)`,
+    '--board-frame-bg': `repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.018) 0px, rgba(255, 255, 255, 0.018) 2px, transparent 2px, transparent 9px), linear-gradient(145deg, ${frameLight} 0%, ${theme.frameColor} 52%, ${frameDark} 100%)`,
     '--board-frame-border': frameBorder,
-    '--board-bar-bg': `repeating-linear-gradient(180deg, rgba(255, 220, 180, 0.025) 0px, rgba(255, 220, 180, 0.025) 2px, transparent 2px, transparent 8px), linear-gradient(90deg, ${theme.barColor} 0%, ${barLight} 50%, ${barDark} 100%)`,
+    '--board-bar-bg': `repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.02) 0px, rgba(255, 255, 255, 0.02) 2px, transparent 2px, transparent 8px), linear-gradient(90deg, ${theme.barColor} 0%, ${barLight} 50%, ${barDark} 100%)`,
+    '--board-bar-border': barBorder,
+    '--board-tray-bg': trayBg,
+    '--board-tray-border': trayBorder,
+    '--board-groove-border': grooveBorder,
     '--board-field-bg': `repeating-linear-gradient(180deg, rgba(120, 74, 38, 0.04) 0px, rgba(120, 74, 38, 0.04) 3px, transparent 3px, transparent 11px), linear-gradient(180deg, ${fieldLight} 0%, ${theme.fieldColor} 50%, ${fieldDark} 100%)`,
     '--board-groove-bottom-bg': `linear-gradient(180deg, ${grooveDark} 0%, ${grooveLight} 26%, ${theme.grooveColor} 70%, ${grooveDark} 100%)`,
     '--board-groove-top-bg': `linear-gradient(0deg, ${grooveDark} 0%, ${grooveLight} 26%, ${theme.grooveColor} 70%, ${grooveDark} 100%)`,

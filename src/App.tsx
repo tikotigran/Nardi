@@ -59,7 +59,9 @@ import {
   formatShopCoins,
   getShopCoinsBalance,
   getSkinCatalogItem,
+  resolveEquippedSkinAssets,
 } from './game/skinShop';
+import { preloadSkinAssets } from './game/skinImagePreloader';
 import {
   applyMoveSequence,
   applyMoveStep,
@@ -397,6 +399,23 @@ export default function App() {
     () => applyEquippedSkinsToTheme(boardTheme, equippedSkins, ownedSkinIds, shopCatalog),
     [boardTheme, equippedSkins, ownedSkinIds, shopCatalog]
   );
+  const activeSkinAssets = useMemo(
+    () => resolveEquippedSkinAssets(equippedSkins, ownedSkinIds, shopCatalog),
+    [equippedSkins, ownedSkinIds, shopCatalog]
+  );
+  const lastCloudEquippedRef = useRef<{
+    actorId: string;
+    board: string | null;
+    checkers: string | null;
+    dice: string | null;
+  }>({
+    actorId: currentActorId,
+    board: null,
+    checkers: null,
+    dice: null,
+  });
+  const pendingLocalEquippedRef = useRef<Partial<Record<SkinCategory, string>>>({});
+  const lastLoggedSkinKeyRef = useRef<string>('');
   const appThemeVars = useMemo(
     () => deriveAppThemeCssVars(boardTheme),
     [boardTheme]
@@ -1029,6 +1048,13 @@ export default function App() {
 
   // Load owned & equipped skins when player identity changes
   useEffect(() => {
+    lastCloudEquippedRef.current = {
+      actorId: currentActorId,
+      board: null,
+      checkers: null,
+      dice: null,
+    };
+    pendingLocalEquippedRef.current = {};
     setOwnedSkinIds(loadLocalOwnedSkinIds(currentActorId));
     setEquippedSkins(loadLocalEquippedSkins(currentActorId));
     setSkinShopRulesUnavailable(false);
@@ -1051,25 +1077,114 @@ export default function App() {
     };
   }, [authLoading, cloudProfileLoaded, cloudProfileSynced, currentActorId, lobbyTransport]);
 
-  // Sync equipped skin IDs when cloud profile updates
+  // Sync equipped skin IDs only when cloud values actually change (prevents stale snapshots from clobbering local equips)
   useEffect(() => {
-    if (
-      !profile.equippedBoardSkinId &&
-      !profile.equippedCheckerSkinId &&
-      !profile.equippedDiceSkinId
-    ) {
-      return;
+    const prevCloud = lastCloudEquippedRef.current;
+    if (prevCloud.actorId !== currentActorId) {
+      lastCloudEquippedRef.current = {
+        actorId: currentActorId,
+        board: null,
+        checkers: null,
+        dice: null,
+      };
     }
-    setEquippedSkins((prev) => ({
-      board: profile.equippedBoardSkinId ?? prev.board,
-      checkers: profile.equippedCheckerSkinId ?? prev.checkers,
-      dice: profile.equippedDiceSkinId ?? prev.dice,
-    }));
+
+    const cloudBoard = profile.equippedBoardSkinId ?? null;
+    const cloudCheckers = profile.equippedCheckerSkinId ?? null;
+    const cloudDice = profile.equippedDiceSkinId ?? null;
+
+    const updates: Partial<EquippedSkinsState> = {};
+
+    const syncField = (
+      category: SkinCategory,
+      nextVal: string | null,
+      prevVal: string | null
+    ) => {
+      if (!nextVal || nextVal === prevVal) return;
+      const pending = pendingLocalEquippedRef.current[category];
+      if (pending && pending !== nextVal) {
+        return;
+      }
+      if (pending && pending === nextVal) {
+        delete pendingLocalEquippedRef.current[category];
+      }
+      updates[category] = nextVal;
+    };
+
+    syncField('board', cloudBoard, lastCloudEquippedRef.current.board);
+    syncField('checkers', cloudCheckers, lastCloudEquippedRef.current.checkers);
+    syncField('dice', cloudDice, lastCloudEquippedRef.current.dice);
+
+    lastCloudEquippedRef.current = {
+      actorId: currentActorId,
+      board: cloudBoard,
+      checkers: cloudCheckers,
+      dice: cloudDice,
+    };
+
+    if (Object.keys(updates).length > 0) {
+      setEquippedSkins((prev) => ({
+        board: updates.board ?? prev.board,
+        checkers: updates.checkers ?? prev.checkers,
+        dice: updates.dice ?? prev.dice,
+      }));
+    }
   }, [
+    currentActorId,
     profile.equippedBoardSkinId,
     profile.equippedCheckerSkinId,
     profile.equippedDiceSkinId,
   ]);
+
+  // Diagnostic summary for active equipped skins & image sources (never logs raw base64)
+  useEffect(() => {
+    const key = [
+      currentActorId,
+      activeSkinAssets.boardId,
+      activeSkinAssets.boardImageSource,
+      activeSkinAssets.boardSkippedReason ?? '',
+      activeSkinAssets.checkersId,
+      activeSkinAssets.checkerImageSource,
+      activeSkinAssets.checkersSkippedReason ?? '',
+      activeSkinAssets.diceId,
+      activeSkinAssets.diceImageSource,
+      activeSkinAssets.diceSkippedReason ?? '',
+      ownedSkinIds.length,
+      shopCatalog.length,
+    ].join('|');
+    if (lastLoggedSkinKeyRef.current === key) return;
+    lastLoggedSkinKeyRef.current = key;
+    preloadSkinAssets(activeSkinAssets);
+    console.info('[skins:active]', {
+      actorId: currentActorId,
+      equipped: equippedSkins,
+      ownedCount: ownedSkinIds.length,
+      catalogCount: shopCatalog.length,
+      assets: {
+        board: {
+          id: activeSkinAssets.boardId,
+          source: activeSkinAssets.boardImageSource,
+          ...(activeSkinAssets.boardSkippedReason
+            ? { skipped: activeSkinAssets.boardSkippedReason }
+            : {}),
+        },
+        checkers: {
+          id: activeSkinAssets.checkersId,
+          source: activeSkinAssets.checkerImageSource,
+          ...(activeSkinAssets.checkersSkippedReason
+            ? { skipped: activeSkinAssets.checkersSkippedReason }
+            : {}),
+        },
+        dice: {
+          id: activeSkinAssets.diceId,
+          source: activeSkinAssets.diceImageSource,
+          ...(activeSkinAssets.diceSkippedReason
+            ? { skipped: activeSkinAssets.diceSkippedReason }
+            : {}),
+        },
+      },
+    });
+  }, [activeSkinAssets, currentActorId, equippedSkins, ownedSkinIds.length, shopCatalog.length]);
 
   // Subscribe to open lobby tables when viewing the lobby screen
   useEffect(() => {
@@ -2139,7 +2254,7 @@ export default function App() {
       setSkinShopError(null);
       setSkinShopNotice(null);
       try {
-        const next = await equipSkin({
+        const res = await equipSkin({
           transport: lobbyTransport,
           uid: currentActorId,
           category,
@@ -2148,7 +2263,17 @@ export default function App() {
           ownedSkinIds,
           catalog: shopCatalog,
         });
-        setEquippedSkins(next);
+        if (res.syncedToCloud) {
+          delete pendingLocalEquippedRef.current[category];
+          lastCloudEquippedRef.current = {
+            ...lastCloudEquippedRef.current,
+            actorId: currentActorId,
+            [category]: skinId,
+          };
+        } else {
+          pendingLocalEquippedRef.current[category] = skinId;
+        }
+        setEquippedSkins(res.equipped);
         setProfile((prev) => ({
           ...prev,
           ...(category === 'board'
@@ -2158,9 +2283,15 @@ export default function App() {
             : { equippedDiceSkinId: skinId }),
         }));
         const item = getSkinCatalogItem(skinId, shopCatalog);
-        setSkinShopNotice(
-          item ? `Скин «${item.name}» применён к столу.` : 'Скин применён.'
-        );
+        if (res.cloudWarning) {
+          setSkinShopNotice(
+            item ? `Скин «${item.name}»: ${res.cloudWarning}` : res.cloudWarning
+          );
+        } else {
+          setSkinShopNotice(
+            item ? `Скин «${item.name}» применён к столу.` : 'Скин применён.'
+          );
+        }
       } catch (err) {
         setSkinShopError(
           err instanceof Error ? err.message : 'Не удалось применить скин.'
@@ -3461,6 +3592,7 @@ export default function App() {
               state={gameState}
               viewerSide={room.localSide ?? 'white'}
               theme={effectiveBoardTheme}
+              skinAssets={activeSkinAssets}
               legalSteps={legalSteps}
               moveOptionsForSelected={moveOptionsForSelected}
               selectedSource={selectedSource}

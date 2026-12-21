@@ -421,9 +421,21 @@
         "previewImageUrl": { "type": "string", "maxLength": 180000 },
         "isDefault": { "type": "boolean" },
         "boardPatch": { "type": "object" },
+        "boardParts": {
+          "type": "object",
+          "description": "Modular board interior parts: leftHalfImageUrl, rightHalfImageUrl, trianglesLayerImageUrl, barWidthPx (0..64), barOffsetPx (-40..40), barColor (#rrggbb), barOpacity (0..100). Outer frameColor stays constant."
+        },
         "checkerStyle": { "type": "string", "enum": ["classic", "smooth", "premium"] },
         "checkerColors": { "type": "object" },
+        "checkerParts": {
+          "type": "object",
+          "description": "Separate checker artworks (PNG/WEBP with alpha): whiteImageUrl, blackImageUrl."
+        },
         "diceStyle": { "type": "string", "enum": ["classic", "dark_gold", "tactile_3d"] },
+        "diceParts": {
+          "type": "object",
+          "description": "Per-face dice artworks (PNG/WEBP with alpha) for whiteFaces and blackFaces (keys '1'..'6')."
+        },
         "previewSwatches": { "type": "array", "items": { "type": "string" }, "minItems": 3, "maxItems": 3 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },

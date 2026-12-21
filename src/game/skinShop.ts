@@ -8,6 +8,31 @@ import {
   WalletDoc,
 } from './types';
 
+export type DiceFaceKey = '1' | '2' | '3' | '4' | '5' | '6';
+export const DICE_FACE_KEYS: readonly DiceFaceKey[] = ['1', '2', '3', '4', '5', '6'];
+export type DiceFacesMap = Partial<Record<DiceFaceKey, string>>;
+
+export interface BoardSkinParts {
+  leftHalfImageUrl?: string;
+  rightHalfImageUrl?: string;
+  trianglesLayerImageUrl?: string;
+  hideDefaultPoints?: boolean;
+  barWidthPx?: number; // 0..64
+  barOffsetPx?: number; // -40..40
+  barColor?: string; // #rrggbb
+  barOpacity?: number; // 0..100
+}
+
+export interface CheckerSkinParts {
+  whiteImageUrl?: string;
+  blackImageUrl?: string;
+}
+
+export interface DiceSkinParts {
+  whiteFaces?: DiceFacesMap;
+  blackFaces?: DiceFacesMap;
+}
+
 export interface SkinCatalogItem {
   id: string;
   category: SkinCategory;
@@ -16,7 +41,7 @@ export interface SkinCatalogItem {
   priceCoins: number;
   currency: 'coins'; // Skins can ONLY be bought with yellow coins
   isDefault?: boolean;
-  // Board theme overrides (for category === 'board')
+  // Board theme overrides (for category === 'board'; outer frameColor stays constant)
   boardPatch?: Partial<
     Pick<
       BoardThemeConfig,
@@ -29,6 +54,10 @@ export interface SkinCatalogItem {
       | 'pointBorderColor'
     >
   >;
+  // Modular parts for assembling skins from separate assets
+  boardParts?: BoardSkinParts;
+  checkerParts?: CheckerSkinParts;
+  diceParts?: DiceSkinParts;
   // Checker overrides (for category === 'checkers')
   checkerStyle?: CheckerStyle;
   checkerColors?: Partial<
@@ -62,6 +91,14 @@ export const MAX_SKIN_DESC_LEN = 120;
 export const MAX_PREVIEW_IMAGE_URL_LEN = 2048;
 export const MAX_PREVIEW_FILE_BYTES = 1024 * 1024; // 1 MB before compression
 export const MAX_PREVIEW_DATA_URL_LEN = 180_000;
+export const MAX_BOARD_PART_DATA_URL_LEN = 180_000;
+export const MAX_CHECKER_PART_DATA_URL_LEN = 160_000;
+export const MAX_DICE_FACE_DATA_URL_LEN = 64_000;
+export const MAX_TOTAL_SKIN_PARTS_BYTES = 850_000; // Safe margin below Firestore's 1 MiB doc cap
+export const MIN_BAR_WIDTH_PX = 0;
+export const MAX_BAR_WIDTH_PX = 64;
+export const MIN_BAR_OFFSET_PX = -40;
+export const MAX_BAR_OFFSET_PX = 40;
 
 export interface PreviewCategorySpec {
   allowedMimeTypes: readonly string[];
@@ -131,6 +168,9 @@ export interface SkinItemDraft {
   previewImageUrl?: string;
   isDefault?: boolean;
   boardPatch?: SkinCatalogItem['boardPatch'];
+  boardParts?: BoardSkinParts;
+  checkerParts?: CheckerSkinParts;
+  diceParts?: DiceSkinParts;
   checkerStyle?: CheckerStyle;
   checkerColors?: SkinCatalogItem['checkerColors'];
   diceStyle?: DiceStyle;
@@ -262,6 +302,12 @@ export function isValidPreviewImageUrl(url: string, category?: SkinCategory): bo
     }
     return true;
   }
+  if (trimmed.startsWith('/assets/skins/')) {
+    if (category === 'checkers' || category === 'dice') {
+      return /^\/assets\/skins\/[a-zA-Z0-9_-]+\.(png|webp)$/.test(trimmed);
+    }
+    return /^\/assets\/skins\/[a-zA-Z0-9_-]+\.(png|webp|jpg|jpeg)$/.test(trimmed);
+  }
   if (trimmed.startsWith('data:image/')) {
     if (trimmed.length > MAX_PREVIEW_DATA_URL_LEN) return false;
     if (category === 'checkers' || category === 'dice') {
@@ -304,6 +350,199 @@ export function validatePreviewAspectRatio(
     };
   }
   return { valid: true, ratio, error: null };
+}
+
+export function isValidPartImageUrl(
+  url: string,
+  kind: 'board_half' | 'board_triangles' | 'checker' | 'dice_face'
+): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  const allowJpg = kind === 'board_half';
+  const maxDataLen =
+    kind === 'board_half'
+      ? MAX_BOARD_PART_DATA_URL_LEN
+      : kind === 'board_triangles'
+      ? MAX_BOARD_PART_DATA_URL_LEN
+      : kind === 'checker'
+      ? MAX_CHECKER_PART_DATA_URL_LEN
+      : MAX_DICE_FACE_DATA_URL_LEN;
+
+  if (trimmed.startsWith('https://')) {
+    if (trimmed.length > MAX_PREVIEW_IMAGE_URL_LEN) return false;
+    if (/^https:\/\/[^?#]*\.(svg|svgz|gif)([?#].*)?$/i.test(trimmed)) return false;
+    if (!allowJpg && /^https:\/\/[^?#]*\.(jpg|jpeg)([?#].*)?$/i.test(trimmed)) return false;
+    return true;
+  }
+  if (trimmed.startsWith('/assets/skins/')) {
+    return allowJpg
+      ? /^\/assets\/skins\/[a-zA-Z0-9_-]+\.(png|webp|jpg|jpeg)$/.test(trimmed)
+      : /^\/assets\/skins\/[a-zA-Z0-9_-]+\.(png|webp)$/.test(trimmed);
+  }
+  if (trimmed.startsWith('data:image/')) {
+    if (trimmed.length > maxDataLen) return false;
+    return allowJpg
+      ? /^data:image\/(png|webp|jpeg|jpg);base64,[A-Za-z0-9+/=]+$/.test(trimmed)
+      : /^data:image\/(png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed);
+  }
+  return false;
+}
+
+export function validatePartAspectRatio(
+  kind: 'board_half' | 'board_triangles' | 'checker' | 'dice_face',
+  width: number,
+  height: number
+): { valid: boolean; ratio: number; error: string | null } {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return { valid: false, ratio: 0, error: 'Не удалось определить размеры изображения.' };
+  }
+  const ratio = width / height;
+  if (kind === 'board_half') {
+    if (ratio < 0.35 || ratio > 2.2) {
+      return {
+        valid: false,
+        ratio,
+        error: `Неподходящие пропорции половины доски (ratio ${ratio.toFixed(2)}, допустимо 0.35–2.2).`,
+      };
+    }
+    return { valid: true, ratio, error: null };
+  }
+  if (kind === 'board_triangles') {
+    if (ratio < 0.8 || ratio > 3.0) {
+      return {
+        valid: false,
+        ratio,
+        error: `Неподходящие пропорции слоя треугольников (ratio ${ratio.toFixed(2)}, допустимо 0.8–3.0).`,
+      };
+    }
+    return { valid: true, ratio, error: null };
+  }
+  if (ratio < 0.85 || ratio > 1.15) {
+    return {
+      valid: false,
+      ratio,
+      error: `Нужна квадратная картинка (ratio ≈ 1.0, от 0.85 до 1.15, сейчас ${ratio.toFixed(2)}).`,
+    };
+  }
+  return { valid: true, ratio, error: null };
+}
+
+export function estimateSkinPartsPayloadBytes(params: {
+  previewImageUrl?: string;
+  boardParts?: BoardSkinParts;
+  checkerParts?: CheckerSkinParts;
+  diceParts?: DiceSkinParts;
+}): number {
+  let total = (params.previewImageUrl ?? '').length;
+  if (params.boardParts) {
+    total += (params.boardParts.leftHalfImageUrl ?? '').length;
+    total += (params.boardParts.rightHalfImageUrl ?? '').length;
+    total += (params.boardParts.trianglesLayerImageUrl ?? '').length;
+  }
+  if (params.checkerParts) {
+    total += (params.checkerParts.whiteImageUrl ?? '').length;
+    total += (params.checkerParts.blackImageUrl ?? '').length;
+  }
+  if (params.diceParts) {
+    for (const faceKey of DICE_FACE_KEYS) {
+      total += (params.diceParts.whiteFaces?.[faceKey] ?? '').length;
+      total += (params.diceParts.blackFaces?.[faceKey] ?? '').length;
+    }
+  }
+  return total;
+}
+
+function sanitizeBoardParts(raw: unknown): BoardSkinParts | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: BoardSkinParts = {};
+
+  if (typeof obj.leftHalfImageUrl === 'string') {
+    const trimmed = obj.leftHalfImageUrl.trim();
+    if (trimmed && isValidPartImageUrl(trimmed, 'board_half')) {
+      out.leftHalfImageUrl = trimmed;
+    }
+  }
+  if (typeof obj.rightHalfImageUrl === 'string') {
+    const trimmed = obj.rightHalfImageUrl.trim();
+    if (trimmed && isValidPartImageUrl(trimmed, 'board_half')) {
+      out.rightHalfImageUrl = trimmed;
+    }
+  }
+  if (typeof obj.trianglesLayerImageUrl === 'string') {
+    const trimmed = obj.trianglesLayerImageUrl.trim();
+    if (trimmed && isValidPartImageUrl(trimmed, 'board_triangles')) {
+      out.trianglesLayerImageUrl = trimmed;
+    }
+  }
+  if (typeof obj.barWidthPx === 'number' && Number.isFinite(obj.barWidthPx)) {
+    out.barWidthPx = Math.max(MIN_BAR_WIDTH_PX, Math.min(MAX_BAR_WIDTH_PX, Math.round(obj.barWidthPx)));
+  }
+  if (typeof obj.barOffsetPx === 'number' && Number.isFinite(obj.barOffsetPx)) {
+    out.barOffsetPx = Math.max(MIN_BAR_OFFSET_PX, Math.min(MAX_BAR_OFFSET_PX, Math.round(obj.barOffsetPx)));
+  }
+  if (typeof obj.barColor === 'string' && HEX_COLOR_RE.test(obj.barColor.trim())) {
+    out.barColor = obj.barColor.trim().toLowerCase();
+  }
+  if (typeof obj.barOpacity === 'number' && Number.isFinite(obj.barOpacity)) {
+    out.barOpacity = Math.max(0, Math.min(100, Math.round(obj.barOpacity)));
+  }
+  if (typeof obj.hideDefaultPoints === 'boolean') {
+    out.hideDefaultPoints = obj.hideDefaultPoints;
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeCheckerParts(raw: unknown): CheckerSkinParts | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: CheckerSkinParts = {};
+
+  if (typeof obj.whiteImageUrl === 'string') {
+    const trimmed = obj.whiteImageUrl.trim();
+    if (trimmed && isValidPartImageUrl(trimmed, 'checker')) {
+      out.whiteImageUrl = trimmed;
+    }
+  }
+  if (typeof obj.blackImageUrl === 'string') {
+    const trimmed = obj.blackImageUrl.trim();
+    if (trimmed && isValidPartImageUrl(trimmed, 'checker')) {
+      out.blackImageUrl = trimmed;
+    }
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeDiceFacesMap(raw: unknown): DiceFacesMap | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: DiceFacesMap = {};
+
+  for (const key of DICE_FACE_KEYS) {
+    const val = obj[key];
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed && isValidPartImageUrl(trimmed, 'dice_face')) {
+        out[key] = trimmed;
+      }
+    }
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeDiceParts(raw: unknown): DiceSkinParts | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const whiteFaces = sanitizeDiceFacesMap(obj.whiteFaces);
+  const blackFaces = sanitizeDiceFacesMap(obj.blackFaces);
+  const out: DiceSkinParts = {};
+  if (whiteFaces) out.whiteFaces = whiteFaces;
+  if (blackFaces) out.blackFaces = blackFaces;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function sanitizeColorPatch<T extends Record<string, unknown>>(
@@ -397,6 +636,54 @@ export function validateSkinItemDraft(draft: SkinItemDraft): SkinItemValidationR
     );
   }
 
+  // Validate modular parts per category
+  if (category === 'board' && draft.boardParts) {
+    if (draft.boardParts.leftHalfImageUrl && !isValidPartImageUrl(draft.boardParts.leftHalfImageUrl, 'board_half')) {
+      errors.push('Левая половина доски: некорректный формат или превышен размер (PNG/WEBP/JPG до 180 КБ).');
+    }
+    if (draft.boardParts.rightHalfImageUrl && !isValidPartImageUrl(draft.boardParts.rightHalfImageUrl, 'board_half')) {
+      errors.push('Правая половина доски: некорректный формат или превышен размер (PNG/WEBP/JPG до 180 КБ).');
+    }
+    if (draft.boardParts.trianglesLayerImageUrl && !isValidPartImageUrl(draft.boardParts.trianglesLayerImageUrl, 'board_triangles')) {
+      errors.push('Слой треугольников: некорректный формат или превышен размер (PNG/WEBP до 180 КБ).');
+    }
+    if (draft.boardParts.barColor && !HEX_COLOR_RE.test(draft.boardParts.barColor.trim())) {
+      errors.push('Цвет бара должен быть в формате #rrggbb.');
+    }
+  }
+  if (category === 'checkers' && draft.checkerParts) {
+    if (draft.checkerParts.whiteImageUrl && !isValidPartImageUrl(draft.checkerParts.whiteImageUrl, 'checker')) {
+      errors.push('Белая фишка: некорректный формат или превышен размер (PNG/WEBP до 160 КБ).');
+    }
+    if (draft.checkerParts.blackImageUrl && !isValidPartImageUrl(draft.checkerParts.blackImageUrl, 'checker')) {
+      errors.push('Чёрная фишка: некорректный формат или превышен размер (PNG/WEBP до 160 КБ).');
+    }
+  }
+  if (category === 'dice' && draft.diceParts) {
+    for (const faceKey of DICE_FACE_KEYS) {
+      const wUrl = draft.diceParts.whiteFaces?.[faceKey];
+      const bUrl = draft.diceParts.blackFaces?.[faceKey];
+      if (wUrl && !isValidPartImageUrl(wUrl, 'dice_face')) {
+        errors.push(`Белые зары (грань ${faceKey}): некорректный формат или превышен размер (PNG/WEBP до 64 КБ).`);
+      }
+      if (bUrl && !isValidPartImageUrl(bUrl, 'dice_face')) {
+        errors.push(`Чёрные зары (грань ${faceKey}): некорректный формат или превышен размер (PNG/WEBP до 64 КБ).`);
+      }
+    }
+  }
+
+  const totalBytes = estimateSkinPartsPayloadBytes({
+    previewImageUrl,
+    boardParts: category === 'board' ? draft.boardParts : undefined,
+    checkerParts: category === 'checkers' ? draft.checkerParts : undefined,
+    diceParts: category === 'dice' ? draft.diceParts : undefined,
+  });
+  if (totalBytes > MAX_TOTAL_SKIN_PARTS_BYTES) {
+    errors.push(
+      `Суммарный размер изображений скина (${Math.round(totalBytes / 1024)} КБ) превышает лимит Firestore (${Math.round(MAX_TOTAL_SKIN_PARTS_BYTES / 1024)} КБ). Уменьшите размер файлов.`
+    );
+  }
+
   if (errors.length > 0) {
     return { valid: false, errors, sanitized: null };
   }
@@ -425,6 +712,8 @@ export function validateSkinItemDraft(draft: SkinItemDraft): SkinItemValidationR
       BOARD_PATCH_KEYS
     ) as SkinCatalogItem['boardPatch'];
     if (patch) sanitized.boardPatch = patch;
+    const boardParts = sanitizeBoardParts(draft.boardParts);
+    if (boardParts) sanitized.boardParts = boardParts;
     if (
       Array.isArray(draft.previewSwatches) &&
       draft.previewSwatches.length === 3 &&
@@ -451,12 +740,16 @@ export function validateSkinItemDraft(draft: SkinItemDraft): SkinItemValidationR
       CHECKER_COLOR_KEYS
     ) as SkinCatalogItem['checkerColors'];
     if (colors) sanitized.checkerColors = colors;
+    const checkerParts = sanitizeCheckerParts(draft.checkerParts);
+    if (checkerParts) sanitized.checkerParts = checkerParts;
   } else if (category === 'dice') {
     if (draft.diceStyle && VALID_DICE_STYLES.includes(draft.diceStyle)) {
       sanitized.diceStyle = draft.diceStyle;
     } else {
       sanitized.diceStyle = builtIn?.diceStyle ?? 'classic';
     }
+    const diceParts = sanitizeDiceParts(draft.diceParts);
+    if (diceParts) sanitized.diceParts = diceParts;
   }
 
   return { valid: true, errors: [], sanitized };
@@ -493,10 +786,26 @@ export function sanitizeShopItemToCatalog(raw: unknown): SkinCatalogItem | null 
     obj.sortOrder <= MAX_SKIN_SORT_ORDER
       ? obj.sortOrder
       : 500;
+  const rawPreviewUrl =
+    typeof obj.previewImageUrl === 'string' ? obj.previewImageUrl.trim() : '';
   const previewImageUrl =
-    typeof obj.previewImageUrl === 'string' && isValidPreviewImageUrl(obj.previewImageUrl, category)
-      ? obj.previewImageUrl.trim()
+    rawPreviewUrl && isValidPreviewImageUrl(rawPreviewUrl, category)
+      ? rawPreviewUrl
       : '';
+
+  if (rawPreviewUrl && !previewImageUrl && typeof console !== 'undefined') {
+    const prefix = rawPreviewUrl.slice(0, 32);
+    console.warn('[skinShop] Dropped invalid previewImageUrl during sanitize:', {
+      id,
+      category,
+      length: rawPreviewUrl.length,
+      prefix: rawPreviewUrl.startsWith('data:') ? prefix : rawPreviewUrl.slice(0, 80),
+      expected:
+        category === 'board'
+          ? 'https or PNG/WEBP/JPG data-url <= 180KB'
+          : 'https or PNG/WEBP data-url <= 180KB (no JPG/SVG/GIF)',
+    });
+  }
 
   const item: SkinCatalogItem = {
     ...(builtIn ?? {}),
@@ -524,6 +833,8 @@ export function sanitizeShopItemToCatalog(raw: unknown): SkinCatalogItem | null 
       BOARD_PATCH_KEYS
     ) as SkinCatalogItem['boardPatch'];
     if (patch) item.boardPatch = { ...(builtIn?.boardPatch ?? {}), ...patch };
+    const boardParts = sanitizeBoardParts(obj.boardParts);
+    if (boardParts) item.boardParts = boardParts;
     if (
       Array.isArray(obj.previewSwatches) &&
       obj.previewSwatches.length === 3 &&
@@ -544,10 +855,14 @@ export function sanitizeShopItemToCatalog(raw: unknown): SkinCatalogItem | null 
       CHECKER_COLOR_KEYS
     ) as SkinCatalogItem['checkerColors'];
     if (colors) item.checkerColors = { ...(builtIn?.checkerColors ?? {}), ...colors };
+    const checkerParts = sanitizeCheckerParts(obj.checkerParts);
+    if (checkerParts) item.checkerParts = checkerParts;
   } else if (category === 'dice') {
     if (typeof obj.diceStyle === 'string' && VALID_DICE_STYLES.includes(obj.diceStyle as DiceStyle)) {
       item.diceStyle = obj.diceStyle as DiceStyle;
     }
+    const diceParts = sanitizeDiceParts(obj.diceParts);
+    if (diceParts) item.diceParts = diceParts;
   }
 
   if (typeof obj.updatedAtMs === 'number' && Number.isFinite(obj.updatedAtMs)) {
@@ -591,9 +906,9 @@ export function mergeShopCatalog(
 }
 
 export const DEFAULT_EQUIPPED_SKINS: EquippedSkinsState = {
-  board: 'board_default',
-  checkers: 'checkers_classic',
-  dice: 'dice_classic',
+  board: 'board_nordic_wolf',
+  checkers: 'checkers_nordic_wolf',
+  dice: 'dice_nordic_wolf',
 };
 
 export const CREDIT_TO_COIN_EXCHANGE_RATE = 1; // 1 green credit -> 1 yellow coin
@@ -603,6 +918,34 @@ export const EXCHANGE_PRESETS = [100, 250, 500, 1000] as const;
 
 export const SKIN_CATALOG: readonly SkinCatalogItem[] = [
   // Boards
+  {
+    id: 'board_nordic_wolf',
+    category: 'board',
+    name: 'Северный волк',
+    description: 'Сланцевый дуб, перламутр и резные волки',
+    priceCoins: 0,
+    currency: 'coins',
+    isDefault: true,
+    boardPatch: {
+      frameColor: '#2d3033',
+      barColor: '#252729',
+      grooveColor: '#191b1d',
+      fieldColor: '#313438',
+      evenPointColor: '#2b2d30',
+      oddPointColor: '#d7d1c4',
+      pointBorderColor: '#8d877c',
+    },
+    boardParts: {
+      leftHalfImageUrl: '/assets/skins/wolf_board_left.webp',
+      rightHalfImageUrl: '/assets/skins/wolf_board_right.webp',
+      hideDefaultPoints: true,
+      barWidthPx: 26,
+      barOffsetPx: 0,
+      barColor: '#252729',
+      barOpacity: 100,
+    },
+    previewSwatches: ['#2d3033', '#d7d1c4', '#464b4f'],
+  },
   {
     id: 'board_default',
     category: 'board',
@@ -670,6 +1013,26 @@ export const SKIN_CATALOG: readonly SkinCatalogItem[] = [
 
   // Checkers
   {
+    id: 'checkers_nordic_wolf',
+    category: 'checkers',
+    name: 'Северный волк',
+    description: 'Обсидиан с бронзой и перламутр с серебром',
+    priceCoins: 0,
+    currency: 'coins',
+    isDefault: true,
+    checkerStyle: 'premium',
+    checkerColors: {
+      whiteCheckerColor: '#ede4cf',
+      whiteCheckerInnerColor: '#dfd3b7',
+      blackCheckerColor: '#242322',
+      blackCheckerInnerColor: '#151413',
+    },
+    checkerParts: {
+      whiteImageUrl: '/assets/skins/wolf_checker_white.webp',
+      blackImageUrl: '/assets/skins/wolf_checker_black.webp',
+    },
+  },
+  {
     id: 'checkers_classic',
     category: 'checkers',
     name: 'Классические шашки',
@@ -732,6 +1095,34 @@ export const SKIN_CATALOG: readonly SkinCatalogItem[] = [
   },
 
   // Dice
+  {
+    id: 'dice_nordic_wolf',
+    category: 'dice',
+    name: 'Кельтские зары',
+    description: 'Эбен с золотыми точками и кость с узором',
+    priceCoins: 0,
+    currency: 'coins',
+    isDefault: true,
+    diceStyle: 'dark_gold',
+    diceParts: {
+      whiteFaces: {
+        '1': '/assets/skins/wolf_die_white_1.webp',
+        '2': '/assets/skins/wolf_die_white_2.webp',
+        '3': '/assets/skins/wolf_die_white_3.webp',
+        '4': '/assets/skins/wolf_die_white_4.webp',
+        '5': '/assets/skins/wolf_die_white_5.webp',
+        '6': '/assets/skins/wolf_die_white_6.webp',
+      },
+      blackFaces: {
+        '1': '/assets/skins/wolf_die_black_1.webp',
+        '2': '/assets/skins/wolf_die_black_2.webp',
+        '3': '/assets/skins/wolf_die_black_3.webp',
+        '4': '/assets/skins/wolf_die_black_4.webp',
+        '5': '/assets/skins/wolf_die_black_5.webp',
+        '6': '/assets/skins/wolf_die_black_6.webp',
+      },
+    },
+  },
   {
     id: 'dice_classic',
     category: 'dice',
@@ -999,9 +1390,14 @@ export function applyEquippedSkinsToTheme(
     boardSkin.boardPatch &&
     (boardSkin.isDefault || boardSkin.priceCoins === 0 || ownedSet.has(boardSkin.id))
   ) {
+    const preserveFrameColor = boardSkin.id !== 'board_nordic_wolf';
     next = {
       ...next,
       ...boardSkin.boardPatch,
+      // Outer board frame stays constant for custom skins; built-in Nordic Wolf matches its slate wood case
+      frameColor: preserveFrameColor
+        ? baseTheme.frameColor
+        : boardSkin.boardPatch.frameColor ?? baseTheme.frameColor,
       // Board skins never override the global app UI theme colors
       appBgColor: baseTheme.appBgColor,
       panelBgColor: baseTheme.panelBgColor,
@@ -1035,3 +1431,176 @@ export function applyEquippedSkinsToTheme(
 
   return next;
 }
+
+export interface ActiveSkinAssets {
+  boardId: string;
+  boardImageUrl?: string;
+  boardLeftImageUrl?: string;
+  boardRightImageUrl?: string;
+  boardTrianglesImageUrl?: string;
+  boardHideDefaultPoints?: boolean;
+  boardBarWidthPx?: number;
+  boardBarOffsetPx?: number;
+  boardBarColor?: string;
+  boardBarOpacity?: number;
+  boardImageSource: string;
+  boardSkippedReason?: 'not_found' | 'wrong_category' | 'not_owned';
+  checkersId: string;
+  checkerImageUrl?: string;
+  checkerWhiteImageUrl?: string;
+  checkerBlackImageUrl?: string;
+  checkerImageSource: string;
+  checkersSkippedReason?: 'not_found' | 'wrong_category' | 'not_owned';
+  diceId: string;
+  diceImageUrl?: string;
+  diceWhiteFaces?: DiceFacesMap;
+  diceBlackFaces?: DiceFacesMap;
+  diceImageSource: string;
+  diceSkippedReason?: 'not_found' | 'wrong_category' | 'not_owned';
+}
+
+export function describeSkinImageSource(url?: string | null): string {
+  if (!url || !url.trim()) return 'preset';
+  const trimmed = url.trim();
+  if (trimmed.startsWith('data:image/')) {
+    const mimeMatch = trimmed.match(/^data:(image\/[a-z0-9.+-]+);base64,/i);
+    const mime = mimeMatch ? mimeMatch[1].toLowerCase() : 'image/*';
+    const approxBytes = Math.round(((trimmed.length - trimmed.indexOf(',') - 1) * 3) / 4);
+    const kb = Math.max(1, Math.round(approxBytes / 1024));
+    return `data-url:${mime} (${kb} KB)`;
+  }
+  if (trimmed.startsWith('/assets/skins/')) {
+    return `asset:${trimmed.split('/').pop()}`;
+  }
+  if (trimmed.startsWith('https://')) {
+    try {
+      const parsed = new URL(trimmed);
+      return `https://${parsed.host}${parsed.pathname.slice(0, 48)}`;
+    } catch {
+      return trimmed.slice(0, 64);
+    }
+  }
+  return 'invalid';
+}
+
+function resolveCategoryAsset(
+  category: SkinCategory,
+  skinId: string,
+  ownedSet: ReadonlySet<string>,
+  catalog: readonly SkinCatalogItem[]
+): {
+  id: string;
+  item: SkinCatalogItem | null;
+  imageUrl?: string;
+  source: string;
+  skippedReason?: 'not_found' | 'wrong_category' | 'not_owned';
+} {
+  const item = getSkinCatalogItem(skinId, catalog);
+  if (!item) {
+    return {
+      id: skinId,
+      item: null,
+      source: 'preset',
+      skippedReason: 'not_found',
+    };
+  }
+  if (item.category !== category) {
+    return {
+      id: skinId,
+      item: null,
+      source: 'preset',
+      skippedReason: 'wrong_category',
+    };
+  }
+  const usable = Boolean(item.isDefault || item.priceCoins === 0 || ownedSet.has(item.id));
+  if (!usable) {
+    return {
+      id: skinId,
+      item: null,
+      source: 'preset',
+      skippedReason: 'not_owned',
+    };
+  }
+  const rawUrl = item.previewImageUrl?.trim();
+  if (rawUrl && isValidPreviewImageUrl(rawUrl, category)) {
+    return {
+      id: item.id,
+      item,
+      imageUrl: rawUrl,
+      source: describeSkinImageSource(rawUrl),
+    };
+  }
+  return {
+    id: item.id,
+    item,
+    source: 'preset',
+  };
+}
+
+export function resolveEquippedSkinAssets(
+  equipped: EquippedSkinsState,
+  ownedSkinIds: ReadonlySet<string> | readonly string[],
+  catalog: readonly SkinCatalogItem[] = SKIN_CATALOG
+): ActiveSkinAssets {
+  const ownedSet =
+    ownedSkinIds instanceof Set ? ownedSkinIds : new Set(ownedSkinIds);
+
+  const board = resolveCategoryAsset('board', equipped.board, ownedSet, catalog);
+  const checkers = resolveCategoryAsset('checkers', equipped.checkers, ownedSet, catalog);
+  const dice = resolveCategoryAsset('dice', equipped.dice, ownedSet, catalog);
+
+  const bp = board.item?.boardParts;
+  const boardPartsSummary: string[] = [];
+  if (bp?.leftHalfImageUrl) boardPartsSummary.push('L');
+  if (bp?.rightHalfImageUrl) boardPartsSummary.push('R');
+  if (bp?.trianglesLayerImageUrl) boardPartsSummary.push('T');
+  const boardSource =
+    boardPartsSummary.length > 0
+      ? `parts:${boardPartsSummary.join('+')}`
+      : board.source;
+
+  const cp = checkers.item?.checkerParts;
+  const checkerPartsSummary: string[] = [];
+  if (cp?.whiteImageUrl) checkerPartsSummary.push('W');
+  if (cp?.blackImageUrl) checkerPartsSummary.push('B');
+  const checkerSource =
+    checkerPartsSummary.length > 0
+      ? `parts:${checkerPartsSummary.join('+')}`
+      : checkers.source;
+
+  const dp = dice.item?.diceParts;
+  const wFacesCount = dp?.whiteFaces ? Object.keys(dp.whiteFaces).length : 0;
+  const bFacesCount = dp?.blackFaces ? Object.keys(dp.blackFaces).length : 0;
+  const diceSource =
+    wFacesCount > 0 || bFacesCount > 0
+      ? `faces:W${wFacesCount}/6+B${bFacesCount}/6`
+      : dice.source;
+
+  return {
+    boardId: board.id,
+    boardImageUrl: board.imageUrl,
+    boardLeftImageUrl: bp?.leftHalfImageUrl,
+    boardRightImageUrl: bp?.rightHalfImageUrl,
+    boardTrianglesImageUrl: bp?.trianglesLayerImageUrl,
+    boardHideDefaultPoints: bp?.hideDefaultPoints,
+    boardBarWidthPx: bp?.barWidthPx,
+    boardBarOffsetPx: bp?.barOffsetPx,
+    boardBarColor: bp?.barColor,
+    boardBarOpacity: bp?.barOpacity,
+    boardImageSource: boardSource,
+    ...(board.skippedReason ? { boardSkippedReason: board.skippedReason } : {}),
+    checkersId: checkers.id,
+    checkerImageUrl: checkers.imageUrl,
+    checkerWhiteImageUrl: cp?.whiteImageUrl,
+    checkerBlackImageUrl: cp?.blackImageUrl,
+    checkerImageSource: checkerSource,
+    ...(checkers.skippedReason ? { checkersSkippedReason: checkers.skippedReason } : {}),
+    diceId: dice.id,
+    diceImageUrl: dice.imageUrl,
+    diceWhiteFaces: dp?.whiteFaces,
+    diceBlackFaces: dp?.blackFaces,
+    diceImageSource: diceSource,
+    ...(dice.skippedReason ? { diceSkippedReason: dice.skippedReason } : {}),
+  };
+}
+

@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { adjustHexColor } from '../game/boardTheme';
+import { preloadImageUrl } from '../game/skinImagePreloader';
+import { describeSkinImageSource } from '../game/skinShop';
 import { CheckerStyle, Player } from '../game/types';
 
 interface CheckerPieceProps {
@@ -9,11 +11,15 @@ interface CheckerPieceProps {
   isSelectable?: boolean;
   isSelected?: boolean;
   isLastMoved?: boolean;
+  isGhostHint?: boolean;
+  isHitHint?: boolean;
   compact?: boolean;
   outerColor?: string;
   innerColor?: string;
   reliefDepth?: number; // 0..100
   checkerStyle?: CheckerStyle;
+  imageUrl?: string;
+  dedicatedImage?: boolean;
 }
 
 export const CheckerPiece: React.FC<CheckerPieceProps> = ({
@@ -23,12 +29,26 @@ export const CheckerPiece: React.FC<CheckerPieceProps> = ({
   isSelectable = false,
   isSelected = false,
   isLastMoved = false,
+  isGhostHint = false,
+  isHitHint = false,
   compact = false,
   outerColor,
   innerColor,
   reliefDepth = 65,
   checkerStyle = 'classic',
+  imageUrl,
+  dedicatedImage = false,
 }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+    if (imageUrl) {
+      preloadImageUrl(imageUrl);
+    }
+  }, [imageUrl]);
+
+  const useCustomImage = Boolean(imageUrl && !imgFailed);
   const isWhite = owner === 'white';
   const depthScale = Math.max(0, Math.min(1.5, reliefDepth / 65));
   const yDrop = Math.round((shadowDirection === 'up' ? -3 : 3) * (0.45 + 0.55 * depthScale) * 10) / 10;
@@ -52,10 +72,14 @@ export const CheckerPiece: React.FC<CheckerPieceProps> = ({
     ? `0 ${yDrop}px ${dropBlur}px rgba(18, 9, 3, ${dropAlpha}), 0 ${yRim}px 2px rgba(18, 9, 3, ${Math.min(0.85, dropAlpha * 0.8)}), 0 0 3.5px rgba(18, 9, 3, ${Math.min(0.7, dropAlpha * 0.65)}), 0 0 0 0.75px rgba(96, 70, 40, 0.58), inset 0 1px 1.5px rgba(255, 255, 255, ${Math.min(0.96, 0.55 + 0.37 * depthScale)}), inset 0 -1px 2px rgba(145, 114, 72, ${Math.min(0.75, 0.48 * depthScale)})`
     : `0 ${yDrop}px ${dropBlur + 1}px rgba(0, 0, 0, ${dropAlpha}), 0 ${yRim}px 2.5px rgba(0, 0, 0, ${Math.min(0.9, dropAlpha * 0.85)}), 0 0 4px rgba(0, 0, 0, ${Math.min(0.8, dropAlpha * 0.65)}), 0 0 0 0.75px rgba(6, 4, 3, 0.92), inset 0 1px 1.5px rgba(255, 224, 184, ${Math.min(0.45, 0.28 * depthScale)}), inset 0 -1px 2px rgba(0, 0, 0, ${Math.min(0.95, 0.85 * depthScale)})`;
 
-  const boxShadow = isSelected
-    ? `0 0 0 2.5px #e5b869, 0 4px 14px rgba(0, 0, 0, 0.72), ${baseShadow}`
+  const boxShadow = isGhostHint
+    ? isHitHint
+      ? '0 0 0 2.5px #ef4444, 0 0 12px rgba(239, 68, 68, 0.58), 0 4px 10px rgba(0, 0, 0, 0.45)'
+      : '0 0 0 2.5px #22c55e, 0 0 14px rgba(34, 197, 94, 0.62), 0 4px 10px rgba(0, 0, 0, 0.45)'
+    : isSelected
+    ? `0 0 0 2.5px #22c55e, 0 0 12px rgba(34, 197, 94, 0.56), 0 4px 14px rgba(0, 0, 0, 0.72), ${baseShadow}`
     : isSelectable
-    ? `0 0 0 2px rgba(229, 184, 105, 0.92), ${baseShadow}`
+    ? `0 0 0 1.8px rgba(74, 222, 128, 0.7), ${baseShadow}`
     : baseShadow;
 
   const outerBackground =
@@ -65,12 +89,14 @@ export const CheckerPiece: React.FC<CheckerPieceProps> = ({
       ? `conic-gradient(from 35deg at 50% 50%, ${outerSpec} 0deg, ${baseOuter} 90deg, ${outerMidDark} 180deg, ${baseOuter} 270deg, ${outerSpec} 360deg)`
       : `radial-gradient(circle at 34% 28%, ${outerSpec} 0%, ${baseOuter} 48%, ${outerMidDark} 86%, ${outerEdge} 100%)`;
 
+  // Prevent blank white/black disc flashing underneath dedicated transparent medallion skins
   const outerStyle: React.CSSProperties = {
     ...(diameterPx
       ? { width: `${diameterPx}px`, height: `${diameterPx}px` }
       : undefined),
-    background: outerBackground,
+    background: useCustomImage && dedicatedImage ? 'transparent' : outerBackground,
     boxShadow,
+    ...(isGhostHint ? { opacity: 0.62 } : undefined),
   };
 
   const dishStyle: React.CSSProperties = {
@@ -81,17 +107,97 @@ export const CheckerPiece: React.FC<CheckerPieceProps> = ({
       : `inset 1.5px 2.5px ${Math.round(5 * (0.4 + 0.6 * depthScale))}px rgba(0, 0, 0, ${insetAlpha}), inset -1px -1px 2px rgba(255, 218, 174, ${Math.min(0.4, 0.24 * depthScale)}), 0 0.75px 1px rgba(255, 220, 180, 0.14)`,
   };
 
+  const handleImageError = () => {
+    setImgFailed(true);
+    if (typeof console !== 'undefined') {
+      console.warn('[skin:checkers] Failed to load custom image, falling back to preset:', {
+        owner,
+        source: describeSkinImageSource(imageUrl),
+      });
+    }
+  };
+
   return (
     <div
       style={outerStyle}
       data-checker-style={checkerStyle}
+      data-skin-image={useCustomImage ? 'custom' : imgFailed ? 'fallback' : 'preset'}
+      data-owner={owner}
       className={`relative aspect-square rounded-full flex items-center justify-center select-none transition-transform duration-150 ${
         diameterPx ? '' : compact ? 'w-4 sm:w-5' : 'w-[82%] max-w-[44px]'
       } ${isSelected ? '-translate-y-0.5 scale-105' : ''} ${
         isLastMoved ? 'animate-checker-arrive' : ''
       }`}
     >
-      {checkerStyle === 'smooth' ? (
+      {useCustomImage && imageUrl ? (
+        dedicatedImage ? (
+          <div className="relative h-full w-full overflow-hidden rounded-full flex items-center justify-center pointer-events-none">
+            <img
+              src={imageUrl}
+              alt=""
+              draggable={false}
+              loading="eager"
+              decoding="sync"
+              onError={handleImageError}
+              className="h-full w-full object-cover rounded-full pointer-events-none"
+            />
+          </div>
+        ) : (
+        <>
+          <div
+            className="absolute inset-[7%] overflow-hidden rounded-full flex items-center justify-center"
+            style={{
+              backgroundColor: 'transparent',
+              boxShadow: isWhite
+                ? 'inset 0 0 0 1px rgba(255, 248, 232, 0.85), inset 0 -1.5px 3px rgba(84, 52, 22, 0.35)'
+                : 'inset 0 0 0 1px rgba(212, 163, 89, 0.55), inset 0 1.5px 4px rgba(0, 0, 0, 0.75)',
+            }}
+          >
+            <img
+              src={imageUrl}
+              alt=""
+              draggable={false}
+              loading="eager"
+              decoding="sync"
+              onError={handleImageError}
+              className="h-full w-full object-cover rounded-full pointer-events-none"
+              style={
+                isWhite
+                  ? { filter: 'brightness(1.06) contrast(1.04)' }
+                  : { filter: 'brightness(0.64) contrast(1.14) saturate(0.8)' }
+              }
+            />
+            {!isWhite && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 rounded-full bg-[radial-gradient(circle_at_35%_30%,rgba(0,0,0,0.08)_0%,rgba(0,0,0,0.48)_100%)]"
+              />
+            )}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 rounded-full"
+              style={{
+                background: isWhite
+                  ? 'linear-gradient(155deg, rgba(255,255,255,0.34) 0%, transparent 45%)'
+                  : 'linear-gradient(155deg, rgba(255,228,185,0.18) 0%, transparent 42%)',
+              }}
+            />
+          </div>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 rounded-full"
+            style={{
+              border: isWhite
+                ? '1.5px solid rgba(252, 244, 226, 0.92)'
+                : '1.5px solid rgba(40, 31, 27, 0.96)',
+              boxShadow: isWhite
+                ? 'inset 0 0 0 0.75px rgba(132, 98, 56, 0.45)'
+                : 'inset 0 0 0 0.75px rgba(212, 163, 89, 0.42)',
+            }}
+          />
+        </>
+        )
+      ) : checkerStyle === 'smooth' ? (
         /* Smooth glossy dome with subtle satin hairline ring & specular glint */
         <>
           <div
@@ -151,4 +257,3 @@ export const CheckerPiece: React.FC<CheckerPieceProps> = ({
     </div>
   );
 };
-

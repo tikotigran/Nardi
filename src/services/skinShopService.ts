@@ -109,6 +109,9 @@ function buildShopItemFirestorePayload(
     if (item.boardPatch && Object.keys(item.boardPatch).length > 0) {
       payload.boardPatch = { ...item.boardPatch };
     }
+    if (item.boardParts && Object.keys(item.boardParts).length > 0) {
+      payload.boardParts = { ...item.boardParts };
+    }
     if (item.previewSwatches && item.previewSwatches.length === 3) {
       payload.previewSwatches = [...item.previewSwatches];
     }
@@ -117,8 +120,23 @@ function buildShopItemFirestorePayload(
     if (item.checkerColors && Object.keys(item.checkerColors).length > 0) {
       payload.checkerColors = { ...item.checkerColors };
     }
+    if (item.checkerParts && Object.keys(item.checkerParts).length > 0) {
+      payload.checkerParts = { ...item.checkerParts };
+    }
   } else if (item.category === 'dice') {
     if (item.diceStyle) payload.diceStyle = item.diceStyle;
+    if (item.diceParts) {
+      const dp: Record<string, Record<string, string>> = {};
+      if (item.diceParts.whiteFaces && Object.keys(item.diceParts.whiteFaces).length > 0) {
+        dp.whiteFaces = { ...item.diceParts.whiteFaces };
+      }
+      if (item.diceParts.blackFaces && Object.keys(item.diceParts.blackFaces).length > 0) {
+        dp.blackFaces = { ...item.diceParts.blackFaces };
+      }
+      if (Object.keys(dp).length > 0) {
+        payload.diceParts = dp;
+      }
+    }
   }
   return payload;
 }
@@ -1222,6 +1240,12 @@ export async function exchangeCreditsToCoins(params: {
   }
 }
 
+export interface EquipSkinResult {
+  equipped: EquippedSkinsState;
+  syncedToCloud: boolean;
+  cloudWarning: string | null;
+}
+
 export async function equipSkin(params: {
   transport: LobbyTransportKind;
   uid: string;
@@ -1230,7 +1254,7 @@ export async function equipSkin(params: {
   currentEquipped: EquippedSkinsState;
   ownedSkinIds: readonly string[];
   catalog?: readonly SkinCatalogItem[];
-}): Promise<EquippedSkinsState> {
+}): Promise<EquipSkinResult> {
   const activeCatalog = params.catalog ?? loadMergedShopCatalog();
   const item = getSkinCatalogItem(params.skinId, activeCatalog);
   if (!item || item.category !== params.category) {
@@ -1247,29 +1271,42 @@ export async function equipSkin(params: {
   };
   saveLocalEquippedSkins(params.uid, next);
 
-  if (params.transport === 'firebase') {
-    const fieldName =
-      params.category === 'board'
-        ? 'equippedBoardSkinId'
-        : params.category === 'checkers'
-        ? 'equippedCheckerSkinId'
-        : 'equippedDiceSkinId';
-    try {
-      await updateDoc(doc(db, 'users', params.uid), {
-        [fieldName]: item.id,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      // Non-fatal: equipped choice stays applied locally even if remote rules haven't been published yet.
-      if (extractFirestoreErrorCode(error) === 'permission-denied') {
-        console.warn(
-          `[skinShop] Equipped skin saved locally; cloud sync on users/${params.uid} awaits updated firestore.rules.`
-        );
-      } else {
-        logFirestoreError(error, OperationType.UPDATE, `users/${params.uid}`);
-      }
-    }
+  if (params.transport !== 'firebase') {
+    return { equipped: next, syncedToCloud: false, cloudWarning: null };
   }
 
-  return next;
+  const fieldName =
+    params.category === 'board'
+      ? 'equippedBoardSkinId'
+      : params.category === 'checkers'
+      ? 'equippedCheckerSkinId'
+      : 'equippedDiceSkinId';
+  try {
+    await updateDoc(doc(db, 'users', params.uid), {
+      [fieldName]: item.id,
+      updatedAt: serverTimestamp(),
+    });
+    return { equipped: next, syncedToCloud: true, cloudWarning: null };
+  } catch (error) {
+    const code = extractFirestoreErrorCode(error);
+    // Non-fatal: equipped choice stays applied locally even if remote rules haven't been published yet.
+    if (code === 'permission-denied') {
+      console.warn(
+        `[skinShop] Equipped skin saved locally; cloud sync on users/${params.uid}.${fieldName} failed (permission-denied). Publish updated firestore.rules.`
+      );
+      return {
+        equipped: next,
+        syncedToCloud: false,
+        cloudWarning:
+          'Применён локально (в облако не записался — нет прав users/{uid}, проверьте правила firestore.rules).',
+      };
+    }
+    logFirestoreError(error, OperationType.UPDATE, `users/${params.uid}`);
+    return {
+      equipped: next,
+      syncedToCloud: false,
+      cloudWarning:
+        'Применён локально, но синхронизация с облаком временно не удалась.',
+    };
+  }
 }

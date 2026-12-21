@@ -2149,6 +2149,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             currentUid={currentUid}
             currentEmail={currentEmail}
             isFirebase={isFirebase}
+            boardTheme={boardTheme}
             onCatalogUpdated={onShopCatalogUpdated}
           />
         )}

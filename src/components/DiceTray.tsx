@@ -7,6 +7,8 @@ import {
   createSeededRng,
   sampleDiceTrajectory,
 } from '../game/dicePhysics';
+import { DiceFaceKey, DiceFacesMap, describeSkinImageSource } from '../game/skinShop';
+import { preloadImageUrl } from '../game/skinImagePreloader';
 import { DiceAnimationType, DiceStyle, DieSlot } from '../game/types';
 
 export interface DiceFaceProps {
@@ -17,6 +19,8 @@ export interface DiceFaceProps {
   onBoard?: boolean;
   tiltClass?: string;
   diceStyle?: DiceStyle;
+  diceImageUrl?: string;
+  diceFaceImages?: DiceFacesMap;
   diceSizePercent?: number;
   diceAnimationType?: DiceAnimationType;
   diceAnimationDurationMs?: number;
@@ -194,6 +198,8 @@ interface Die3DInstanceProps {
   used: boolean;
   dieSizePx: number;
   diceStyle: DiceStyle;
+  diceImageUrl?: string;
+  diceFaceImages?: DiceFacesMap;
   diceAnimationType: DiceAnimationType;
   rolling: boolean;
   trajectory: DiceThrowTrajectory;
@@ -207,6 +213,8 @@ const Die3DInstance: React.FC<Die3DInstanceProps> = ({
   used,
   dieSizePx,
   diceStyle,
+  diceImageUrl,
+  diceFaceImages,
   diceAnimationType,
   rolling,
   trajectory,
@@ -214,9 +222,51 @@ const Die3DInstance: React.FC<Die3DInstanceProps> = ({
   cubeRef,
   shadowRef,
 }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+  const [failedFaces, setFailedFaces] = useState<Partial<Record<DiceFaceKey, boolean>>>({});
+
+  useEffect(() => {
+    setImgFailed(false);
+    if (diceImageUrl) {
+      preloadImageUrl(diceImageUrl);
+    }
+  }, [diceImageUrl]);
+
+  useEffect(() => {
+    setFailedFaces({});
+    if (diceFaceImages) {
+      for (const url of Object.values(diceFaceImages)) {
+        if (url) preloadImageUrl(url);
+      }
+    }
+  }, [diceFaceImages]);
+
+  const hasPerFaceImages = Boolean(
+    diceFaceImages && Object.values(diceFaceImages).some((v) => Boolean(v))
+  );
+  const useCustomImage = hasPerFaceImages || Boolean(diceImageUrl && !imgFailed);
   const mat = getDiceMaterial(diceStyle);
   const halfPx = dieSizePx / 2;
   const pipSizePx = Math.max(3.6, Math.round(dieSizePx * 0.195 * 10) / 10);
+
+  const handleImageError = (faceKey?: DiceFaceKey) => {
+    if (faceKey) {
+      setFailedFaces((prev) => ({ ...prev, [faceKey]: true }));
+      if (typeof console !== 'undefined') {
+        console.warn('[skin:dice] Failed to load custom face image:', {
+          face: faceKey,
+          source: describeSkinImageSource(diceFaceImages?.[faceKey]),
+        });
+      }
+      return;
+    }
+    setImgFailed(true);
+    if (typeof console !== 'undefined') {
+      console.warn('[skin:dice] Failed to load custom image, falling back to preset:', {
+        source: describeSkinImageSource(diceImageUrl),
+      });
+    }
+  };
 
   return (
     <>
@@ -242,6 +292,7 @@ const Die3DInstance: React.FC<Die3DInstanceProps> = ({
         data-die-value={value}
         data-die-size-px={dieSizePx}
         data-dice-style={diceStyle}
+        data-skin-image={useCustomImage ? 'custom' : imgFailed ? 'fallback' : 'preset'}
         data-dice-animation={diceAnimationType}
         data-dice-rolling={rolling ? 'true' : 'false'}
         data-land-x={trajectory.endXPct.toFixed(1)}
@@ -272,7 +323,7 @@ const Die3DInstance: React.FC<Die3DInstanceProps> = ({
             aria-hidden="true"
             className="dice-3d-core"
             style={{
-              backgroundColor: mat.coreColor,
+              backgroundColor: hasPerFaceImages ? 'rgba(20, 20, 22, 0.92)' : mat.coreColor,
               transform: 'translateZ(0px)',
             }}
           />
@@ -280,7 +331,7 @@ const Die3DInstance: React.FC<Die3DInstanceProps> = ({
             aria-hidden="true"
             className="dice-3d-core"
             style={{
-              backgroundColor: mat.coreColor,
+              backgroundColor: hasPerFaceImages ? 'rgba(20, 20, 22, 0.92)' : mat.coreColor,
               transform: 'rotateX(90deg)',
             }}
           />
@@ -288,7 +339,7 @@ const Die3DInstance: React.FC<Die3DInstanceProps> = ({
             aria-hidden="true"
             className="dice-3d-core"
             style={{
-              backgroundColor: mat.coreColor,
+              backgroundColor: hasPerFaceImages ? 'rgba(20, 20, 22, 0.92)' : mat.coreColor,
               transform: 'rotateY(90deg)',
             }}
           />
@@ -296,50 +347,85 @@ const Die3DInstance: React.FC<Die3DInstanceProps> = ({
           {CUBE_FACES.map((face) => {
             const pips = PIP_POSITIONS[face.faceValue] || PIP_POSITIONS[1];
             const pipColor = mat.pipBg(face.faceValue);
+            const faceKey = String(face.faceValue) as DiceFaceKey;
+            const dedicatedFaceUrl =
+              diceFaceImages?.[faceKey] && !failedFaces[faceKey]
+                ? diceFaceImages[faceKey]
+                : undefined;
+            const legacyFaceUrl =
+              !dedicatedFaceUrl && diceImageUrl && !imgFailed ? diceImageUrl : undefined;
+            const activeFaceUrl = dedicatedFaceUrl ?? legacyFaceUrl;
+            const showPips = !dedicatedFaceUrl;
             return (
               <div
                 key={face.faceValue}
                 className="dice-3d-face"
                 data-die-face={face.faceValue}
+                data-face-custom={dedicatedFaceUrl ? 'true' : 'false'}
                 style={{
-                  background: mat.faceBg,
-                  border: mat.faceBorder,
-                  borderRadius: mat.radiusPct,
-                  boxShadow: mat.faceInsetShadow,
+                  background: dedicatedFaceUrl ? 'transparent' : mat.faceBg,
+                  border: dedicatedFaceUrl ? 'none' : mat.faceBorder,
+                  borderRadius: dedicatedFaceUrl ? '10%' : mat.radiusPct,
+                  boxShadow: dedicatedFaceUrl ? 'none' : mat.faceInsetShadow,
                   transform: face.baseTransform(halfPx),
+                  overflow: 'hidden',
                 }}
               >
+                {activeFaceUrl && (
+                  <img
+                    src={activeFaceUrl}
+                    alt=""
+                    draggable={false}
+                    loading="eager"
+                    decoding="sync"
+                    onError={() => handleImageError(dedicatedFaceUrl ? faceKey : undefined)}
+                    className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                    style={{ borderRadius: dedicatedFaceUrl ? '10%' : mat.radiusPct }}
+                  />
+                )}
+
                 {/* Directional 3D face shading */}
                 <span
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0"
                   style={{
-                    borderRadius: mat.radiusPct,
-                    backgroundColor: face.shadeOverlay,
+                    borderRadius: dedicatedFaceUrl ? '10%' : mat.radiusPct,
+                    backgroundColor: activeFaceUrl
+                      ? dedicatedFaceUrl
+                        ? 'rgba(0, 0, 0, 0.04)'
+                        : 'rgba(0, 0, 0, 0.14)'
+                      : face.shadeOverlay,
                   }}
                 />
 
-                {mat.showDimple && (
+                {!activeFaceUrl && mat.showDimple && (
                   <span
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-[10%] rounded-full border border-[#bcc5d3]/65 bg-gradient-to-br from-white/50 to-transparent"
                   />
                 )}
 
-                {pips.map(([px, py], pIdx) => (
-                  <span
-                    key={pIdx}
-                    className="absolute rounded-full -translate-x-1/2 -translate-y-1/2"
-                    style={{
-                      left: `${px}%`,
-                      top: `${py}%`,
-                      width: `${pipSizePx}px`,
-                      height: `${pipSizePx}px`,
-                      background: pipColor,
-                      boxShadow: mat.pipShadow,
-                    }}
-                  />
-                ))}
+                {showPips &&
+                  pips.map(([px, py], pIdx) => (
+                    <span
+                      key={pIdx}
+                      className="absolute rounded-full -translate-x-1/2 -translate-y-1/2"
+                      style={{
+                        left: `${px}%`,
+                        top: `${py}%`,
+                        width: `${pipSizePx}px`,
+                        height: `${pipSizePx}px`,
+                        background: legacyFaceUrl
+                          ? face.faceValue === 1
+                            ? '#fef08a'
+                            : '#ffffff'
+                          : pipColor,
+                        boxShadow: legacyFaceUrl
+                          ? '0 0 0 1px rgba(18, 12, 8, 0.85), 0 1px 3px rgba(0, 0, 0, 0.9)'
+                          : mat.pipShadow,
+                      }}
+                    />
+                  ))}
               </div>
             );
           })}
@@ -353,6 +439,8 @@ interface Dice3DStageProps {
   items: Array<{ value: number; used: boolean }>;
   rolling: boolean;
   diceStyle: DiceStyle;
+  diceImageUrl?: string;
+  diceFaceImages?: DiceFacesMap;
   diceSizePercent: number;
   diceAnimationType: DiceAnimationType;
   diceAnimationDurationMs: number;
@@ -366,6 +454,8 @@ const Dice3DStage: React.FC<Dice3DStageProps> = ({
   items,
   rolling,
   diceStyle,
+  diceImageUrl,
+  diceFaceImages,
   diceSizePercent,
   diceAnimationType,
   diceAnimationDurationMs,
@@ -573,11 +663,13 @@ const Dice3DStage: React.FC<Dice3DStageProps> = ({
         if (!traj) return null;
         return (
           <Die3DInstance
-            key={`${rollKey}-${idx}`}
+            key={idx}
             value={item.value}
             used={item.used}
             dieSizePx={dieSizePx}
             diceStyle={diceStyle}
+            diceImageUrl={diceImageUrl}
+            diceFaceImages={diceFaceImages}
             diceAnimationType={diceAnimationType}
             rolling={rolling}
             trajectory={traj}
@@ -634,12 +726,22 @@ export const DieFace: React.FC<DiceFaceProps> = ({
   onBoard = false,
   tiltClass = '',
   diceStyle = 'classic',
+  diceImageUrl,
+  diceFaceImages,
   diceSizePercent = 100,
   diceAnimationType = 'bounce',
   diceAnimationDurationMs = 750,
   rollNonce = 0,
   throwFromSide = 'right',
 }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+  const faceKey = String(value) as DiceFaceKey;
+  const dedicatedFaceUrl = diceFaceImages?.[faceKey];
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [diceImageUrl, dedicatedFaceUrl]);
+
   // On-board opening roll die renders as a full 6-face 3D tumbling cube
   if (onBoard) {
     return (
@@ -647,6 +749,8 @@ export const DieFace: React.FC<DiceFaceProps> = ({
         items={[{ value, used }]}
         rolling={rolling}
         diceStyle={diceStyle}
+        diceImageUrl={diceImageUrl}
+        diceFaceImages={diceFaceImages}
         diceSizePercent={diceSizePercent}
         diceAnimationType={diceAnimationType}
         diceAnimationDurationMs={diceAnimationDurationMs}
@@ -656,7 +760,10 @@ export const DieFace: React.FC<DiceFaceProps> = ({
     );
   }
 
-  // Compact static preview die (used in Admin Design style picker swatches)
+  // Compact static preview die (used in Admin Design / Shop thumbnail swatches)
+  const activeUrl = !imgFailed ? dedicatedFaceUrl ?? diceImageUrl : undefined;
+  const useCustomImage = Boolean(activeUrl);
+  const isDedicated = Boolean(!imgFailed && dedicatedFaceUrl);
   const mat = getDiceMaterial(diceStyle);
   const pips = PIP_POSITIONS[value] || PIP_POSITIONS[1];
   const sizeClass = compact ? 'w-8 h-8' : 'w-8 h-8 sm:w-9 sm:h-9';
@@ -665,36 +772,60 @@ export const DieFace: React.FC<DiceFaceProps> = ({
   return (
     <div
       data-dice-style={diceStyle}
+      data-skin-image={useCustomImage ? 'custom' : imgFailed ? 'fallback' : 'preset'}
       data-dice-animation={diceAnimationType}
       data-dice-rolling={rolling ? 'true' : 'false'}
-      className={`relative ${radiusClass} select-none ${sizeClass} ${tiltClass} ${
+      className={`relative overflow-hidden ${radiusClass} select-none ${sizeClass} ${tiltClass} ${
         used ? 'opacity-40 scale-90 grayscale-[40%]' : 'opacity-100 scale-100'
       }`}
       style={{
-        background: mat.faceBg,
-        border: mat.faceBorder,
-        boxShadow: `${mat.faceInsetShadow}, 0 4px 10px rgba(0,0,0,0.48)`,
+        background: isDedicated ? 'transparent' : mat.faceBg,
+        border: isDedicated ? 'none' : mat.faceBorder,
+        boxShadow: isDedicated
+          ? '0 4px 10px rgba(0,0,0,0.48)'
+          : `${mat.faceInsetShadow}, 0 4px 10px rgba(0,0,0,0.48)`,
       }}
       aria-label={`Кубик ${value}${used ? ' (использован)' : ''}`}
     >
-      {mat.showDimple && (
+      {useCustomImage && activeUrl && (
+        <img
+          src={activeUrl}
+          alt=""
+          draggable={false}
+          loading="eager"
+          decoding="sync"
+          onError={() => {
+            setImgFailed(true);
+            if (typeof console !== 'undefined') {
+              console.warn('[skin:dice] Failed to load compact die image, falling back to preset:', {
+                source: describeSkinImageSource(activeUrl),
+              });
+            }
+          }}
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        />
+      )}
+      {!useCustomImage && mat.showDimple && (
         <span
           aria-hidden="true"
           className="absolute inset-[10%] rounded-full border border-[#bcc5d3]/65 bg-gradient-to-br from-white/50 to-transparent pointer-events-none"
         />
       )}
-      {pips.map(([x, y], idx) => (
-        <span
-          key={idx}
-          className="absolute w-1.5 h-1.5 rounded-full -translate-x-1/2 -translate-y-1/2"
-          style={{
-            left: `${x}%`,
-            top: `${y}%`,
-            background: mat.pipBg(value),
-            boxShadow: mat.pipShadow,
-          }}
-        />
-      ))}
+      {!isDedicated &&
+        pips.map(([x, y], idx) => (
+          <span
+            key={idx}
+            className="absolute w-1.5 h-1.5 rounded-full -translate-x-1/2 -translate-y-1/2"
+            style={{
+              left: `${x}%`,
+              top: `${y}%`,
+              background: useCustomImage ? (value === 1 ? '#fef08a' : '#ffffff') : mat.pipBg(value),
+              boxShadow: useCustomImage
+                ? '0 0 0 1px rgba(18, 12, 8, 0.85), 0 1px 2px rgba(0, 0, 0, 0.9)'
+                : mat.pipShadow,
+            }}
+          />
+        ))}
     </div>
   );
 };
@@ -705,6 +836,8 @@ interface DiceTrayProps {
   rolling: boolean;
   onBoard?: boolean;
   diceStyle?: DiceStyle;
+  diceImageUrl?: string;
+  diceFaceImages?: DiceFacesMap;
   diceSizePercent?: number;
   diceAnimationType?: DiceAnimationType;
   diceAnimationDurationMs?: number;
@@ -718,6 +851,8 @@ export const DiceTray: React.FC<DiceTrayProps> = ({
   rolling,
   onBoard = false,
   diceStyle = 'classic',
+  diceImageUrl,
+  diceFaceImages,
   diceSizePercent = 100,
   diceAnimationType = 'bounce',
   diceAnimationDurationMs = 750,
@@ -752,6 +887,8 @@ export const DiceTray: React.FC<DiceTrayProps> = ({
         items={items}
         rolling={rolling}
         diceStyle={diceStyle}
+        diceImageUrl={diceImageUrl}
+        diceFaceImages={diceFaceImages}
         diceSizePercent={diceSizePercent}
         diceAnimationType={diceAnimationType}
         diceAnimationDurationMs={diceAnimationDurationMs}
@@ -788,6 +925,8 @@ export const DiceTray: React.FC<DiceTrayProps> = ({
           used={slot.used}
           rolling={rolling}
           diceStyle={diceStyle}
+          diceImageUrl={diceImageUrl}
+          diceFaceImages={diceFaceImages}
           diceAnimationType={diceAnimationType}
           diceAnimationDurationMs={diceAnimationDurationMs}
           rollNonce={rollNonce}
