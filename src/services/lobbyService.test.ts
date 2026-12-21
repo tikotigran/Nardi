@@ -12,9 +12,12 @@ import {
 import {
   HOST_ONLINE_TIMEOUT_MS,
   STALE_ROOM_INACTIVITY_MS,
+  WAITING_ROOM_TTL_MS,
+  isRoomExpired,
   isRoomHostOnline,
   isRoomStale,
 } from './onlineRoomService';
+import { isAdminRoomStale } from './adminLogic';
 
 function makeProfile(id: string, name: string): PlayerProfile {
   return {
@@ -311,5 +314,53 @@ test('isRoomStale detects >30m inactivity across waiting/playing rooms and exclu
     visible.map((t) => t.roomCode),
     ['TBL-1']
   );
+});
+
+test('room TTL expiresAtMs and lastHeartbeatAtMs govern waiting visibility, pruning, and admin stale detection', () => {
+  const nowMs = 1_700_100_000_000;
+  const { table, nextMap } = createLocalTableInMap(
+    {},
+    {
+      mode: 'short',
+      targetScore: 1,
+      scoringMode: 'wins',
+      colorChoice: 'auto',
+      profile: makeProfile('h1', 'Host'),
+      hostUid: 'h1',
+    },
+    nowMs
+  );
+
+  assert.equal(table.lastHeartbeatAtMs, nowMs);
+  assert.equal(table.expiresAtMs, nowMs + WAITING_ROOM_TTL_MS);
+  assert.equal(isRoomExpired(table, nowMs + WAITING_ROOM_TTL_MS - 1), false);
+  assert.equal(isRoomExpired(table, nowMs + WAITING_ROOM_TTL_MS), true);
+  assert.equal(isRoomStale(table, nowMs + WAITING_ROOM_TTL_MS), true);
+  assert.equal(isAdminRoomStale(table, nowMs + WAITING_ROOM_TTL_MS), true);
+
+  assert.equal(
+    filterOpenTablesByMode([table], 'all', nowMs + WAITING_ROOM_TTL_MS).length,
+    0
+  );
+
+  // Heartbeat extends TTL cleanly
+  const touched = touchLocalTableHeartbeatInMap(nextMap, table.roomCode, nowMs + 60_000);
+  const refreshed = touched[table.roomCode];
+  assert.equal(refreshed.lastHeartbeatAtMs, nowMs + 60_000);
+  assert.equal(refreshed.expiresAtMs, nowMs + 60_000 + WAITING_ROOM_TTL_MS);
+  assert.equal(isRoomExpired(refreshed, nowMs + WAITING_ROOM_TTL_MS), false);
+
+  // Pruner drops expired waiting tables even if hostLastSeenMs is fresh
+  const pruned = pruneStaleLocalTables(
+    {
+      [table.roomCode]: {
+        ...table,
+        hostLastSeenMs: nowMs + WAITING_ROOM_TTL_MS,
+        expiresAtMs: nowMs - 1,
+      },
+    },
+    nowMs
+  );
+  assert.equal(pruned[table.roomCode], undefined);
 });
 

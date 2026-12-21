@@ -17,23 +17,27 @@ import {
 import { resetOpeningTie, submitOpeningDie } from '../game/rules';
 import { timeoutCurrentMatch } from './matchService';
 import {
+  ACTIVE_ROOM_TTL_MS,
   FirestoreRoomDoc,
   HOST_ONLINE_TIMEOUT_MS,
   LocalRoomStateSnapshot,
   OnlineMovePushResult,
   REMATCH_OFFER_TIMEOUT_MS,
+  WAITING_ROOM_TTL_MS,
   abandonOnlineRoom,
   buildNewOnlineRoomPayload,
   buildReopenedWaitingRoomPatch,
   buildSanitizedPlayer,
   claimOnlineTimeoutVictory,
   clearOnlinePlayerDisconnected,
+  closeOrDeleteFinishedFreeOnlineRoom,
   closeStaleWaitingRoom,
   createOnlineRoom,
   deleteWaitingOnlineRoom,
   findActiveOnlineRoomForUser,
   firestoreDocToRoomState,
   getOppositeSide,
+  isRoomExpired,
   isRoomHostOnline,
   isRoomReconnectable,
   isRoomStale,
@@ -42,6 +46,7 @@ import {
   markOnlinePlayerDisconnected,
   markOnlineRematchTimeout,
   pickMostRecentActiveRoom,
+  pushActiveOnlineRoomHeartbeat,
   pushOnlineMove,
   pushOnlineNextRoundOrRematch,
   pushOnlineRoundResolution,
@@ -164,6 +169,7 @@ export function filterOpenTablesByMode(
     (t) =>
       t.status === 'waiting' &&
       t.guestUid === null &&
+      !isRoomExpired(t, nowMs) &&
       !isRoomStale(t, nowMs) &&
       isRoomHostOnline(t, nowMs)
   );
@@ -187,8 +193,15 @@ export function pruneStaleLocalTables(
   const next: LocalTableMap = {};
   for (const [id, table] of Object.entries(map)) {
     const updated =
-      table.hostLastSeenMs ?? table.updatedAtMs ?? table.createdAtMs ?? nowMs;
-    if (table.status === 'waiting' && nowMs - updated > WAITING_TTL_MS) {
+      table.lastHeartbeatAtMs ??
+      table.hostLastSeenMs ??
+      table.updatedAtMs ??
+      table.createdAtMs ??
+      nowMs;
+    const isExpiredWaiting =
+      table.status === 'waiting' &&
+      (nowMs - updated > WAITING_TTL_MS || isRoomExpired(table, nowMs));
+    if (isExpiredWaiting) {
       if (onPrunedWaitingTable) {
         onPrunedWaitingTable(table);
       }
@@ -233,6 +246,8 @@ export function createLocalTableInMap(
       isPublic: true,
     }),
     hostLastSeenMs: nowMs,
+    lastHeartbeatAtMs: nowMs,
+    expiresAtMs: nowMs + WAITING_ROOM_TTL_MS,
     createdAtMs: nowMs,
     updatedAtMs: nowMs,
   };
@@ -316,6 +331,8 @@ export function joinLocalTableInMap(
     pot: stake * 2,
     turnDeadline: nowMs + existing.turnDurationSec * 1000,
     turnStartedAtMs: nowMs,
+    lastHeartbeatAtMs: nowMs,
+    expiresAtMs: nowMs + ACTIVE_ROOM_TTL_MS,
     updatedAtMs: nowMs,
   };
 
@@ -368,6 +385,8 @@ export function touchLocalTableHeartbeatInMap(
     [tableId]: {
       ...existing,
       hostLastSeenMs: nowMs,
+      lastHeartbeatAtMs: nowMs,
+      expiresAtMs: nowMs + WAITING_ROOM_TTL_MS,
       updatedAtMs: nowMs,
     },
   };
@@ -1040,6 +1059,54 @@ export async function pushWaitingTableHeartbeat(
   const current = readLocalTableMap();
   const nextMap = touchLocalTableHeartbeatInMap(current, tableId);
   writeLocalTableMap(nextMap);
+}
+
+export async function pushActiveTableHeartbeat(
+  transport: LobbyTransportKind,
+  tableId: string,
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<void> {
+  if (transport === 'firebase') {
+    return pushActiveOnlineRoomHeartbeat(tableId, localRoomState);
+  }
+  const current = readLocalTableMap();
+  const existing = current[tableId];
+  if (!existing || (existing.status !== 'playing' && existing.status !== 'round_over')) {
+    return;
+  }
+  const nowMs = Date.now();
+  writeLocalTableMap({
+    ...current,
+    [tableId]: {
+      ...existing,
+      lastHeartbeatAtMs: nowMs,
+      expiresAtMs: nowMs + ACTIVE_ROOM_TTL_MS,
+      updatedAtMs: nowMs,
+    },
+  });
+}
+
+export async function closeOrDeleteFinishedFreeTable(
+  transport: LobbyTransportKind,
+  tableId: string,
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<void> {
+  if (transport === 'firebase') {
+    return closeOrDeleteFinishedFreeOnlineRoom(tableId, localRoomState);
+  }
+  const current = readLocalTableMap();
+  const existing = current[tableId];
+  if (!existing || normalizeStake(existing.stake ?? 0) > 0) return;
+  if (
+    existing.status === 'waiting' ||
+    existing.status === 'match_over' ||
+    existing.status === 'abandoned' ||
+    existing.status === 'cancelled'
+  ) {
+    const next = { ...current };
+    delete next[tableId];
+    writeLocalTableMap(next);
+  }
 }
 
 export async function closeStaleWaitingTable(

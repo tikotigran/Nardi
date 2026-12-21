@@ -1,4 +1,5 @@
 import {
+  Timestamp,
   collection,
   doc,
   getDoc,
@@ -70,6 +71,9 @@ import {
 import { ensureWalletInitialized } from './walletService';
 
 export const HOST_ONLINE_TIMEOUT_MS = 90_000;
+export const WAITING_ROOM_TTL_MS = 2 * 60 * 1000;
+export const ACTIVE_ROOM_TTL_MS = 30 * 60 * 1000;
+export const FINISHED_FREE_ROOM_TTL_MS = 5 * 60 * 1000;
 export const STALE_ROOM_INACTIVITY_MS = 30 * 60 * 1000;
 export const DISCONNECT_WAIT_TIMEOUT_MS = 3 * 60 * 1000;
 export const REMATCH_OFFER_TIMEOUT_MS = 30 * 1000;
@@ -138,6 +142,10 @@ export interface FirestoreRoomDoc {
   payoutWinnerUid?: string | null;
   winReason?: MatchWinReason;
   hostLastSeenMs?: number;
+  lastHeartbeatAt?: unknown;
+  lastHeartbeatAtMs?: number;
+  expiresAt?: unknown;
+  expiresAtMs?: number | null;
   disconnectedAt?: Partial<Record<Player, number | null>>;
   rematchOffer?: RematchOfferState | null;
   lastMoveAt?: unknown;
@@ -171,6 +179,8 @@ export function getRoomLastActivityMs(
   docData: Pick<
     FirestoreRoomDoc,
     | 'hostLastSeenMs'
+    | 'lastHeartbeatAt'
+    | 'lastHeartbeatAtMs'
     | 'lastMoveAt'
     | 'turnStartedAt'
     | 'turnStartedAtMs'
@@ -182,6 +192,8 @@ export function getRoomLastActivityMs(
 ): number {
   const candidates = [
     extractTimestampMs(docData.updatedAt),
+    extractTimestampMs(docData.lastHeartbeatAt),
+    extractTimestampMs(docData.lastHeartbeatAtMs),
     extractTimestampMs(docData.lastMoveAt),
     extractTimestampMs(docData.turnStartedAt),
     extractTimestampMs(docData.turnStartedAtMs),
@@ -194,11 +206,38 @@ export function getRoomLastActivityMs(
   return Math.max(...candidates);
 }
 
+export function isRoomExpired(
+  docData: Pick<
+    FirestoreRoomDoc,
+    'status' | 'expiresAt' | 'expiresAtMs'
+  >,
+  nowMs: number = Date.now()
+): boolean {
+  if (
+    docData.status !== 'waiting' &&
+    docData.status !== 'playing' &&
+    docData.status !== 'round_over'
+  ) {
+    return false;
+  }
+  const expiresMs =
+    extractTimestampMs(docData.expiresAt) ??
+    extractTimestampMs(docData.expiresAtMs);
+  if (expiresMs === null || expiresMs <= 0) {
+    return false;
+  }
+  return nowMs >= expiresMs;
+}
+
 export function isRoomStale(
   docData: Pick<
     FirestoreRoomDoc,
     | 'status'
     | 'hostLastSeenMs'
+    | 'lastHeartbeatAt'
+    | 'lastHeartbeatAtMs'
+    | 'expiresAt'
+    | 'expiresAtMs'
     | 'lastMoveAt'
     | 'turnStartedAt'
     | 'turnStartedAtMs'
@@ -217,6 +256,9 @@ export function isRoomStale(
   ) {
     return false;
   }
+  if (isRoomExpired(docData, nowMs)) {
+    return true;
+  }
   const lastActivityMs = getRoomLastActivityMs(docData);
   if (lastActivityMs <= 0) {
     return false;
@@ -227,13 +269,20 @@ export function isRoomStale(
 export function getRoomHostLastSeenMs(
   docData: Pick<
     FirestoreRoomDoc,
-    'hostLastSeenMs' | 'updatedAt' | 'createdAt' | 'createdAtMs'
+    | 'hostLastSeenMs'
+    | 'lastHeartbeatAt'
+    | 'lastHeartbeatAtMs'
+    | 'updatedAt'
+    | 'createdAt'
+    | 'createdAtMs'
   > & {
     updatedAtMs?: number;
   }
 ): number | null {
   return (
     extractTimestampMs(docData.updatedAt) ??
+    extractTimestampMs(docData.lastHeartbeatAt) ??
+    extractTimestampMs(docData.lastHeartbeatAtMs) ??
     extractTimestampMs(docData.hostLastSeenMs) ??
     extractTimestampMs(docData.updatedAtMs) ??
     extractTimestampMs(docData.createdAt) ??
@@ -246,6 +295,10 @@ export function isRoomHostOnline(
     FirestoreRoomDoc,
     | 'status'
     | 'hostLastSeenMs'
+    | 'lastHeartbeatAt'
+    | 'lastHeartbeatAtMs'
+    | 'expiresAt'
+    | 'expiresAtMs'
     | 'lastMoveAt'
     | 'turnStartedAt'
     | 'turnStartedAtMs'
@@ -636,6 +689,8 @@ export function buildNewOnlineRoomPayload(params: {
     payoutWinnerUid: null,
     winReason: null,
     hostLastSeenMs: Date.now(),
+    lastHeartbeatAtMs: Date.now(),
+    expiresAtMs: Date.now() + WAITING_ROOM_TTL_MS,
   };
 }
 
@@ -677,8 +732,13 @@ export async function createOnlineRoom(params: {
   const stake = docPayload.stake ?? 0;
   const roomPath = `rooms/${docPayload.roomCode}`;
   const roomRef = doc(db, 'rooms', docPayload.roomCode);
+  const nowMs = Date.now();
   const payload = {
     ...docPayload,
+    lastHeartbeatAt: serverTimestamp(),
+    lastHeartbeatAtMs: nowMs,
+    expiresAt: Timestamp.fromMillis(nowMs + WAITING_ROOM_TTL_MS),
+    expiresAtMs: nowMs + WAITING_ROOM_TTL_MS,
     turnStartedAt: null,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -777,7 +837,13 @@ export async function listOpenOnlineRooms(): Promise<FirestoreRoomDoc[]> {
     const nowMs = Date.now();
     return snap.docs
       .map((d) => d.data() as FirestoreRoomDoc)
-      .filter((r) => !isRoomStale(r, nowMs));
+      .filter(
+        (r) =>
+          r.guestUid === null &&
+          !isRoomExpired(r, nowMs) &&
+          !isRoomStale(r, nowMs) &&
+          isRoomHostOnline(r, nowMs)
+      );
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, roomsPath);
   }
@@ -798,10 +864,9 @@ export function subscribeToOpenOnlineRooms(
   return onSnapshot(
     q,
     (snap) => {
-      const nowMs = Date.now();
-      const rows = snap.docs
-        .map((d) => d.data() as FirestoreRoomDoc)
-        .filter((r) => !isRoomStale(r, nowMs));
+      // Deliver all waiting docs so the lobby cleanup effect can delete/refund
+      // stale or expired tables while OnlineLobbyScreen hides them via filterOpenTablesByMode.
+      const rows = snap.docs.map((d) => d.data() as FirestoreRoomDoc);
       onRoomsUpdate(rows);
     },
     (error) => {
@@ -952,6 +1017,10 @@ export async function joinOnlineRoomByCode(params: {
         turnDeadline: deadline,
         turnStartedAt: serverTimestamp(),
         turnStartedAtMs: nowMs,
+        lastHeartbeatAt: serverTimestamp(),
+        lastHeartbeatAtMs: nowMs,
+        expiresAt: Timestamp.fromMillis(nowMs + ACTIVE_ROOM_TTL_MS),
+        expiresAtMs: nowMs + ACTIVE_ROOM_TTL_MS,
         updatedAt: serverTimestamp(),
       };
 
@@ -1060,11 +1129,40 @@ export interface OnlineMovePushResult {
   serverStatus?: FirestoreRoomDoc['status'] | null;
 }
 
+function summarizeWalletForDiag(
+  w: Record<string, unknown>,
+  expectedUid: string
+): Record<string, unknown> {
+  return {
+    keys: Object.keys(w).sort(),
+    uidOk: w.uid === expectedUid,
+    balance: w.balance ?? null,
+    balanceIsInt: typeof w.balance === 'number' && Number.isInteger(w.balance),
+    frozen: w.frozen ?? null,
+    frozenIsInt: typeof w.frozen === 'number' && Number.isInteger(w.frozen),
+    lastAction: w.lastAction ?? null,
+    lastRoomCode: w.lastRoomCode ?? null,
+    createdAtType:
+      w.createdAt === undefined
+        ? 'absent'
+        : w.createdAt === null
+        ? 'null'
+        : typeof w.createdAt,
+    shopCoinsBalanceType:
+      w.shopCoinsBalance === undefined
+        ? 'absent'
+        : w.shopCoinsBalance === null
+        ? 'null'
+        : typeof w.shopCoinsBalance,
+  };
+}
+
 async function logRoomPermissionDiagnostics(
   roomCode: string,
   operation: string,
   payloadKeys: string[],
-  error: unknown
+  error: unknown,
+  extraMeta?: Record<string, unknown>
 ): Promise<string> {
   const authUid = auth.currentUser?.uid ?? null;
   const actorId = resolveCurrentCanonicalActorId(auth.currentUser);
@@ -1080,6 +1178,7 @@ async function logRoomPermissionDiagnostics(
     actorId,
     email: auth.currentUser?.email ?? null,
     payloadKeys,
+    ...(extraMeta ? { settlementMeta: extraMeta } : {}),
   };
   if (code.includes('permission-denied')) {
     try {
@@ -1090,12 +1189,43 @@ async function logRoomPermissionDiagnostics(
         const d = snap.data() as Record<string, unknown>;
         const hostUid = typeof d.hostUid === 'string' ? d.hostUid : null;
         const guestUid = typeof d.guestUid === 'string' ? d.guestUid : null;
+        const hostSide = d.hostSide === 'black' ? 'black' : 'white';
+        const guestSide = hostSide === 'white' ? 'black' : 'white';
+        const players =
+          d.players && typeof d.players === 'object'
+            ? (d.players as Record<string, unknown>)
+            : null;
+        const hostPlayer =
+          players?.[hostSide] && typeof players[hostSide] === 'object'
+            ? (players[hostSide] as Record<string, unknown>)
+            : null;
+        const guestPlayer =
+          players?.[guestSide] && typeof players[guestSide] === 'object'
+            ? (players[guestSide] as Record<string, unknown>)
+            : null;
         diag.docExists = true;
         diag.status = d.status ?? null;
+        diag.mode = d.mode ?? null;
+        diag.hostSideRaw = d.hostSide ?? null;
+        diag.roomIdPresent = typeof d.roomId === 'string' && d.roomId.length > 0;
+        diag.roomCodeMatches = d.roomCode === roomCode;
         diag.stake = d.stake ?? null;
+        diag.stakeIsInt = typeof d.stake === 'number' && Number.isInteger(d.stake);
         diag.pot = d.pot ?? null;
+        diag.potIsInt = typeof d.pot === 'number' && Number.isInteger(d.pot);
+        diag.rakePercent = d.rakePercent ?? null;
+        diag.rakePercentIsInt =
+          typeof d.rakePercent === 'number' && Number.isInteger(d.rakePercent);
+        diag.payoutSettled = d.payoutSettled ?? null;
+        diag.winReason = d.winReason ?? null;
         diag.isPublic = d.isPublic ?? null;
         diag.closedByAdmin = d.closedByAdmin ?? false;
+        diag.hostNameType = typeof hostPlayer?.name;
+        diag.hostNameLen =
+          typeof hostPlayer?.name === 'string' ? hostPlayer.name.length : null;
+        diag.guestNameType = typeof guestPlayer?.name;
+        diag.guestNameLen =
+          typeof guestPlayer?.name === 'string' ? guestPlayer.name.length : null;
         diag.disconnectedAtType =
           d.disconnectedAt === undefined
             ? 'absent'
@@ -1104,10 +1234,76 @@ async function logRoomPermissionDiagnostics(
             : Array.isArray(d.disconnectedAt)
             ? 'array'
             : typeof d.disconnectedAt;
+        diag.rematchOfferType =
+          d.rematchOffer === undefined
+            ? 'absent'
+            : d.rematchOffer === null
+            ? 'null'
+            : typeof d.rematchOffer;
         diag.hostUid = hostUid;
         diag.guestUid = guestUid;
         diag.matchesHost = Boolean(actorId && hostUid === actorId);
         diag.matchesGuest = Boolean(actorId && guestUid === actorId);
+
+        if (actorId && (actorId === hostUid || actorId === guestUid)) {
+          try {
+            const myWalletSnap = await getDoc(doc(db, 'wallets', actorId));
+            diag.myWallet = myWalletSnap.exists()
+              ? summarizeWalletForDiag(
+                  myWalletSnap.data() as Record<string, unknown>,
+                  actorId
+                )
+              : 'missing';
+          } catch (wErr) {
+            diag.myWalletProbeError =
+              wErr instanceof Error ? wErr.message : String(wErr);
+          }
+        }
+        const stakeNum = typeof d.stake === 'number' ? d.stake : 0;
+        if (stakeNum > 0 && operation !== 'pushOnlineMove') {
+          for (const [label, path] of [
+            ['platformLedger', `platformLedger/${roomCode}`],
+            ...(hostUid
+              ? [
+                  ['hostWinTx', `wallets/${hostUid}/transactions/${roomCode}_win`],
+                  ['hostLossTx', `wallets/${hostUid}/transactions/${roomCode}_loss`],
+                ]
+              : []),
+            ...(guestUid
+              ? [
+                  ['guestWinTx', `wallets/${guestUid}/transactions/${roomCode}_win`],
+                  ['guestLossTx', `wallets/${guestUid}/transactions/${roomCode}_loss`],
+                ]
+              : []),
+          ] as [string, string][]) {
+            try {
+              const s = await getDoc(doc(db, path));
+              diag[`${label}Exists`] = s.exists();
+            } catch {
+              diag[`${label}Exists`] = 'unreadable';
+            }
+          }
+          if (hostUid && hostUid !== actorId) {
+            try {
+              const ws = await getDoc(doc(db, 'wallets', hostUid));
+              diag.hostWallet = ws.exists()
+                ? summarizeWalletForDiag(ws.data() as Record<string, unknown>, hostUid)
+                : 'missing';
+            } catch {
+              diag.hostWallet = 'unreadable';
+            }
+          }
+          if (guestUid && guestUid !== actorId) {
+            try {
+              const ws = await getDoc(doc(db, 'wallets', guestUid));
+              diag.guestWallet = ws.exists()
+                ? summarizeWalletForDiag(ws.data() as Record<string, unknown>, guestUid)
+                : 'missing';
+            } catch {
+              diag.guestWallet = 'unreadable';
+            }
+          }
+        }
       }
     } catch (probeErr) {
       diag.probeError =
@@ -1132,10 +1328,15 @@ export async function pushOnlineMove(
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
+  const moveNowMs = Date.now();
   const payload: Record<string, unknown> = {
     boardState: sanitizeBoardStateForFirestore(boardState),
     turnDeadline: turnDeadline === null ? null : Math.round(turnDeadline),
     lastMoveAt: serverTimestamp(),
+    lastHeartbeatAt: serverTimestamp(),
+    lastHeartbeatAtMs: moveNowMs,
+    expiresAt: Timestamp.fromMillis(moveNowMs + ACTIVE_ROOM_TTL_MS),
+    expiresAtMs: moveNowMs + ACTIVE_ROOM_TTL_MS,
     updatedAt: serverTimestamp(),
   };
 
@@ -1293,6 +1494,12 @@ export async function resetOnlineOpeningTie(
   }
 }
 
+function sanitizeLedgerName(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed.slice(0, 32) : fallback;
+}
+
 function applySettlementWritesInTx(params: {
   tx: Parameters<Parameters<typeof runTransaction>[1]>[0];
   cleanCode: string;
@@ -1305,6 +1512,7 @@ function applySettlementWritesInTx(params: {
   pot: number;
   rakePercent: number;
   myUid: string | null;
+  myWallet?: WalletDoc | null;
   myWalletBalanceAfterWin: number | null;
   myWalletBalanceAfterLoss: number | null;
 }): void {
@@ -1315,15 +1523,17 @@ function applySettlementWritesInTx(params: {
     roomPayload,
     winnerUid,
     loserUid,
-    stake,
-    pot,
-    rakePercent,
     myUid,
+    myWallet,
     myWalletBalanceAfterWin,
     myWalletBalanceAfterLoss,
   } = params;
 
-  const effectiveRakePercent = PLATFORM_FEE_ENABLED ? rakePercent : 0;
+  const stake = Math.round(params.stake);
+  const pot = Math.round(params.pot);
+  const effectiveRakePercent = PLATFORM_FEE_ENABLED
+    ? Math.round(params.rakePercent)
+    : 0;
   const { rake, winAmount } = calculateMatchSettlement(pot, effectiveRakePercent);
 
   tx.update(roomRef, {
@@ -1343,8 +1553,14 @@ function applySettlementWritesInTx(params: {
   const lossTxId = `${cleanCode}_loss`;
 
   tx.update(winnerWalletRef, {
-    balance: increment(winAmount),
-    frozen: increment(-stake),
+    balance:
+      myUid === winnerUid && myWallet
+        ? Math.round(myWallet.balance) + winAmount
+        : increment(winAmount),
+    frozen:
+      myUid === winnerUid && myWallet
+        ? Math.round(myWallet.frozen) - stake
+        : increment(-stake),
     lastRoomCode: cleanCode,
     lastTxId: winTxId,
     lastAction: 'settle_win',
@@ -1393,7 +1609,10 @@ function applySettlementWritesInTx(params: {
   }
 
   tx.update(loserWalletRef, {
-    frozen: increment(-stake),
+    frozen:
+      myUid === loserUid && myWallet
+        ? Math.round(myWallet.frozen) - stake
+        : increment(-stake),
     lastRoomCode: cleanCode,
     lastTxId: lossTxId,
     lastAction: 'settle_loss',
@@ -1421,8 +1640,8 @@ function applySettlementWritesInTx(params: {
   const existingDoc = params.existing;
   const hostSide: Player = existingDoc.hostSide === 'black' ? 'black' : 'white';
   const guestSide = getOppositeSide(hostSide);
-  const hostName = (existingDoc.players?.[hostSide]?.name || 'Игрок 1').slice(0, 32);
-  const guestName = (existingDoc.players?.[guestSide]?.name || 'Игрок 2').slice(0, 32);
+  const hostName = sanitizeLedgerName(existingDoc.players?.[hostSide]?.name, 'Игрок 1');
+  const guestName = sanitizeLedgerName(existingDoc.players?.[guestSide]?.name, 'Игрок 2');
   const winnerName = winnerUid === existingDoc.hostUid ? hostName : guestName;
   const rawReason = roomPayload.winReason;
   const winReason =
@@ -1433,7 +1652,7 @@ function applySettlementWritesInTx(params: {
   tx.set(doc(db, 'platformLedger', cleanCode), {
     entryId: cleanCode,
     roomCode: cleanCode,
-    mode: existingDoc.mode,
+    mode: existingDoc.mode === 'long' ? 'long' : 'short',
     stake,
     pot,
     rakePercent: effectiveRakePercent,
@@ -1474,9 +1693,6 @@ export async function pushOnlineRoundResolution(
       : null,
     nextRoundStarter: room.nextRoundStarter ?? null,
     winReason: room.winReason ?? null,
-    ...(room.rematchOffer !== undefined
-      ? { rematchOffer: room.rematchOffer ? { ...room.rematchOffer } : null }
-      : {}),
     updatedAt: serverTimestamp(),
   };
 
@@ -1487,7 +1703,19 @@ export async function pushOnlineRoundResolution(
     };
   }
 
-  logRoomWrite('updateDoc', roomPath, basePayload, {
+  const requestedRematchOffer =
+    room.rematchOffer !== undefined
+      ? room.rematchOffer
+        ? { ...room.rematchOffer }
+        : null
+      : undefined;
+
+  logRoomWrite('updateDoc', roomPath, {
+    ...basePayload,
+    ...(requestedRematchOffer !== undefined
+      ? { rematchOffer: requestedRematchOffer }
+      : {}),
+  }, {
     hostUid: room.hostUid,
     guestUid: room.guestUid,
     status: room.status,
@@ -1495,6 +1723,9 @@ export async function pushOnlineRoundResolution(
 
   const myUid = resolveCurrentCanonicalActorId(auth.currentUser);
   const myWalletRef = myUid ? doc(db, 'wallets', myUid) : null;
+  let lastPayload: Record<string, unknown> = basePayload;
+  let settlementMeta: Record<string, unknown> | undefined;
+  let validationError: Error | null = null;
 
   try {
     await runTransaction(db, async (tx) => {
@@ -1506,10 +1737,26 @@ export async function pushOnlineRoundResolution(
       }
       if (existing.payoutSettled) return;
 
+      const roomPayload: Record<string, unknown> = {
+        ...basePayload,
+        ...(requestedRematchOffer !== undefined &&
+        (requestedRematchOffer !== null || existing.rematchOffer != null)
+          ? { rematchOffer: requestedRematchOffer }
+          : {}),
+      };
+      lastPayload = roomPayload;
+
       const stake = normalizeStake(existing.stake ?? 0);
-      if (room.status !== 'match_over' || stake <= 0 || !existing.guestUid) {
-        tx.update(roomRef, basePayload);
+      if (room.status !== 'match_over' || stake <= 0) {
+        tx.update(roomRef, roomPayload);
         return;
+      }
+
+      if (!existing.guestUid) {
+        validationError = new Error(
+          'Невозможно завершить платный стол без второго игрока. Используйте отмену стола.'
+        );
+        throw validationError;
       }
 
       const myWalletSnap = myWalletRef ? await tx.get(myWalletRef) : null;
@@ -1517,38 +1764,89 @@ export async function pushOnlineRoundResolution(
         ? (myWalletSnap.data() as WalletDoc)
         : null;
 
+      const hostSide: Player = existing.hostSide === 'black' ? 'black' : 'white';
       const winnerSide: Player =
         room.scores.white >= room.scores.black ? 'white' : 'black';
       const winnerUid =
-        winnerSide === existing.hostSide ? existing.hostUid : existing.guestUid;
+        winnerSide === hostSide ? existing.hostUid : existing.guestUid;
       const loserUid =
         winnerUid === existing.hostUid ? existing.guestUid : existing.hostUid;
+
+      if (!winnerUid || !loserUid || winnerUid === loserUid) {
+        validationError = new Error(
+          'Некорректные участники комнаты для расчёта ставки.'
+        );
+        throw validationError;
+      }
+
       const pot = existing.pot ?? stake * 2;
+      if (pot !== stake * 2) {
+        validationError = new Error(
+          `Несовпадение банка стола (${pot} вместо ${stake * 2}). Закройте стол через админ-панель.`
+        );
+        throw validationError;
+      }
+
+      if (
+        myWallet &&
+        (myUid === winnerUid || myUid === loserUid) &&
+        myWallet.frozen < stake
+      ) {
+        validationError = new Error(
+          `Недостаточно замороженных средств для расчёта стола (заморожено ${formatCoins(myWallet.frozen)}, ставка ${formatCoins(stake)}). Закройте стол через админ-панель.`
+        );
+        throw validationError;
+      }
+
       const rakePercent = PLATFORM_FEE_ENABLED
         ? existing.rakePercent ?? DEFAULT_RAKE_PERCENT
         : 0;
-      const { winAmount } = calculateMatchSettlement(pot, rakePercent);
+      const { rake, winAmount } = calculateMatchSettlement(pot, rakePercent);
+
+      settlementMeta = {
+        winnerSide,
+        winnerUid,
+        loserUid,
+        stake,
+        pot,
+        rakePercent,
+        rake,
+        winAmount,
+        winReason: roomPayload.winReason ?? null,
+        myUidIsWinner: myUid === winnerUid,
+      };
 
       applySettlementWritesInTx({
         tx,
         cleanCode,
         existing,
         roomRef,
-        roomPayload: basePayload,
+        roomPayload,
         winnerUid,
         loserUid,
         stake,
         pot,
         rakePercent,
         myUid,
+        myWallet,
         myWalletBalanceAfterWin:
-          myWallet && myUid === winnerUid ? myWallet.balance + winAmount : null,
+          myWallet && myUid === winnerUid ? Math.round(myWallet.balance) + winAmount : null,
         myWalletBalanceAfterLoss:
-          myWallet && myUid === loserUid ? myWallet.balance : null,
+          myWallet && myUid === loserUid ? Math.round(myWallet.balance) : null,
       });
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, roomPath, basePayload);
+    if (validationError && error === validationError) {
+      throw validationError;
+    }
+    await logRoomPermissionDiagnostics(
+      cleanCode,
+      'pushOnlineRoundResolution',
+      Object.keys(lastPayload),
+      error,
+      settlementMeta
+    );
+    handleFirestoreError(error, OperationType.UPDATE, roomPath, lastPayload);
   }
 }
 
@@ -1561,6 +1859,9 @@ export async function claimOnlineTimeoutVictory(
   const roomRef = doc(db, 'rooms', cleanCode);
   const myUid = resolveCurrentCanonicalActorId(auth.currentUser);
   const myWalletRef = myUid ? doc(db, 'wallets', myUid) : null;
+  let lastPayloadKeys: string[] = [];
+  let settlementMeta: Record<string, unknown> | undefined;
+  let validationError: Error | null = null;
 
   try {
     return await runTransaction(db, async (tx) => {
@@ -1608,9 +1909,10 @@ export async function claimOnlineTimeoutVictory(
         winReason: 'timeout' as const,
         updatedAt: serverTimestamp(),
       };
+      lastPayloadKeys = Object.keys(payload);
 
       const stake = normalizeStake(existing.stake ?? 0);
-      if (stake <= 0 || !existing.guestUid) {
+      if (stake <= 0) {
         tx.update(roomRef, payload);
         return {
           ...existing,
@@ -1619,16 +1921,53 @@ export async function claimOnlineTimeoutVictory(
         };
       }
 
+      if (!existing.guestUid) {
+        validationError = new Error(
+          'Невозможно завершить платный стол без второго игрока.'
+        );
+        throw validationError;
+      }
+
+      const hostSide: Player = existing.hostSide === 'black' ? 'black' : 'white';
       const winnerSide: Player = losingSide === 'white' ? 'black' : 'white';
       const winnerUid =
-        winnerSide === existing.hostSide ? existing.hostUid : existing.guestUid;
+        winnerSide === hostSide ? existing.hostUid : existing.guestUid;
       const loserUid =
         winnerUid === existing.hostUid ? existing.guestUid : existing.hostUid;
       const pot = existing.pot ?? stake * 2;
+      if (pot !== stake * 2) {
+        validationError = new Error(
+          `Несовпадение банка стола (${pot} вместо ${stake * 2}). Закройте стол через админ-панель.`
+        );
+        throw validationError;
+      }
+      if (
+        myWallet &&
+        (myUid === winnerUid || myUid === loserUid) &&
+        myWallet.frozen < stake
+      ) {
+        validationError = new Error(
+          `Недостаточно замороженных средств для расчёта стола (заморожено ${formatCoins(myWallet.frozen)}, ставка ${formatCoins(stake)}). Закройте стол через админ-панель.`
+        );
+        throw validationError;
+      }
       const rakePercent = PLATFORM_FEE_ENABLED
         ? existing.rakePercent ?? DEFAULT_RAKE_PERCENT
         : 0;
       const { rake, winAmount } = calculateMatchSettlement(pot, rakePercent);
+
+      settlementMeta = {
+        winnerSide,
+        winnerUid,
+        loserUid,
+        stake,
+        pot,
+        rakePercent,
+        rake,
+        winAmount,
+        winReason: 'timeout',
+        myUidIsWinner: myUid === winnerUid,
+      };
 
       applySettlementWritesInTx({
         tx,
@@ -1642,10 +1981,11 @@ export async function claimOnlineTimeoutVictory(
         pot,
         rakePercent,
         myUid,
+        myWallet,
         myWalletBalanceAfterWin:
-          myWallet && myUid === winnerUid ? myWallet.balance + winAmount : null,
+          myWallet && myUid === winnerUid ? Math.round(myWallet.balance) + winAmount : null,
         myWalletBalanceAfterLoss:
-          myWallet && myUid === loserUid ? myWallet.balance : null,
+          myWallet && myUid === loserUid ? Math.round(myWallet.balance) : null,
       });
 
       return {
@@ -1659,6 +1999,16 @@ export async function claimOnlineTimeoutVictory(
       };
     });
   } catch (error) {
+    if (validationError && error === validationError) {
+      throw validationError;
+    }
+    await logRoomPermissionDiagnostics(
+      cleanCode,
+      'claimOnlineTimeoutVictory',
+      lastPayloadKeys,
+      error,
+      settlementMeta
+    );
     handleFirestoreError(error, OperationType.UPDATE, roomPath);
   }
 }
@@ -1803,9 +2153,12 @@ export async function abandonOnlineRoom(
 ): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
+  const nowMs = Date.now();
   const payload = {
     status: 'abandoned' as const,
     turnDeadline: null,
+    expiresAt: Timestamp.fromMillis(nowMs + FINISHED_FREE_ROOM_TTL_MS),
+    expiresAtMs: nowMs + FINISHED_FREE_ROOM_TTL_MS,
     updatedAt: serverTimestamp(),
   };
 
@@ -1824,8 +2177,13 @@ export async function pushWaitingHostHeartbeat(
 ): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
+  const nowMs = Date.now();
   const payload = {
-    hostLastSeenMs: Date.now(),
+    hostLastSeenMs: nowMs,
+    lastHeartbeatAt: serverTimestamp(),
+    lastHeartbeatAtMs: nowMs,
+    expiresAt: Timestamp.fromMillis(nowMs + WAITING_ROOM_TTL_MS),
+    expiresAtMs: nowMs + WAITING_ROOM_TTL_MS,
     updatedAt: serverTimestamp(),
   };
 
@@ -1835,6 +2193,106 @@ export async function pushWaitingHostHeartbeat(
     await updateDoc(doc(db, 'rooms', cleanCode), payload);
   } catch (error) {
     logFirestoreError(error, OperationType.UPDATE, roomPath, payload);
+  }
+}
+
+export async function pushActiveOnlineRoomHeartbeat(
+  roomCode: string,
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<void> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  if (!isValidRoomCodeFormat(cleanCode)) return;
+  const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+  const nowMs = Date.now();
+  const payload = {
+    lastHeartbeatAt: serverTimestamp(),
+    lastHeartbeatAtMs: nowMs,
+    expiresAt: Timestamp.fromMillis(nowMs + ACTIVE_ROOM_TTL_MS),
+    expiresAtMs: nowMs + ACTIVE_ROOM_TTL_MS,
+    updatedAt: serverTimestamp(),
+  };
+
+  logRoomWrite('updateDoc', roomPath, payload, localRoomState);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (existing.status !== 'playing' && existing.status !== 'round_over') {
+        return;
+      }
+      tx.update(roomRef, payload);
+    });
+  } catch (error) {
+    logFirestoreError(error, OperationType.UPDATE, roomPath, payload);
+  }
+}
+
+export async function closeOrDeleteFinishedFreeOnlineRoom(
+  roomCode: string,
+  localRoomState?: LocalRoomStateSnapshot
+): Promise<void> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  if (!isValidRoomCodeFormat(cleanCode)) return;
+  const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+  const myUid = resolveCurrentCanonicalActorId(auth.currentUser);
+  const nowMs = Date.now();
+
+  logRoomWrite('deleteDoc', roomPath, { reason: 'finished_free_cleanup' }, localRoomState);
+
+  try {
+    let shouldDelete = false;
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (normalizeStake(existing.stake ?? 0) > 0) {
+        return;
+      }
+      if (existing.status === 'waiting') {
+        shouldDelete = true;
+        return;
+      }
+      if (
+        existing.status !== 'match_over' &&
+        existing.status !== 'abandoned' &&
+        existing.status !== 'cancelled'
+      ) {
+        return;
+      }
+      if (existing.hostUid === myUid) {
+        if (existing.status === 'match_over') {
+          tx.update(roomRef, {
+            status: 'abandoned' as const,
+            turnDeadline: null,
+            rematchOffer: null,
+            expiresAt: Timestamp.fromMillis(nowMs),
+            expiresAtMs: nowMs,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        shouldDelete = true;
+      } else if (existing.status === 'match_over') {
+        tx.update(roomRef, {
+          status: 'abandoned' as const,
+          turnDeadline: null,
+          rematchOffer: null,
+          expiresAt: Timestamp.fromMillis(nowMs + FINISHED_FREE_ROOM_TTL_MS),
+          expiresAtMs: nowMs + FINISHED_FREE_ROOM_TTL_MS,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+
+    if (shouldDelete) {
+      const { deleteDoc } = await import('firebase/firestore');
+      await deleteDoc(roomRef).catch(() => {});
+    }
+  } catch (error) {
+    logFirestoreError(error, OperationType.DELETE, roomPath);
   }
 }
 
@@ -2033,6 +2491,8 @@ export function buildReopenedWaitingRoomPatch(
     disconnectedAt: { white: null, black: null },
     rematchOffer: null,
     hostLastSeenMs: nowMs,
+    lastHeartbeatAtMs: nowMs,
+    expiresAtMs: nowMs + WAITING_ROOM_TTL_MS,
   };
 }
 
@@ -2106,6 +2566,10 @@ export async function voteOnlineRematch(
           winReason: null,
           disconnectedAt: { white: null, black: null },
           rematchOffer: null,
+          lastHeartbeatAt: serverTimestamp(),
+          lastHeartbeatAtMs: nowMs,
+          expiresAt: Timestamp.fromMillis(nowMs + ACTIVE_ROOM_TTL_MS),
+          expiresAtMs: nowMs + ACTIVE_ROOM_TTL_MS,
           updatedAt: serverTimestamp(),
         };
         tx.update(roomRef, patch);
@@ -2227,6 +2691,8 @@ export async function reopenFreeOnlineRoomToWaiting(
       const patch = buildReopenedWaitingRoomPatch(existing, nowMs);
       tx.update(roomRef, {
         ...patch,
+        lastHeartbeatAt: serverTimestamp(),
+        expiresAt: Timestamp.fromMillis(nowMs + WAITING_ROOM_TTL_MS),
         turnStartedAt: null,
         updatedAt: serverTimestamp(),
       });

@@ -88,12 +88,15 @@ test('isRoomReconnectable rejects waiting, finished, abandoned, non-participant,
   const finished = makeActiveOnlineRoom({ status: 'match_over' });
   const abandoned = makeActiveOnlineRoom({ status: 'abandoned' });
   const missingGuest = makeActiveOnlineRoom({ status: 'playing', guestUid: null });
+  const staleTs = now - 31 * 60 * 1000;
   const stale = makeActiveOnlineRoom({
     status: 'playing',
-    lastMoveAt: now - 31 * 60 * 1000,
-    updatedAt: now - 31 * 60 * 1000,
-    hostLastSeenMs: now - 31 * 60 * 1000,
-    createdAtMs: now - 31 * 60 * 1000,
+    lastMoveAt: staleTs,
+    updatedAt: staleTs,
+    hostLastSeenMs: staleTs,
+    lastHeartbeatAtMs: staleTs,
+    expiresAtMs: undefined,
+    createdAtMs: staleTs,
   });
   const base = makeActiveOnlineRoom({ status: 'playing', lastMoveAt: now });
   const vsBot = makeActiveOnlineRoom({
@@ -123,6 +126,8 @@ test('pickMostRecentActiveRoom chooses the most recently active valid room', () 
     lastMoveAt: olderTs,
     updatedAt: olderTs,
     hostLastSeenMs: olderTs,
+    lastHeartbeatAtMs: olderTs,
+    expiresAtMs: undefined,
     createdAtMs: olderTs,
   });
   const newer = makeActiveOnlineRoom({
@@ -130,6 +135,8 @@ test('pickMostRecentActiveRoom chooses the most recently active valid room', () 
     lastMoveAt: newerTs,
     updatedAt: newerTs,
     hostLastSeenMs: newerTs,
+    lastHeartbeatAtMs: newerTs,
+    expiresAtMs: undefined,
     createdAtMs: newerTs,
   });
   const done = makeActiveOnlineRoom({

@@ -117,6 +117,7 @@ import {
   cancelWaitingTable,
   claimTimeoutVictory,
   clearPlayerDisconnected,
+  closeOrDeleteFinishedFreeTable,
   closeStaleWaitingTable,
   createLobbyTable,
   findActiveTableForUser,
@@ -127,6 +128,7 @@ import {
   listOpenTables,
   markPlayerDisconnected,
   markTableRematchTimeout,
+  pushActiveTableHeartbeat,
   pushTableMove,
   pushTableNextRoundOrRematch,
   pushTableRoundResolution,
@@ -152,6 +154,7 @@ import {
   DISCONNECT_WAIT_TIMEOUT_MS,
   REMATCH_OFFER_TIMEOUT_MS,
   firestoreDocToRoomState,
+  isRoomExpired,
   isRoomHostOnline,
   normalizeRoomCode,
 } from './services/onlineRoomService';
@@ -1256,14 +1259,14 @@ export default function App() {
     };
   }, [screen, lobbyTransport]);
 
-  // Auto-close stale waiting tables whose creator went offline
+  // Auto-close stale/expired waiting tables whose creator went offline
   useEffect(() => {
     if (screen !== 'lobby' || lobbyTables.length === 0) return;
     for (const table of lobbyTables) {
       if (
         table.status === 'waiting' &&
         table.guestUid === null &&
-        !isRoomHostOnline(table, nowMs) &&
+        (!isRoomHostOnline(table, nowMs) || isRoomExpired(table, nowMs)) &&
         !closedStaleTablesRef.current.has(table.roomCode)
       ) {
         closedStaleTablesRef.current.add(table.roomCode);
@@ -1341,6 +1344,43 @@ export default function App() {
     room.status,
     screen,
   ]);
+
+  // Keep active online matches alive with a lightweight TTL heartbeat
+  useEffect(() => {
+    const isActiveOnlineMatch =
+      screen === 'playing' &&
+      room.opponent === 'online' &&
+      (room.status === 'playing' || room.status === 'round_over') &&
+      Boolean(room.roomCode) &&
+      Boolean(room.guestUid);
+
+    if (!isActiveOnlineMatch || !room.roomCode) return;
+
+    const code = room.roomCode;
+    const roomSnapshot = {
+      hostUid: room.hostUid,
+      guestUid: room.guestUid,
+      status: room.status,
+    };
+    const sendActiveHeartbeat = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+      }
+      if (document.visibilityState !== 'visible') {
+        return;
+      }
+      void pushActiveTableHeartbeat(
+        transportRef.current,
+        code,
+        roomSnapshot
+      ).catch(() => {});
+    };
+
+    const intervalId = window.setInterval(sendActiveHeartbeat, 60_000);
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [room.guestUid, room.hostUid, room.opponent, room.roomCode, room.status, screen]);
 
   const updateLocalActiveMatchId = useCallback(
     (nextRoomCode: string | null) => {
@@ -1912,12 +1952,17 @@ export default function App() {
   ]);
 
   const finishMatchAndReopenOrRedirect = useCallback(
-    async (finishedRoom: RoomState, guestNotice: string) => {
+    async (
+      finishedRoom: RoomState,
+      guestNotice: string,
+      options?: { stayWaiting?: boolean }
+    ) => {
       const code = finishedRoom.roomCode;
       const isHost = Boolean(
         finishedRoom.hostUid && finishedRoom.hostUid === currentActorId
       );
       const stake = finishedRoom.stake ?? 0;
+      const stayWaiting = options?.stayWaiting ?? false;
 
       persistActiveMatchId(null);
       if (
@@ -1927,7 +1972,14 @@ export default function App() {
         window.history.replaceState(null, '', window.location.pathname);
       }
 
-      if (!isHost || !code) {
+      if (!stayWaiting || !isHost || !code) {
+        if (code && stake === 0) {
+          void closeOrDeleteFinishedFreeTable(transportRef.current, code, {
+            hostUid: finishedRoom.hostUid,
+            guestUid: finishedRoom.guestUid,
+            status: finishedRoom.status,
+          }).catch(() => {});
+        }
         detachOnlineRoom();
         setMatchRatingFeedback(null);
         setOnlineError(guestNotice);
@@ -2006,7 +2058,8 @@ export default function App() {
   );
 
   // When a match finishes by timeout (disconnect grace period or turn timer),
-  // skip "Play again?" completely: guest returns to lobby, host stays at waiting table.
+  // close unused free rooms, clear activeMatchId, and return cleanly to lobby
+  // so no zombie waiting table is created automatically.
   useEffect(() => {
     if (
       screen !== 'playing' ||
@@ -2026,7 +2079,8 @@ export default function App() {
         timeoutRedirectedKeyRef.current = key;
         void finishMatchAndReopenOrRedirect(
           roomRef.current,
-          'Матч завершён по истечении таймера. Вы возвращены в лобби.'
+          'Матч завершён по истечении таймера. Вы возвращены в лобби.',
+          { stayWaiting: false }
         );
       }, 3500);
       return () => window.clearTimeout(safetyTimer);
@@ -2037,7 +2091,8 @@ export default function App() {
       timeoutRedirectedKeyRef.current = key;
       void finishMatchAndReopenOrRedirect(
         roomRef.current,
-        'Матч завершён по истечении таймера. Вы возвращены в лобби.'
+        'Матч завершён по истечении таймера. Вы возвращены в лобби.',
+        { stayWaiting: false }
       );
     }, 900);
     return () => window.clearTimeout(timer);
@@ -2090,7 +2145,8 @@ export default function App() {
         roomRef.current,
         outcome === 'declined'
           ? 'Реванш отклонён. Вы возвращены в лобби.'
-          : 'Время ожидания ответа истекло. Вы возвращены в лобби.'
+          : 'Время ожидания ответа истекло. Вы возвращены в лобби.',
+        { stayWaiting: false }
       );
       return;
     }
@@ -2651,7 +2707,17 @@ export default function App() {
           currentRoom.roomCode,
           roomSnapshot
         ).catch(() => {});
+      } else if (
+        currentRoom.status === 'match_over' &&
+        (currentRoom.stake ?? 0) === 0
+      ) {
+        await closeOrDeleteFinishedFreeTable(
+          transportRef.current,
+          currentRoom.roomCode,
+          roomSnapshot
+        ).catch(() => {});
       }
+      persistActiveMatchId(null);
     }
     detachOnlineRoom();
     if (isTelegramMiniApp()) {
@@ -3510,6 +3576,7 @@ export default function App() {
           currentRoom.roomCode,
           roomSnapshot
         ).catch(() => {});
+        persistActiveMatchId(null);
       } else if (
         (currentRoom.status === 'playing' || currentRoom.status === 'round_over') &&
         Boolean(currentRoom.guestUid)
@@ -3535,7 +3602,18 @@ export default function App() {
           currentRoom.roomCode,
           roomSnapshot
         ).catch(() => {});
-      } else if (profileRef.current.activeMatchId === currentRoom.roomCode) {
+        persistActiveMatchId(null);
+      } else {
+        if (
+          currentRoom.status === 'match_over' &&
+          (currentRoom.stake ?? 0) === 0
+        ) {
+          void closeOrDeleteFinishedFreeTable(
+            transportRef.current,
+            currentRoom.roomCode,
+            roomSnapshot
+          ).catch(() => {});
+        }
         persistActiveMatchId(null);
       }
     }
@@ -3725,7 +3803,9 @@ export default function App() {
       setReconnectCandidate(null);
     } catch (err) {
       setReconnectError(
-        err instanceof Error
+        isPermissionDeniedError(err)
+          ? 'Недостаточно прав Firestore для завершения матча (permission-denied). Проверьте опубликованные firestore.rules или закройте/верните комнату через Админ-панель.'
+          : err instanceof Error
           ? err.message
           : 'Не удалось завершить матч. Проверьте соединение и попробуйте снова.'
       );
@@ -3829,6 +3909,17 @@ export default function App() {
         forfeited
       ).catch((err) => {
         console.error('Failed to push surrender:', err);
+        if (roomRef.current === forfeited) {
+          roomRef.current = currentRoom;
+          setRoom(currentRoom);
+        }
+        setOnlineError(
+          isPermissionDeniedError(err)
+            ? 'Недостаточно прав Firestore для завершения матча (permission-denied). Проверьте опубликованные firestore.rules или закройте/верните комнату через Админ-панель.'
+            : err instanceof Error
+            ? err.message
+            : 'Не удалось отправить сдачу. Проверьте соединение и попробуйте снова.'
+        );
       });
       return;
     }
@@ -3836,7 +3927,7 @@ export default function App() {
     const nextRoom = surrenderCurrentRound(currentRoom, surrenderingSide);
     roomRef.current = nextRoom;
     setRoom(nextRoom);
-  }, [clearScheduledTimers, resetDiceRollVisuals, screen]);
+  }, [clearScheduledTimers, resetDiceRollVisuals, screen, setOnlineError]);
 
   const handleRematchVote = useCallback(
     async (vote: 'yes' | 'no') => {

@@ -115,6 +115,7 @@ export function extractAnyTimestampMs(value: unknown, fallbackMs?: number): numb
 export function getAdminRoomLastActivityMs(room: FirestoreRoomDoc): number {
   const candidates = [
     extractAnyTimestampMs(room.updatedAt, room.updatedAtMs),
+    extractAnyTimestampMs(room.lastHeartbeatAt, room.lastHeartbeatAtMs),
     extractAnyTimestampMs(room.lastMoveAt),
     extractAnyTimestampMs(room.turnStartedAt, room.turnStartedAtMs ?? undefined),
     extractAnyTimestampMs(room.hostLastSeenMs),
@@ -135,6 +136,13 @@ export function isAdminRoomStale(
     room.status !== 'round_over'
   ) {
     return false;
+  }
+  const expiresMs = extractAnyTimestampMs(
+    room.expiresAt,
+    room.expiresAtMs ?? undefined
+  );
+  if (expiresMs > 0 && nowMs >= expiresMs) {
+    return true;
   }
   const lastActivityMs = getAdminRoomLastActivityMs(room);
   if (lastActivityMs <= 0) {
