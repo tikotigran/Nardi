@@ -15,8 +15,18 @@ import {
 import { buildThemePreviewBoardState } from '../game/boardTheme';
 import {
   ActiveSkinAssets,
+  BORDER_GROOVE_PRESETS,
+  BoardBorderGrooveConfig,
+  BoardPointSlotsConfig,
   BoardSkinParts,
+  CHECKER_GLOW_PRESETS,
   CheckerSkinParts,
+  DEFAULT_BORDER_GROOVE_COLOR,
+  DEFAULT_BORDER_GROOVE_HEIGHT_PX,
+  DEFAULT_CHECKER_GLOW_COLOR,
+  DEFAULT_CHECKER_GLOW_INTENSITY,
+  DEFAULT_POINT_SLOTS_COLOR,
+  DEFAULT_POINT_SLOTS_HEIGHT,
   DICE_FACE_KEYS,
   DiceFaceKey,
   DiceFacesMap,
@@ -24,8 +34,10 @@ import {
   MAX_BAR_OFFSET_PX,
   MAX_BAR_WIDTH_PX,
   MAX_BOARD_PART_DATA_URL_LEN,
+  MAX_BORDER_GROOVE_HEIGHT_PX,
   MAX_CHECKER_PART_DATA_URL_LEN,
   MAX_DICE_FACE_DATA_URL_LEN,
+  MAX_POINT_SLOTS_HEIGHT,
   MAX_PREVIEW_FILE_BYTES,
   MAX_SKIN_DESC_LEN,
   MAX_SKIN_NAME_LEN,
@@ -33,6 +45,8 @@ import {
   MAX_TOTAL_SKIN_PARTS_BYTES,
   MIN_BAR_OFFSET_PX,
   MIN_BAR_WIDTH_PX,
+  MIN_BORDER_GROOVE_HEIGHT_PX,
+  MIN_POINT_SLOTS_HEIGHT,
   SkinCatalogItem,
   SkinItemDraft,
   estimateSkinPartsPayloadBytes,
@@ -46,6 +60,8 @@ import {
   CheckerStyle,
   DiceStyle,
   GameState,
+  MoveOption,
+  MoveStep,
   Player,
   SkinCategory,
 } from '../game/types';
@@ -68,8 +84,21 @@ interface AdminSkinEditorProps {
 type PartKind = 'board_half' | 'board_triangles' | 'checker' | 'dice_face';
 
 const NOOP = () => {};
-const EMPTY_STEPS: never[] = [];
-const EMPTY_OPTIONS: never[] = [];
+const EMPTY_STEPS: MoveStep[] = [];
+const EMPTY_OPTIONS: MoveOption[] = [];
+const PREVIEW_HIGHLIGHT_STEPS: MoveStep[] = [
+  { from: 6, to: 3, dieValue: 3, dieSlotIndex: 1, isHit: false },
+  { from: 24, to: 18, dieValue: 6, dieSlotIndex: 0, isHit: false },
+];
+const PREVIEW_HIGHLIGHT_OPTIONS: MoveOption[] = [
+  {
+    from: 6,
+    to: 3,
+    steps: [{ from: 6, to: 3, dieValue: 3, dieSlotIndex: 1, isHit: false }],
+    totalDieValue: 3,
+    hitsCount: 0,
+  },
+];
 
 const CHECKER_STYLE_OPTIONS: readonly { value: CheckerStyle; label: string }[] = [
   { value: 'classic', label: 'Классика' },
@@ -472,6 +501,7 @@ export const AdminSkinEditor: React.FC<AdminSkinEditorProps> = ({
   const [previewSide, setPreviewSide] = useState<Player>('white');
   const [previewDiceRolling, setPreviewDiceRolling] = useState(false);
   const [previewDiceNonce, setPreviewDiceNonce] = useState(0);
+  const [previewShowHighlight, setPreviewShowHighlight] = useState(true);
   const [previewState, setPreviewState] = useState<GameState>(() =>
     buildThemePreviewBoardState()
   );
@@ -657,10 +687,17 @@ export const AdminSkinEditor: React.FC<AdminSkinEditorProps> = ({
       boardRightImageUrl: bp?.rightHalfImageUrl,
       boardTrianglesImageUrl: bp?.trianglesLayerImageUrl,
       boardHideDefaultPoints: bp?.hideDefaultPoints,
+      boardShowTrianglesLayer: bp?.showTrianglesLayer,
+      boardShowCheckerGlow: bp?.showCheckerGlow,
+      boardCheckerGlowColor: bp?.checkerGlowColor,
+      boardCheckerGlowIntensity: bp?.checkerGlowIntensity,
+      boardShowMoveBadges: bp?.showMoveBadges,
       boardBarWidthPx: bp?.barWidthPx,
       boardBarOffsetPx: bp?.barOffsetPx,
       boardBarColor: bp?.barColor,
       boardBarOpacity: bp?.barOpacity,
+      boardBorderGroove: bp?.borderGroove,
+      boardPointSlots: bp?.pointSlots,
       boardImageSource: 'preview',
       checkersId: draft.category === 'checkers' ? draft.id || 'preview_checkers' : 'checkers_classic',
       checkerImageUrl: draft.category === 'checkers' ? draft.previewImageUrl || undefined : undefined,
@@ -706,6 +743,67 @@ export const AdminSkinEditor: React.FC<AdminSkinEditorProps> = ({
   const barOffset = draft.boardParts?.barOffsetPx ?? 0;
   const barColor = draft.boardParts?.barColor ?? baseTheme.barColor;
   const barOpacity = draft.boardParts?.barOpacity ?? 100;
+  const showTrianglesLayer =
+    draft.boardParts?.showTrianglesLayer !== undefined
+      ? draft.boardParts.showTrianglesLayer
+      : Boolean(draft.boardParts?.trianglesLayerImageUrl) || !draft.boardParts?.hideDefaultPoints;
+  const showCheckerGlow =
+    draft.boardParts?.showCheckerGlow !== undefined
+      ? draft.boardParts.showCheckerGlow
+      : true;
+  const checkerGlowColor =
+    draft.boardParts?.checkerGlowColor ?? DEFAULT_CHECKER_GLOW_COLOR;
+  const checkerGlowIntensity =
+    draft.boardParts?.checkerGlowIntensity ?? DEFAULT_CHECKER_GLOW_INTENSITY;
+  const showMoveBadges = Boolean(draft.boardParts?.showMoveBadges);
+  const grooveFallbackColor =
+    draft.boardPatch?.grooveColor ?? baseTheme.grooveColor ?? DEFAULT_BORDER_GROOVE_COLOR;
+  const grooveFallbackHeight =
+    baseTheme.railGrooveHeightPx ?? DEFAULT_BORDER_GROOVE_HEIGHT_PX;
+  const borderGrooveEnabled =
+    draft.boardParts?.borderGroove !== undefined
+      ? draft.boardParts.borderGroove.enabled
+      : baseTheme.showRailGroove;
+  const borderGrooveColor =
+    draft.boardParts?.borderGroove?.color ?? grooveFallbackColor;
+  const borderGrooveHeight =
+    draft.boardParts?.borderGroove?.height ?? grooveFallbackHeight;
+  const updateBorderGroove = (patch: Partial<BoardBorderGrooveConfig>) => {
+    updateBoardParts({
+      borderGroove: {
+        enabled: borderGrooveEnabled,
+        color: borderGrooveColor,
+        height: borderGrooveHeight,
+        ...patch,
+      },
+    });
+  };
+  const pointSlotsFallbackColor =
+    draft.boardPatch?.evenPointColor ?? baseTheme.evenPointColor ?? DEFAULT_POINT_SLOTS_COLOR;
+  const pointSlotsEnabled =
+    draft.boardParts?.pointSlots !== undefined
+      ? draft.boardParts.pointSlots.enabled
+      : showTrianglesLayer;
+  const pointSlotsColor =
+    draft.boardParts?.pointSlots?.color ?? pointSlotsFallbackColor;
+  const pointSlotsHeight =
+    draft.boardParts?.pointSlots?.height ??
+    baseTheme.triangleHeightPercent ??
+    DEFAULT_POINT_SLOTS_HEIGHT;
+  const [pointSlotsHexInput, setPointSlotsHexInput] = useState(pointSlotsColor);
+  useEffect(() => {
+    setPointSlotsHexInput(pointSlotsColor);
+  }, [pointSlotsColor]);
+  const updatePointSlots = (patch: Partial<BoardPointSlotsConfig>) => {
+    updateBoardParts({
+      pointSlots: {
+        enabled: pointSlotsEnabled,
+        color: pointSlotsColor,
+        height: pointSlotsHeight,
+        ...patch,
+      },
+    });
+  };
 
   return (
     <form
@@ -918,16 +1016,403 @@ export const AdminSkinEditor: React.FC<AdminSkinEditorProps> = ({
                 onFeedback={handleFeedback}
               />
 
-              <label className="inline-flex items-center gap-2 text-[11px] text-[var(--color-text-secondary)] cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={Boolean(draft.boardParts?.hideDefaultPoints)}
-                  onChange={(e) => updateBoardParts({ hideDefaultPoints: e.target.checked })}
-                  data-testid="editor-board-hide-default-points"
-                  className="w-3.5 h-3.5 accent-[var(--color-accent)] cursor-pointer"
-                />
-                <span>Скрыть стандартные лучи (треугольники уже нарисованы на половинах)</span>
-              </label>
+              {/* Separate Layer & Highlight Controls */}
+              <div
+                className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 space-y-3"
+                data-testid="editor-layer-controls"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-[var(--color-text)]">
+                    Слои и подсветка фишек
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateBoardParts({
+                        showCheckerGlow: true,
+                        checkerGlowColor: DEFAULT_CHECKER_GLOW_COLOR,
+                        checkerGlowIntensity: DEFAULT_CHECKER_GLOW_INTENSITY,
+                        showMoveBadges: false,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Сброс</span>
+                  </button>
+                </div>
+
+                <label className="flex items-start gap-2.5 text-[11px] text-[var(--color-text-secondary)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={showTrianglesLayer}
+                    onChange={(e) =>
+                      updateBoardParts({ showTrianglesLayer: e.target.checked })
+                    }
+                    data-testid="editor-board-show-triangles"
+                    className="mt-0.5 w-3.5 h-3.5 accent-[var(--color-accent)] cursor-pointer"
+                  />
+                  <span>
+                    <span className="block font-semibold text-[var(--color-text)]">
+                      Показывать лучи (треугольники)
+                    </span>
+                    <span className="block text-[10px] text-[var(--color-text-dim)]">
+                      Управляет только слоем пунктов (загруженным или стандартным). Половины доски и бар не затрагиваются.
+                    </span>
+                  </span>
+                </label>
+
+                <div className="border-t border-[var(--color-border-subtle)] pt-2.5 space-y-2.5">
+                  <label className="flex items-start gap-2.5 text-[11px] text-[var(--color-text-secondary)] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={showCheckerGlow}
+                      onChange={(e) =>
+                        updateBoardParts({ showCheckerGlow: e.target.checked })
+                      }
+                      data-testid="editor-board-show-glow"
+                      className="mt-0.5 w-3.5 h-3.5 accent-[var(--color-accent)] cursor-pointer"
+                    />
+                    <span>
+                      <span className="block font-semibold text-[var(--color-text)]">
+                        Конус / подсветка фишек
+                      </span>
+                      <span className="block text-[10px] text-[var(--color-text-dim)]">
+                        Мягкое свечение вокруг выбранной фишки и доступных ходов.
+                      </span>
+                    </span>
+                  </label>
+
+                  <div className={`space-y-2 ${showCheckerGlow ? '' : 'opacity-45 pointer-events-none'}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold text-[var(--color-text-muted)]">
+                        Цвет конуса подсветки
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[10px] text-[var(--color-text-dim)] uppercase">
+                          {checkerGlowColor}
+                        </span>
+                        <input
+                          type="color"
+                          value={checkerGlowColor}
+                          onChange={(e) =>
+                            updateBoardParts({ checkerGlowColor: e.target.value })
+                          }
+                          data-testid="editor-board-glow-color"
+                          aria-label="Цвет конуса подсветки"
+                          className="w-8 h-6 rounded border border-[var(--color-border)] bg-transparent cursor-pointer"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5" data-testid="editor-board-glow-presets">
+                      {CHECKER_GLOW_PRESETS.map((preset) => {
+                        const active =
+                          checkerGlowColor.toLowerCase() === preset.color.toLowerCase();
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => updateBoardParts({ checkerGlowColor: preset.color })}
+                            data-testid={`editor-glow-preset-${preset.id}`}
+                            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-medium transition cursor-pointer ${
+                              active
+                                ? 'border-[var(--color-accent)] bg-[var(--color-surface-active)] text-[var(--color-text)]'
+                                : 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                            }`}
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-full border border-black/30 shrink-0"
+                              style={{ backgroundColor: preset.color }}
+                            />
+                            <span>{preset.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10px] text-[var(--color-text-muted)] mb-1">
+                        <span>Мягкость / интенсивность</span>
+                        <span className="font-mono text-[var(--color-text)]">
+                          {checkerGlowIntensity}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={checkerGlowIntensity}
+                        onChange={(e) =>
+                          updateBoardParts({ checkerGlowIntensity: Number(e.target.value) })
+                        }
+                        data-testid="editor-board-glow-intensity"
+                        className="w-full accent-[var(--color-accent)] cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border-t border-[var(--color-border-subtle)] pt-2.5">
+                  <label className="flex items-start gap-2.5 text-[11px] text-[var(--color-text-secondary)] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={showMoveBadges}
+                      onChange={(e) =>
+                        updateBoardParts({ showMoveBadges: e.target.checked })
+                      }
+                      data-testid="editor-board-show-badges"
+                      className="mt-0.5 w-3.5 h-3.5 accent-[var(--color-accent)] cursor-pointer"
+                    />
+                    <span>
+                      <span className="block font-semibold text-[var(--color-text)]">
+                        Показывать цифры шага (+3 / +5)
+                      </span>
+                      <span className="block text-[10px] text-[var(--color-text-dim)]">
+                        По умолчанию выключено — без нагромождения цифр на подсказках.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Border Groove Controls */}
+              <div
+                className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 space-y-2.5"
+                data-testid="editor-border-groove-controls"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-[var(--color-text)]">
+                    Тёмная полоса-паз у борта
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => updateBoardParts({ borderGroove: undefined })}
+                    data-testid="editor-border-groove-reset"
+                    className="inline-flex items-center gap-1 text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Сброс</span>
+                  </button>
+                </div>
+
+                <label className="flex items-start gap-2.5 text-[11px] text-[var(--color-text-secondary)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={borderGrooveEnabled}
+                    onChange={(e) =>
+                      updateBorderGroove({ enabled: e.target.checked })
+                    }
+                    data-testid="editor-border-groove-enabled"
+                    className="mt-0.5 w-3.5 h-3.5 accent-[var(--color-accent)] cursor-pointer"
+                  />
+                  <span>
+                    <span className="block font-semibold text-[var(--color-text)]">
+                      Включить полосу-паз
+                    </span>
+                    <span className="block text-[10px] text-[var(--color-text-dim)]">
+                      Накладывается только на слой борта, не сдвигает лунки, фишки и бар.
+                    </span>
+                  </span>
+                </label>
+
+                <div
+                  className={`space-y-2.5 ${
+                    borderGrooveEnabled ? '' : 'opacity-45 pointer-events-none'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold text-[var(--color-text-muted)]">
+                      Цвет полосы-паза
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-[10px] text-[var(--color-text-dim)] uppercase">
+                        {borderGrooveColor}
+                      </span>
+                      <input
+                        type="color"
+                        value={borderGrooveColor}
+                        onChange={(e) =>
+                          updateBorderGroove({ color: e.target.value })
+                        }
+                        data-testid="editor-border-groove-color"
+                        aria-label="Цвет полосы-паза"
+                        className="w-8 h-6 rounded border border-[var(--color-border)] bg-transparent cursor-pointer"
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex flex-wrap gap-1.5"
+                    data-testid="editor-border-groove-presets"
+                  >
+                    {BORDER_GROOVE_PRESETS.map((preset) => {
+                      const active =
+                        borderGrooveColor.toLowerCase() === preset.color.toLowerCase();
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => updateBorderGroove({ color: preset.color })}
+                          data-testid={`editor-groove-preset-${preset.id}`}
+                          className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-medium transition cursor-pointer ${
+                            active
+                              ? 'border-[var(--color-accent)] bg-[var(--color-surface-active)] text-[var(--color-text)]'
+                              : 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                          }`}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full border border-white/20 shrink-0"
+                            style={{ backgroundColor: preset.color }}
+                          />
+                          <span>{preset.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between items-center text-[10px] text-[var(--color-text-muted)] mb-1">
+                      <span>Высота / толщина паза</span>
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="font-mono text-[var(--color-text)]">
+                          {borderGrooveHeight} px
+                        </span>
+                        {borderGrooveHeight !== grooveFallbackHeight && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateBorderGroove({ height: grooveFallbackHeight })
+                            }
+                            className="text-[9px] text-[var(--color-accent)] hover:underline cursor-pointer"
+                          >
+                            {grooveFallbackHeight}px
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={MIN_BORDER_GROOVE_HEIGHT_PX}
+                      max={MAX_BORDER_GROOVE_HEIGHT_PX}
+                      step={1}
+                      value={borderGrooveHeight}
+                      onChange={(e) =>
+                        updateBorderGroove({ height: Number(e.target.value) })
+                      }
+                      data-testid="editor-border-groove-height"
+                      className="w-full accent-[var(--color-accent)] cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Board Points (1–6) Unified Controls */}
+              <div
+                className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 space-y-2.5"
+                data-testid="editor-point-slots-controls"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-[var(--color-text)]">
+                    Лунки / пункты (1–6)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => updateBoardParts({ pointSlots: undefined })}
+                    data-testid="editor-point-slots-reset"
+                    className="inline-flex items-center gap-1 text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Сброс</span>
+                  </button>
+                </div>
+
+                <label className="flex items-start gap-2.5 text-[11px] text-[var(--color-text-secondary)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={pointSlotsEnabled}
+                    onChange={(e) =>
+                      updatePointSlots({ enabled: e.target.checked })
+                    }
+                    data-testid="editor-point-slots-enabled"
+                    className="mt-0.5 w-3.5 h-3.5 accent-[var(--color-accent)] cursor-pointer"
+                  />
+                  <span>
+                    <span className="block font-semibold text-[var(--color-text)]">
+                      Лунки / пункты (1–6)
+                    </span>
+                    <span className="block text-[10px] text-[var(--color-text-dim)]">
+                      Общее управление всеми 24 пунктами (левая и правая половины, верх и низ).
+                    </span>
+                  </span>
+                </label>
+
+                <div
+                  className={`space-y-2.5 ${
+                    pointSlotsEnabled ? '' : 'opacity-45 pointer-events-none'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold text-[var(--color-text-muted)]">
+                      Цвет лунок
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={pointSlotsHexInput}
+                        maxLength={7}
+                        spellCheck={false}
+                        aria-label="HEX-цвет лунок (пунктов 1–6)"
+                        data-testid="editor-point-slots-hex"
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setPointSlotsHexInput(raw);
+                          const normalized = raw.trim().startsWith('#')
+                            ? raw.trim()
+                            : `#${raw.trim()}`;
+                          if (/^#[0-9a-fA-F]{6}$/.test(normalized)) {
+                            updatePointSlots({ color: normalized.toLowerCase() });
+                          }
+                        }}
+                        onBlur={() => setPointSlotsHexInput(pointSlotsColor)}
+                        className="w-[72px] px-1.5 py-1 rounded border border-[var(--color-border)] bg-[var(--color-surface)] font-mono text-[10px] uppercase text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
+                      />
+                      <input
+                        type="color"
+                        value={pointSlotsColor}
+                        onChange={(e) =>
+                          updatePointSlots({ color: e.target.value })
+                        }
+                        data-testid="editor-point-slots-color"
+                        aria-label="Выбрать цвет лунок (пунктов 1–6)"
+                        className="w-8 h-6 rounded border border-[var(--color-border)] bg-transparent cursor-pointer"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between items-center text-[10px] text-[var(--color-text-muted)] mb-1">
+                      <span>Высота / длина лунок</span>
+                      <span className="font-mono text-[var(--color-text)]">
+                        {pointSlotsHeight}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={MIN_POINT_SLOTS_HEIGHT}
+                      max={MAX_POINT_SLOTS_HEIGHT}
+                      step={2}
+                      value={pointSlotsHeight}
+                      onChange={(e) =>
+                        updatePointSlots({ height: Number(e.target.value) })
+                      }
+                      data-testid="editor-point-slots-height"
+                      className="w-full accent-[var(--color-accent)] cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
 
               {/* Center Bar Seam Controls */}
               <div
@@ -1391,6 +1876,21 @@ export const AdminSkinEditor: React.FC<AdminSkinEditorProps> = ({
                   </button>
                 </div>
 
+                {draft.category === 'board' && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewShowHighlight((v) => !v)}
+                    data-testid="editor-toggle-preview-highlight"
+                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                      previewShowHighlight
+                        ? 'border-[var(--color-accent-border)] bg-[var(--color-surface-active)] text-[var(--color-text)]'
+                        : 'border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-text-muted)]'
+                    }`}
+                  >
+                    {previewShowHighlight ? 'Подсветка: вкл' : 'Подсветка: выкл'}
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={handleTestDiceRoll}
@@ -1410,10 +1910,20 @@ export const AdminSkinEditor: React.FC<AdminSkinEditorProps> = ({
                 theme={livePreviewTheme}
                 skinAssets={liveSkinAssets}
                 previewMode
-                legalSteps={EMPTY_STEPS}
-                moveOptionsForSelected={EMPTY_OPTIONS}
-                selectedSource={null}
-                isHumanTurn={false}
+                legalSteps={
+                  draft.category === 'board' && previewShowHighlight
+                    ? PREVIEW_HIGHLIGHT_STEPS
+                    : EMPTY_STEPS
+                }
+                moveOptionsForSelected={
+                  draft.category === 'board' && previewShowHighlight
+                    ? PREVIEW_HIGHLIGHT_OPTIONS
+                    : EMPTY_OPTIONS
+                }
+                selectedSource={
+                  draft.category === 'board' && previewShowHighlight ? 6 : null
+                }
+                isHumanTurn={draft.category === 'board' && previewShowHighlight}
                 diceRolling={previewDiceRolling}
                 diceRollNonce={previewDiceNonce}
                 canClickBoardToRoll={false}

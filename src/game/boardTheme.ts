@@ -60,6 +60,7 @@ export const DEFAULT_BOARD_THEME: BoardThemeConfig = {
   boardBorderRadiusPx: 16,
   boardMaxHeightPercent: 55,
   showPointNumbers: false,
+  showMoveBadges: false,
   frameColor: '#311c0f',
   barColor: '#2b180d',
   grooveColor: '#1e1109',
@@ -328,6 +329,10 @@ export function sanitizeBoardThemeConfig(
       typeof src.showPointNumbers === 'boolean'
         ? src.showPointNumbers
         : DEFAULT_BOARD_THEME.showPointNumbers,
+    showMoveBadges:
+      typeof src.showMoveBadges === 'boolean'
+        ? src.showMoveBadges
+        : DEFAULT_BOARD_THEME.showMoveBadges,
     frameColor: sanitizeHexColor(src.frameColor, DEFAULT_BOARD_THEME.frameColor),
     barColor: sanitizeHexColor(src.barColor, DEFAULT_BOARD_THEME.barColor),
     grooveColor: sanitizeHexColor(src.grooveColor, DEFAULT_BOARD_THEME.grooveColor),
@@ -444,6 +449,7 @@ export function areBoardThemesEqual(
     a.boardBorderRadiusPx === b.boardBorderRadiusPx &&
     a.boardMaxHeightPercent === b.boardMaxHeightPercent &&
     a.showPointNumbers === b.showPointNumbers &&
+    Boolean(a.showMoveBadges) === Boolean(b.showMoveBadges) &&
     a.frameColor === b.frameColor &&
     a.barColor === b.barColor &&
     a.grooveColor === b.grooveColor &&
@@ -492,6 +498,7 @@ export function serializeBoardThemeForFirestore(
     boardBorderRadiusPx: s.boardBorderRadiusPx,
     boardMaxHeightPercent: s.boardMaxHeightPercent,
     showPointNumbers: s.showPointNumbers,
+    showMoveBadges: Boolean(s.showMoveBadges),
     frameColor: s.frameColor,
     barColor: s.barColor,
     grooveColor: s.grooveColor,

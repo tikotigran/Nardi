@@ -11,6 +11,7 @@ import {
   DEFAULT_BOARD_THEME,
   adjustHexColor,
   deriveBoardSurfaceCssVars,
+  hexToRgba,
 } from '../game/boardTheme';
 import {
   CheckerFlightSpec,
@@ -27,6 +28,9 @@ import {
 } from '../game/soundEventGuard';
 import {
   ActiveSkinAssets,
+  DEFAULT_CHECKER_GLOW_COLOR,
+  DEFAULT_CHECKER_GLOW_INTENSITY,
+  DEFAULT_HIT_GLOW_COLOR,
   DiceFaceKey,
   DiceFacesMap,
   describeSkinImageSource,
@@ -148,6 +152,24 @@ function buildMergedDiceFaces(
   return hasAny ? merged : undefined;
 }
 
+function getPointSlotPalette(hex: string): {
+  evenColor: string;
+  oddColor: string;
+  borderColor: string;
+} {
+  const safeHex = /^#[0-9a-fA-F]{6}$/.test(hex) ? hex.toLowerCase() : '#3b2416';
+  const r = parseInt(safeHex.slice(1, 3), 16);
+  const g = parseInt(safeHex.slice(3, 5), 16);
+  const b = parseInt(safeHex.slice(5, 7), 16);
+  const brightness = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const isBright = brightness >= 0.45;
+  return {
+    evenColor: safeHex,
+    oddColor: adjustHexColor(safeHex, isBright ? -24 : 26),
+    borderColor: adjustHexColor(safeHex, isBright ? -34 : 36),
+  };
+}
+
 function buildPointSvgPath(params: {
   W: number;
   H: number;
@@ -155,14 +177,31 @@ function buildPointSvgPath(params: {
   cornerRadiusPx: number;
   triangleHeightPercent: number;
   isTop: boolean;
+  allowFullHeightRange?: boolean;
 }): string {
-  const { W, H, checkerRadius, cornerRadiusPx, triangleHeightPercent, isTop } = params;
+  const {
+    W,
+    H,
+    checkerRadius,
+    cornerRadiusPx,
+    triangleHeightPercent,
+    isTop,
+    allowFullHeightRange = false,
+  } = params;
   const cx = W / 2;
   const halfBase = Math.min(W / 2 - 0.85, Math.max(checkerRadius + 1.25, W * 0.43));
   const baseEdgeY = isTop ? 0.85 : H - 0.85;
-  const hRatio = Math.max(0.65, Math.min(0.9, triangleHeightPercent / 100));
-  const tipY = isTop ? Math.round(H * hRatio) : Math.round(H * (1 - hRatio));
-  const cr = Math.max(0, Math.min(cornerRadiusPx, halfBase));
+  const hRatio = allowFullHeightRange
+    ? Math.max(0.05, Math.min(1, triangleHeightPercent / 100))
+    : Math.max(0.65, Math.min(0.9, triangleHeightPercent / 100));
+  const rawTipY = isTop ? Math.round(H * hRatio) : Math.round(H * (1 - hRatio));
+  const tipY = isTop
+    ? Math.max(baseEdgeY + 4, Math.min(H - 1, rawTipY))
+    : Math.min(baseEdgeY - 4, Math.max(1, rawTipY));
+  const maxAllowedCr = allowFullHeightRange
+    ? Math.min(halfBase, Math.max(0, Math.abs(tipY - baseEdgeY) * 0.45))
+    : halfBase;
+  const cr = Math.max(0, Math.min(cornerRadiusPx, maxAllowedCr));
 
   if (cr <= 0.5) {
     return `M ${cx - halfBase} ${baseEdgeY} L ${cx + halfBase} ${baseEdgeY} L ${cx} ${tipY} Z`;
@@ -282,6 +321,7 @@ const BoardTriangleDefs: React.FC<BoardTriangleDefsProps> = React.memo(
 BoardTriangleDefs.displayName = 'BoardTriangleDefs';
 
 interface PointTriangleSvgProps {
+  pointNum: number;
   svgUid: string;
   isOdd: boolean;
   isTop: boolean;
@@ -289,11 +329,14 @@ interface PointTriangleSvgProps {
   H: number;
   pointPathD: string;
   pointBorderColor: string;
+  pointSlotColor: string;
+  pointSlotHeight: number;
   shouldHideDefaultPoints: boolean;
 }
 
 const PointTriangleSvg: React.FC<PointTriangleSvgProps> = React.memo(
   ({
+    pointNum,
     svgUid,
     isOdd,
     isTop,
@@ -301,20 +344,25 @@ const PointTriangleSvg: React.FC<PointTriangleSvgProps> = React.memo(
     H,
     pointPathD,
     pointBorderColor,
+    pointSlotColor,
+    pointSlotHeight,
     shouldHideDefaultPoints,
   }) => {
-    if (shouldHideDefaultPoints) {
-      return null;
-    }
     const fillId = isOdd
       ? `${svgUid}-pt-odd-${isTop ? 't' : 'b'}`
       : `${svgUid}-pt-even-${isTop ? 't' : 'b'}`;
     const grainId = `${svgUid}-grain`;
+    const isVisible = !shouldHideDefaultPoints;
 
     return (
       <svg
         viewBox={`0 0 ${W} ${H}`}
         preserveAspectRatio="none"
+        data-testid={`point-slot-${pointNum}`}
+        data-point-slot-visible={isVisible ? 'true' : 'false'}
+        data-point-slot-color={pointSlotColor}
+        data-point-slot-height={pointSlotHeight}
+        style={{ opacity: isVisible ? 1 : 0 }}
         className="pointer-events-none absolute inset-0 h-full w-full"
         aria-hidden="true"
       >
@@ -348,6 +396,8 @@ interface BoardPointButtonProps {
   H: number;
   pointPathD: string;
   pointBorderColor: string;
+  pointSlotColor: string;
+  pointSlotHeight: number;
   shouldHideDefaultPoints: boolean;
   onPointClick: (pointNum: number) => void;
 }
@@ -367,6 +417,8 @@ const BoardPointButton: React.FC<BoardPointButtonProps> = React.memo(
     H,
     pointPathD,
     pointBorderColor,
+    pointSlotColor,
+    pointSlotHeight,
     shouldHideDefaultPoints,
     onPointClick,
   }) => {
@@ -396,6 +448,7 @@ const BoardPointButton: React.FC<BoardPointButtonProps> = React.memo(
         }`}
       >
         <PointTriangleSvg
+          pointNum={pointNum}
           svgUid={svgUid}
           isOdd={isOdd}
           isTop={isTop}
@@ -403,6 +456,8 @@ const BoardPointButton: React.FC<BoardPointButtonProps> = React.memo(
           H={H}
           pointPathD={pointPathD}
           pointBorderColor={pointBorderColor}
+          pointSlotColor={pointSlotColor}
+          pointSlotHeight={pointSlotHeight}
           shouldHideDefaultPoints={shouldHideDefaultPoints}
         />
       </button>
@@ -474,6 +529,57 @@ const BoardNumberRail: React.FC<BoardNumberRailProps> = React.memo(
 );
 BoardNumberRail.displayName = 'BoardNumberRail';
 
+interface BoardBorderGrooveLayerProps {
+  half: 'left' | 'right';
+  visible: boolean;
+  heightPx: number;
+  color: string;
+}
+
+const BoardBorderGrooveLayer: React.FC<BoardBorderGrooveLayerProps> = React.memo(
+  ({ half, visible, heightPx, color }) => {
+    const safeColor = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#1e1109';
+    const grooveLight = adjustHexColor(safeColor, 12);
+    const grooveDark = adjustHexColor(safeColor, -12);
+    const active = visible && heightPx > 0;
+    const clampedHeight = active ? Math.max(0, Math.min(40, Math.round(heightPx))) : 0;
+
+    return (
+      <>
+        <div
+          key="groove-top"
+          data-testid={`board-groove-${half}-top`}
+          data-groove-visible={active ? 'true' : 'false'}
+          data-groove-color={safeColor}
+          data-groove-height={clampedHeight}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 z-0 wood-groove-top"
+          style={{
+            height: `${clampedHeight}px`,
+            opacity: active ? 1 : 0,
+            background: `linear-gradient(0deg, ${grooveDark} 0%, ${grooveLight} 26%, ${safeColor} 70%, ${grooveDark} 100%)`,
+          }}
+        />
+        <div
+          key="groove-bottom"
+          data-testid={`board-groove-${half}-bottom`}
+          data-groove-visible={active ? 'true' : 'false'}
+          data-groove-color={safeColor}
+          data-groove-height={clampedHeight}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-0 wood-groove-bottom"
+          style={{
+            height: `${clampedHeight}px`,
+            opacity: active ? 1 : 0,
+            background: `linear-gradient(180deg, ${grooveDark} 0%, ${grooveLight} 26%, ${safeColor} 70%, ${grooveDark} 100%)`,
+          }}
+        />
+      </>
+    );
+  }
+);
+BoardBorderGrooveLayer.displayName = 'BoardBorderGrooveLayer';
+
 interface PersistentCheckerSlotProps {
   id: string;
   owner: Player;
@@ -498,6 +604,9 @@ interface PersistentCheckerSlotProps {
   checkerStyle: CheckerStyle;
   imageUrl?: string;
   dedicatedImage: boolean;
+  glowEnabled: boolean;
+  glowColor: string;
+  glowIntensity: number;
   positioned: boolean;
 }
 
@@ -526,6 +635,9 @@ const PersistentCheckerSlot: React.FC<PersistentCheckerSlotProps> = React.memo(
     checkerStyle,
     imageUrl,
     dedicatedImage,
+    glowEnabled,
+    glowColor,
+    glowIntensity,
     positioned,
   }) => {
     const half = diameterPx / 2;
@@ -580,6 +692,9 @@ const PersistentCheckerSlot: React.FC<PersistentCheckerSlotProps> = React.memo(
             checkerStyle={checkerStyle}
             imageUrl={imageUrl}
             dedicatedImage={dedicatedImage}
+            glowEnabled={glowEnabled}
+            glowColor={glowColor}
+            glowIntensity={glowIntensity}
           />
         </div>
       </div>
@@ -643,7 +758,65 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   const useCustomHalves = useCustomLeftHalf || useCustomRightHalf;
   const useCustomTrianglesImage = Boolean(boardTrianglesImageUrl && !trianglesImgFailed);
   const useBakedPointsArt = Boolean(useCustomHalves && skinAssets?.boardHideDefaultPoints);
-  const shouldHideDefaultPoints = useCustomTrianglesImage || useBakedPointsArt;
+  const explicitPointSlots = skinAssets?.boardPointSlots;
+  const hasExplicitPointSlots = explicitPointSlots !== undefined;
+  const pointSlotsColor =
+    explicitPointSlots?.color && /^#[0-9a-fA-F]{6}$/.test(explicitPointSlots.color)
+      ? explicitPointSlots.color.toLowerCase()
+      : resolvedTheme.evenPointColor.toLowerCase();
+  const pointSlotsHeight = hasExplicitPointSlots
+    ? Math.max(0, Math.min(100, Math.round(explicitPointSlots.height)))
+    : resolvedTheme.triangleHeightPercent;
+  const pointSlotsActive = Boolean(
+    hasExplicitPointSlots && explicitPointSlots.enabled && pointSlotsHeight > 0
+  );
+  const pointSlotsPalette = useMemo(
+    () => (hasExplicitPointSlots ? getPointSlotPalette(pointSlotsColor) : null),
+    [hasExplicitPointSlots, pointSlotsColor]
+  );
+  const effectiveOddPointColor = pointSlotsPalette
+    ? pointSlotsPalette.oddColor
+    : resolvedTheme.oddPointColor;
+  const effectiveEvenPointColor = pointSlotsPalette
+    ? pointSlotsPalette.evenColor
+    : resolvedTheme.evenPointColor;
+  const effectivePointBorderColor = pointSlotsPalette
+    ? pointSlotsPalette.borderColor
+    : resolvedTheme.pointBorderColor;
+  const effectiveTriangleHeightPercent = hasExplicitPointSlots
+    ? pointSlotsHeight
+    : resolvedTheme.triangleHeightPercent;
+
+  const effectiveShowTrianglesLayer =
+    skinAssets?.boardShowTrianglesLayer !== undefined
+      ? skinAssets.boardShowTrianglesLayer
+      : useCustomTrianglesImage
+      ? true
+      : !useBakedPointsArt;
+  const renderCustomTrianglesImage = hasExplicitPointSlots
+    ? false
+    : Boolean(useCustomTrianglesImage && effectiveShowTrianglesLayer);
+  const shouldHideDefaultPoints = hasExplicitPointSlots
+    ? !pointSlotsActive
+    : !effectiveShowTrianglesLayer || renderCustomTrianglesImage;
+  const effectiveShowCheckerGlow =
+    skinAssets?.boardShowCheckerGlow !== undefined
+      ? skinAssets.boardShowCheckerGlow
+      : true;
+  const effectiveCheckerGlowColor =
+    skinAssets?.boardCheckerGlowColor && /^#[0-9a-fA-F]{6}$/.test(skinAssets.boardCheckerGlowColor)
+      ? skinAssets.boardCheckerGlowColor
+      : DEFAULT_CHECKER_GLOW_COLOR;
+  const effectiveCheckerGlowIntensity =
+    skinAssets?.boardCheckerGlowIntensity !== undefined
+      ? Math.max(0, Math.min(100, skinAssets.boardCheckerGlowIntensity))
+      : DEFAULT_CHECKER_GLOW_INTENSITY;
+  const effectiveShowMoveBadges = Boolean(
+    skinAssets?.boardShowMoveBadges ?? resolvedTheme.showMoveBadges
+  );
+  const glowFactor = effectiveShowCheckerGlow
+    ? Math.max(0, Math.min(1, effectiveCheckerGlowIntensity / 100))
+    : 0;
   const useCustomBoardImage = Boolean(!useCustomHalves && boardImageUrl && !boardImgFailed);
 
   const effectiveBarWidth =
@@ -1169,15 +1342,17 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         H: geometry.pointHeight,
         checkerRadius: geometry.checkerDiameter / 2,
         cornerRadiusPx: resolvedTheme.triangleCornerRadiusPx,
-        triangleHeightPercent: resolvedTheme.triangleHeightPercent,
+        triangleHeightPercent: effectiveTriangleHeightPercent,
         isTop: true,
+        allowFullHeightRange: hasExplicitPointSlots,
       }),
     [
       geometry.checkerDiameter,
       geometry.pointHeight,
       geometry.pointWidth,
       resolvedTheme.triangleCornerRadiusPx,
-      resolvedTheme.triangleHeightPercent,
+      effectiveTriangleHeightPercent,
+      hasExplicitPointSlots,
     ]
   );
 
@@ -1188,15 +1363,17 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         H: geometry.pointHeight,
         checkerRadius: geometry.checkerDiameter / 2,
         cornerRadiusPx: resolvedTheme.triangleCornerRadiusPx,
-        triangleHeightPercent: resolvedTheme.triangleHeightPercent,
+        triangleHeightPercent: effectiveTriangleHeightPercent,
         isTop: false,
+        allowFullHeightRange: hasExplicitPointSlots,
       }),
     [
       geometry.checkerDiameter,
       geometry.pointHeight,
       geometry.pointWidth,
       resolvedTheme.triangleCornerRadiusPx,
-      resolvedTheme.triangleHeightPercent,
+      effectiveTriangleHeightPercent,
+      hasExplicitPointSlots,
     ]
   );
 
@@ -1222,7 +1399,9 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         W={geometry.pointWidth}
         H={geometry.pointHeight}
         pointPathD={isTop ? topPointPathD : bottomPointPathD}
-        pointBorderColor={resolvedTheme.pointBorderColor}
+        pointBorderColor={effectivePointBorderColor}
+        pointSlotColor={pointSlotsColor}
+        pointSlotHeight={effectiveTriangleHeightPercent}
         shouldHideDefaultPoints={shouldHideDefaultPoints}
         onPointClick={handlePointClick}
       />
@@ -1242,10 +1421,16 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         data-bar-side={side}
         data-checker-count={count}
         aria-label={side === 'black' ? `Бар чёрных: ${count}` : `Бар белых: ${count}`}
+        style={
+          canSelectSideBar && glowFactor > 0.01
+            ? {
+                boxShadow: `inset 0 0 0 1.5px ${hexToRgba(effectiveCheckerGlowColor, 0.45 + glowFactor * 0.35)}, 0 0 10px ${hexToRgba(effectiveCheckerGlowColor, 0.22 * glowFactor)}`,
+                backgroundColor: hexToRgba(effectiveCheckerGlowColor, 0.1 + 0.08 * glowFactor),
+              }
+            : undefined
+        }
         className={`relative w-full flex-1 flex items-center justify-center py-1 px-0.5 rounded-lg transition-colors ${
-          canSelectSideBar
-            ? 'cursor-pointer ring-2 ring-[#22c55e]/85 bg-[#22c55e]/10'
-            : 'cursor-default'
+          canSelectSideBar ? 'cursor-pointer' : 'cursor-default'
         }`}
       />
     );
@@ -1329,6 +1514,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
     return (
       <button
+        key={`bearoff-${side}`}
         type="button"
         disabled={!canBearOffSide}
         onClick={() =>
@@ -1341,9 +1527,21 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             ? ` — нажмите, чтобы сбросить (+${bearOffOption.totalDieValue})`
             : ''
         }`}
-        className={`flex-1 rounded-lg border p-1.5 flex flex-col items-center justify-between transition-all ${
+        style={
           canBearOffSide
-            ? 'bg-[#173620] border-[#4ade80] ring-2 ring-[#4ade80]/60 cursor-pointer hover:bg-[#1e462a]'
+            ? {
+                backgroundColor: hexToRgba(effectiveCheckerGlowColor, glowFactor > 0.01 ? 0.16 + 0.1 * glowFactor : 0.1),
+                borderColor: hexToRgba(effectiveCheckerGlowColor, glowFactor > 0.01 ? 0.55 + 0.3 * glowFactor : 0.42),
+                boxShadow:
+                  glowFactor > 0.01
+                    ? `0 0 10px ${hexToRgba(effectiveCheckerGlowColor, 0.25 * glowFactor)}, inset 0 0 8px ${hexToRgba(effectiveCheckerGlowColor, 0.12 * glowFactor)}`
+                    : undefined,
+              }
+            : undefined
+        }
+        className={`flex-1 rounded-lg border p-1.5 flex flex-col items-center justify-between transition-colors ${
+          canBearOffSide
+            ? 'cursor-pointer hover:brightness-110'
             : 'bg-[var(--board-tray-bg,#1b1009)] border-[color:var(--board-tray-border,#4b311d)] cursor-default'
         }`}
       >
@@ -1393,6 +1591,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
     return (
       <button
+        key={`bearoff-mobile-${side}`}
         type="button"
         disabled={!canBearOffSide}
         onClick={() =>
@@ -1405,9 +1604,21 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             ? ` (+${bearOffOption.totalDieValue})`
             : ''
         }`}
-        className={`md:hidden w-full min-h-[28px] px-2 py-0.5 rounded-lg border flex items-center justify-between gap-2 shrink-0 transition-all ${
+        style={
           canBearOffSide
-            ? 'bg-[#173620] border-[#4ade80] ring-2 ring-[#4ade80]/60 cursor-pointer hover:bg-[#1e462a]'
+            ? {
+                backgroundColor: hexToRgba(effectiveCheckerGlowColor, glowFactor > 0.01 ? 0.16 + 0.1 * glowFactor : 0.1),
+                borderColor: hexToRgba(effectiveCheckerGlowColor, glowFactor > 0.01 ? 0.55 + 0.3 * glowFactor : 0.42),
+                boxShadow:
+                  glowFactor > 0.01
+                    ? `0 0 10px ${hexToRgba(effectiveCheckerGlowColor, 0.25 * glowFactor)}`
+                    : undefined,
+              }
+            : undefined
+        }
+        className={`md:hidden w-full min-h-[28px] px-2 py-0.5 rounded-lg border flex items-center justify-between gap-2 shrink-0 transition-colors ${
+          canBearOffSide
+            ? 'cursor-pointer hover:brightness-110'
             : 'bg-[var(--board-tray-bg,#1b1009)]/95 border-[color:var(--board-tray-border,#4b311d)] cursor-default'
         }`}
       >
@@ -1421,7 +1632,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           />
           <span
             className={`text-[10px] font-semibold whitespace-nowrap ${
-              canBearOffSide ? 'text-[#bbf7d0]' : 'text-[#bfa98a]'
+              canBearOffSide ? 'text-[#f3ead8]' : 'text-[#bfa98a]'
             }`}
           >
             {canBearOffSide && bearOffOption
@@ -1495,9 +1706,32 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     [bar.black, bar.white, barDiameter, barMaxHeight]
   );
 
-  const grooveHeight = resolvedTheme.showRailGroove
-    ? Math.max(0, Math.round(resolvedTheme.railGrooveHeightPx))
+  const explicitBorderGroove = skinAssets?.boardBorderGroove;
+  const grooveEnabled =
+    explicitBorderGroove !== undefined
+      ? explicitBorderGroove.enabled
+      : resolvedTheme.showRailGroove;
+  const grooveColor =
+    explicitBorderGroove?.color && /^#[0-9a-fA-F]{6}$/.test(explicitBorderGroove.color)
+      ? explicitBorderGroove.color
+      : resolvedTheme.grooveColor;
+  const grooveHeight = grooveEnabled
+    ? Math.max(
+        0,
+        Math.min(40, Math.round(explicitBorderGroove?.height ?? resolvedTheme.railGrooveHeightPx))
+      )
     : 0;
+  const showLeftGroove = Boolean(
+    grooveEnabled && grooveHeight > 0 && (explicitBorderGroove !== undefined || !useCustomLeftHalf)
+  );
+  const showRightGroove = Boolean(
+    grooveEnabled && grooveHeight > 0 && (explicitBorderGroove !== undefined || !useCustomRightHalf)
+  );
+  const fieldBorderColor =
+    explicitBorderGroove !== undefined && !grooveEnabled
+      ? 'transparent'
+      : adjustHexColor(grooveColor, -8);
+
   const boardContainerStyle = useMemo(
     () =>
       ({
@@ -1536,8 +1770,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       {/* Shared SVG gradients & woodgrain pattern (single instance instead of 24x duplicates) */}
       <BoardTriangleDefs
         svgUid={svgUid}
-        oddColor={resolvedTheme.oddPointColor}
-        evenColor={resolvedTheme.evenPointColor}
+        oddColor={effectiveOddPointColor}
+        evenColor={effectiveEvenPointColor}
       />
 
       {/* Mobile Top Horizontal Bear-off Tray (< 768px) */}
@@ -1582,9 +1816,10 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
             {/* Main Playing Field: Left 6 | Bar | Right 6 */}
             <div
-              style={
-                previewMode ? { minHeight: `${previewFieldMinHeightPx}px` } : undefined
-              }
+              style={{
+                ...(previewMode ? { minHeight: `${previewFieldMinHeightPx}px` } : undefined),
+                borderColor: fieldBorderColor,
+              }}
               data-board-skin={skinAssets?.boardId ?? 'board_default'}
               data-board-skin-image={
                 useCustomHalves
@@ -1597,7 +1832,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
               }
               className={`relative flex-1 ${
                 previewMode ? '' : 'min-h-[200px] md:min-h-[340px] lg:min-h-0'
-              } rounded-lg wood-field border-2 border-[color:var(--board-groove-border,#27160b)] shadow-inner overflow-hidden grid grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr]`}
+              } rounded-lg wood-field border-2 shadow-inner overflow-hidden grid grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr]`}
             >
               {useCustomBoardImage && boardImageUrl && (
                 <>
@@ -1628,7 +1863,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   />
                 </>
               )}
-              {useCustomTrianglesImage && boardTrianglesImageUrl && (
+              {renderCustomTrianglesImage && boardTrianglesImageUrl && (
                 <img
                   src={boardTrianglesImageUrl}
                   alt=""
@@ -1691,20 +1926,13 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                     }`}
                   />
                 )}
-                {grooveHeight > 0 && !useCustomLeftHalf && (
-                  <>
-                    <div
-                      className="pointer-events-none absolute inset-x-0 top-0 z-0 wood-groove-top"
-                      style={{ height: `${grooveHeight}px` }}
-                      aria-hidden="true"
-                    />
-                    <div
-                      className="pointer-events-none absolute inset-x-0 bottom-0 z-0 wood-groove-bottom"
-                      style={{ height: `${grooveHeight}px` }}
-                      aria-hidden="true"
-                    />
-                  </>
-                )}
+                <BoardBorderGrooveLayer
+                  key="border-groove-left"
+                  half="left"
+                  visible={showLeftGroove}
+                  heightPx={grooveHeight}
+                  color={grooveColor}
+                />
                 <div
                   ref={quadrantTopLeftRef}
                   className={`relative z-[1] grid grid-cols-6 h-full min-h-0 ${
@@ -1753,20 +1981,13 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                     }`}
                   />
                 )}
-                {grooveHeight > 0 && !useCustomRightHalf && (
-                  <>
-                    <div
-                      className="pointer-events-none absolute inset-x-0 top-0 z-0 wood-groove-top"
-                      style={{ height: `${grooveHeight}px` }}
-                      aria-hidden="true"
-                    />
-                    <div
-                      className="pointer-events-none absolute inset-x-0 bottom-0 z-0 wood-groove-bottom"
-                      style={{ height: `${grooveHeight}px` }}
-                      aria-hidden="true"
-                    />
-                  </>
-                )}
+                <BoardBorderGrooveLayer
+                  key="border-groove-right"
+                  half="right"
+                  visible={showRightGroove}
+                  heightPx={grooveHeight}
+                  color={grooveColor}
+                />
                 <div
                   className={`relative z-[1] grid grid-cols-6 h-full min-h-0 ${
                     useBakedPointsArt ? '' : 'border-b border-[#b99c70]/45'
@@ -1934,6 +2155,9 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
               checkerStyle={resolvedTheme.checkerStyle}
               imageUrl={imageUrl}
               dedicatedImage={dedicatedImage}
+              glowEnabled={effectiveShowCheckerGlow}
+              glowColor={effectiveCheckerGlowColor}
+              glowIntensity={effectiveCheckerGlowIntensity}
               positioned={boardSlotRects !== null}
             />
           );
@@ -2012,21 +2236,31 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   checkerStyle={resolvedTheme.checkerStyle}
                   imageUrl={ghostImageUrl}
                   dedicatedImage={ghostDedicated}
+                  glowEnabled={effectiveShowCheckerGlow}
+                  glowColor={effectiveCheckerGlowColor}
+                  glowIntensity={effectiveCheckerGlowIntensity}
                 />
-                <span
-                  data-testid="move-hint-badge"
-                  className={`absolute ${
-                    isTop ? '-bottom-1.5' : '-top-1.5'
-                  } -right-1.5 min-w-[20px] h-[18px] px-1 rounded-full border flex items-center justify-center text-[9px] font-mono-tabular font-bold shadow-md ${
-                    isHitTarget
-                      ? 'bg-[#b91c1c] border-[#fca5a5] text-white'
-                      : 'bg-[#15803d] border-[#86efac] text-white'
-                  }`}
-                >
-                  {isHitTarget
-                    ? `+${targetOption.totalDieValue}!`
-                    : `+${targetOption.totalDieValue}`}
-                </span>
+                {effectiveShowMoveBadges && (
+                  <span
+                    data-testid="move-hint-badge"
+                    style={{
+                      backgroundColor: isHitTarget
+                        ? hexToRgba(DEFAULT_HIT_GLOW_COLOR, 0.92)
+                        : '#2a2219',
+                      borderColor: isHitTarget
+                        ? hexToRgba('#f2c2b8', 0.72)
+                        : hexToRgba(effectiveCheckerGlowColor, 0.78),
+                      color: '#f8f2e6',
+                    }}
+                    className={`absolute ${
+                      isTop ? '-bottom-1.5' : '-top-1.5'
+                    } -right-1.5 min-w-[20px] h-[18px] px-1 rounded-full border flex items-center justify-center text-[9px] font-mono-tabular font-bold shadow-md`}
+                  >
+                    {isHitTarget
+                      ? `+${targetOption.totalDieValue}!`
+                      : `+${targetOption.totalDieValue}`}
+                  </span>
+                )}
               </div>
             );
           })}

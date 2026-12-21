@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { adjustHexColor } from '../game/boardTheme';
+import { adjustHexColor, hexToRgba } from '../game/boardTheme';
 import { preloadImageUrl } from '../game/skinImagePreloader';
-import { describeSkinImageSource } from '../game/skinShop';
+import {
+  DEFAULT_CHECKER_GLOW_COLOR,
+  DEFAULT_CHECKER_GLOW_INTENSITY,
+  DEFAULT_HIT_GLOW_COLOR,
+  describeSkinImageSource,
+} from '../game/skinShop';
 import { CheckerStyle, Player } from '../game/types';
 
 interface CheckerPieceProps {
@@ -20,6 +25,9 @@ interface CheckerPieceProps {
   checkerStyle?: CheckerStyle;
   imageUrl?: string;
   dedicatedImage?: boolean;
+  glowEnabled?: boolean;
+  glowColor?: string;
+  glowIntensity?: number; // 0..100
 }
 
 const CheckerPieceComponent: React.FC<CheckerPieceProps> = ({
@@ -38,6 +46,9 @@ const CheckerPieceComponent: React.FC<CheckerPieceProps> = ({
   checkerStyle = 'classic',
   imageUrl,
   dedicatedImage = false,
+  glowEnabled = true,
+  glowColor = DEFAULT_CHECKER_GLOW_COLOR,
+  glowIntensity = DEFAULT_CHECKER_GLOW_INTENSITY,
 }) => {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
@@ -72,14 +83,25 @@ const CheckerPieceComponent: React.FC<CheckerPieceProps> = ({
     ? `0 ${yDrop}px ${dropBlur}px rgba(18, 9, 3, ${dropAlpha}), 0 ${yRim}px 2px rgba(18, 9, 3, ${Math.min(0.85, dropAlpha * 0.8)}), 0 0 3.5px rgba(18, 9, 3, ${Math.min(0.7, dropAlpha * 0.65)}), 0 0 0 0.75px rgba(96, 70, 40, 0.58), inset 0 1px 1.5px rgba(255, 255, 255, ${Math.min(0.96, 0.55 + 0.37 * depthScale)}), inset 0 -1px 2px rgba(145, 114, 72, ${Math.min(0.75, 0.48 * depthScale)})`
     : `0 ${yDrop}px ${dropBlur + 1}px rgba(0, 0, 0, ${dropAlpha}), 0 ${yRim}px 2.5px rgba(0, 0, 0, ${Math.min(0.9, dropAlpha * 0.85)}), 0 0 4px rgba(0, 0, 0, ${Math.min(0.8, dropAlpha * 0.65)}), 0 0 0 0.75px rgba(6, 4, 3, 0.92), inset 0 1px 1.5px rgba(255, 224, 184, ${Math.min(0.45, 0.28 * depthScale)}), inset 0 -1px 2px rgba(0, 0, 0, ${Math.min(0.95, 0.85 * depthScale)})`;
 
+  const safeGlowColor = /^#[0-9a-fA-F]{6}$/.test(glowColor)
+    ? glowColor
+    : DEFAULT_CHECKER_GLOW_COLOR;
+  const glowFactor = glowEnabled ? Math.max(0, Math.min(1, glowIntensity / 100)) : 0;
+  const hasGlow = glowEnabled && glowFactor > 0.01;
+  const hintColor = isHitHint ? DEFAULT_HIT_GLOW_COLOR : safeGlowColor;
+
   const boxShadow = isGhostHint
-    ? isHitHint
-      ? '0 0 0 2.5px #ef4444, 0 0 12px rgba(239, 68, 68, 0.58), 0 4px 10px rgba(0, 0, 0, 0.45)'
-      : '0 0 0 2.5px #22c55e, 0 0 14px rgba(34, 197, 94, 0.62), 0 4px 10px rgba(0, 0, 0, 0.45)'
+    ? hasGlow
+      ? `0 0 0 ${(1.2 + glowFactor * 0.9).toFixed(2)}px ${hexToRgba(hintColor, 0.36 + glowFactor * 0.42)}, 0 0 ${Math.round(8 + glowFactor * 14)}px ${hexToRgba(hintColor, 0.2 + glowFactor * 0.38)}, 0 3px 10px rgba(0, 0, 0, 0.4)`
+      : `0 0 0 1px ${hexToRgba(hintColor, 0.35)}, 0 3px 8px rgba(0, 0, 0, 0.36)`
     : isSelected
-    ? `0 0 0 2.5px #22c55e, 0 0 12px rgba(34, 197, 94, 0.56), 0 4px 14px rgba(0, 0, 0, 0.72), ${baseShadow}`
+    ? hasGlow
+      ? `0 0 0 ${(1.4 + glowFactor * 1.1).toFixed(2)}px ${hexToRgba(safeGlowColor, 0.45 + glowFactor * 0.45)}, 0 0 ${Math.round(10 + glowFactor * 16)}px ${hexToRgba(safeGlowColor, 0.25 + glowFactor * 0.42)}, 0 4px 14px rgba(0, 0, 0, 0.68), ${baseShadow}`
+      : `0 4px 14px rgba(0, 0, 0, 0.68), ${baseShadow}`
     : isSelectable
-    ? `0 0 0 1.8px rgba(74, 222, 128, 0.7), ${baseShadow}`
+    ? hasGlow
+      ? `0 0 0 ${(1 + glowFactor * 0.7).toFixed(2)}px ${hexToRgba(safeGlowColor, 0.22 + glowFactor * 0.42)}, 0 0 ${Math.round(6 + glowFactor * 10)}px ${hexToRgba(safeGlowColor, 0.14 + glowFactor * 0.28)}, ${baseShadow}`
+      : baseShadow
     : baseShadow;
 
   const outerBackground =
@@ -96,7 +118,7 @@ const CheckerPieceComponent: React.FC<CheckerPieceProps> = ({
       : undefined),
     background: useCustomImage && dedicatedImage ? 'transparent' : outerBackground,
     boxShadow,
-    ...(isGhostHint ? { opacity: 0.62 } : undefined),
+    ...(isGhostHint ? { opacity: hasGlow ? 0.66 : 0.56 } : undefined),
   };
 
   const dishStyle: React.CSSProperties = {
@@ -124,12 +146,27 @@ const CheckerPieceComponent: React.FC<CheckerPieceProps> = ({
       data-checker-style={checkerStyle}
       data-skin-image={useCustomImage ? 'custom' : imgFailed ? 'fallback' : 'preset'}
       data-owner={owner}
+      data-glow-enabled={hasGlow ? 'true' : 'false'}
+      data-glow-color={hasGlow ? safeGlowColor : undefined}
       className={`relative aspect-square rounded-full flex items-center justify-center select-none transition-transform duration-150 ${
         diameterPx ? '' : compact ? 'w-4 sm:w-5' : 'w-[82%] max-w-[44px]'
       } ${isSelected ? '-translate-y-0.5 scale-105' : ''} ${
         isLastMoved ? 'animate-checker-arrive' : ''
       }`}
     >
+      {hasGlow && (isSelected || isGhostHint) && (
+        <span
+          aria-hidden="true"
+          data-testid={isSelected ? 'checker-glow-cone' : 'hint-glow-cone'}
+          className="pointer-events-none absolute -inset-[22%] rounded-full"
+          style={{
+            background: `radial-gradient(circle, ${hexToRgba(
+              hintColor,
+              (isSelected ? 0.34 : 0.28) * glowFactor
+            )} 0%, ${hexToRgba(hintColor, 0.12 * glowFactor)} 48%, transparent 72%)`,
+          }}
+        />
+      )}
       {useCustomImage && imageUrl ? (
         dedicatedImage ? (
           <div className="relative h-full w-full overflow-hidden rounded-full flex items-center justify-center pointer-events-none">

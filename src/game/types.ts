@@ -457,6 +457,7 @@ export interface BoardThemeConfig {
   boardBorderRadiusPx: number; // 0..28
   boardMaxHeightPercent: number; // 35..100
   showPointNumbers: boolean;
+  showMoveBadges?: boolean;
   frameColor: string;
   barColor: string;
   grooveColor: string;

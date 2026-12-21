@@ -317,6 +317,7 @@
         "boardBorderRadiusPx": { "type": "integer" },
         "boardMaxHeightPercent": { "type": "integer" },
         "showPointNumbers": { "type": "boolean" },
+        "showMoveBadges": { "type": "boolean" },
         "frameColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
         "barColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
         "grooveColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
@@ -423,7 +424,7 @@
         "boardPatch": { "type": "object" },
         "boardParts": {
           "type": "object",
-          "description": "Modular board interior parts: leftHalfImageUrl, rightHalfImageUrl, trianglesLayerImageUrl, barWidthPx (0..64), barOffsetPx (-40..40), barColor (#rrggbb), barOpacity (0..100). Outer frameColor stays constant."
+          "description": "Modular board interior parts: leftHalfImageUrl, rightHalfImageUrl, trianglesLayerImageUrl, hideDefaultPoints (legacy), showTrianglesLayer (bool), showCheckerGlow (bool), checkerGlowColor (#rrggbb), checkerGlowIntensity (0..100), showMoveBadges (bool), barWidthPx (0..64), barOffsetPx (-40..40), barColor (#rrggbb), barOpacity (0..100), borderGroove ({ enabled: bool, color: #rrggbb, height: 0..40 }), pointSlots ({ enabled: bool, color: #rrggbb, height: 0..100 }). Outer frameColor stays constant."
         },
         "checkerStyle": { "type": "string", "enum": ["classic", "smooth", "premium"] },
         "checkerColors": { "type": "object" },

@@ -2,7 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
+  BORDER_GROOVE_PRESETS,
+  CHECKER_GLOW_PRESETS,
   CREDITS_BLOCKED_IN_SHOP_MESSAGE,
+  DEFAULT_BORDER_GROOVE_COLOR,
+  DEFAULT_BORDER_GROOVE_HEIGHT_PX,
+  DEFAULT_CHECKER_GLOW_COLOR,
+  DEFAULT_CHECKER_GLOW_INTENSITY,
+  DEFAULT_POINT_SLOTS_COLOR,
+  DEFAULT_POINT_SLOTS_HEIGHT,
   DEFAULT_EQUIPPED_SKINS,
   SKIN_CATALOG,
   applyEquippedSkinsToTheme,
@@ -720,3 +728,313 @@ test('built-in Nordic Wolf skin set references existing /assets/skins/ files and
   assert.equal(themed.fieldColor, '#313438');
 });
 
+test('board layer and calm checker glow settings validate, sanitize, preserve legacy skins, and match firestore.rules', () => {
+  assert.equal(DEFAULT_CHECKER_GLOW_COLOR, '#d4a359');
+  assert.equal(DEFAULT_CHECKER_GLOW_INTENSITY, 55);
+  assert.equal(DEFAULT_BOARD_THEME.showMoveBadges, false);
+  assert.ok(CHECKER_GLOW_PRESETS.length >= 5);
+  assert.equal(CHECKER_GLOW_PRESETS[0].color, '#d4a359');
+
+  const valid = validateSkinItemDraft({
+    id: 'board_calm_gold',
+    category: 'board',
+    name: 'Спокойное золото',
+    description: 'Раздельные слои и мягкая подсветка',
+    priceCoins: 300,
+    isActive: true,
+    sortOrder: 40,
+    boardParts: {
+      showTrianglesLayer: false,
+      showCheckerGlow: true,
+      checkerGlowColor: '#EDE2CC',
+      checkerGlowIntensity: 40,
+      showMoveBadges: false,
+    },
+  });
+  assert.equal(valid.valid, true, valid.errors.join('; '));
+  assert.equal(valid.sanitized?.boardParts?.showTrianglesLayer, false);
+  assert.equal(valid.sanitized?.boardParts?.showCheckerGlow, true);
+  assert.equal(valid.sanitized?.boardParts?.checkerGlowColor, '#ede2cc');
+  assert.equal(valid.sanitized?.boardParts?.checkerGlowIntensity, 40);
+  assert.equal(valid.sanitized?.boardParts?.showMoveBadges, false);
+
+  const invalidColor = validateSkinItemDraft({
+    id: 'board_bad_glow',
+    category: 'board',
+    name: 'Плохой цвет',
+    description: 'Неверный формат цвета подсветки',
+    priceCoins: 0,
+    isActive: true,
+    sortOrder: 41,
+    boardParts: {
+      checkerGlowColor: 'not-a-hex',
+    },
+  });
+  assert.equal(invalidColor.valid, false);
+
+  const invalidIntensity = validateSkinItemDraft({
+    id: 'board_bad_intensity',
+    category: 'board',
+    name: 'Плохая яркость',
+    description: 'Выход за 0..100',
+    priceCoins: 0,
+    isActive: true,
+    sortOrder: 42,
+    boardParts: {
+      checkerGlowIntensity: 150,
+    },
+  });
+  assert.equal(invalidIntensity.valid, false);
+
+  // Legacy skin with only hideDefaultPoints still resolves cleanly
+  const legacyCatalog = [
+    ...SKIN_CATALOG,
+    {
+      id: 'board_legacy_only',
+      category: 'board' as const,
+      name: 'Старая доска',
+      description: 'Только legacy hideDefaultPoints',
+      priceCoins: 0,
+      currency: 'coins' as const,
+      isDefault: true,
+      boardParts: {
+        leftHalfImageUrl: '/assets/skins/wolf_board_left.webp',
+        hideDefaultPoints: true,
+      },
+    },
+  ];
+  const legacyAssets = resolveEquippedSkinAssets(
+    { ...DEFAULT_EQUIPPED_SKINS, board: 'board_legacy_only' },
+    [],
+    legacyCatalog
+  );
+  assert.equal(legacyAssets.boardHideDefaultPoints, true);
+  assert.equal(legacyAssets.boardShowTrianglesLayer, undefined);
+  assert.equal(legacyAssets.boardShowCheckerGlow, undefined);
+  assert.equal(legacyAssets.boardShowMoveBadges, undefined);
+
+  // Verify firestore.rules accepts all new boardParts fields + legacy hideDefaultPoints + optional showMoveBadges
+  const rules = fs.readFileSync('firestore.rules', 'utf8');
+  for (const key of [
+    'hideDefaultPoints',
+    'showTrianglesLayer',
+    'showCheckerGlow',
+    'checkerGlowColor',
+    'checkerGlowIntensity',
+    'showMoveBadges',
+  ]) {
+    assert.ok(rules.includes(`'${key}'`), `firestore.rules must allow '${key}'`);
+  }
+  assert.match(rules, /parts\.size\(\)\s*<=\s*15/);
+});
+
+test('borderGroove validates, sanitizes, preserves legacy skins, and matches firestore.rules', () => {
+  assert.equal(DEFAULT_BORDER_GROOVE_COLOR, '#1e1109');
+  assert.equal(DEFAULT_BORDER_GROOVE_HEIGHT_PX, 24);
+  assert.deepEqual(
+    BORDER_GROOVE_PRESETS.map((p) => p.id),
+    ['dark_graphite', 'wood', 'bronze', 'gold']
+  );
+
+  const valid = validateSkinItemDraft({
+    id: 'board_with_groove',
+    category: 'board',
+    name: 'С настроенным пазом',
+    description: 'Проверка borderGroove в конфиге скина',
+    priceCoins: 350,
+    isActive: true,
+    sortOrder: 50,
+    boardParts: {
+      borderGroove: {
+        enabled: true,
+        color: '#4A321D',
+        height: 18,
+      },
+    },
+  });
+  assert.equal(valid.valid, true, valid.errors.join('; '));
+  assert.deepEqual(valid.sanitized?.boardParts?.borderGroove, {
+    enabled: true,
+    color: '#4a321d',
+    height: 18,
+  });
+
+  const disabled = validateSkinItemDraft({
+    id: 'board_no_groove',
+    category: 'board',
+    name: 'Без полосы-паза',
+    description: 'Полоса-паз отключена',
+    priceCoins: 0,
+    isActive: true,
+    sortOrder: 51,
+    boardParts: {
+      borderGroove: {
+        enabled: false,
+        color: '#1b1d20',
+        height: 0,
+      },
+    },
+  });
+  assert.equal(disabled.valid, true, disabled.errors.join('; '));
+  assert.equal(disabled.sanitized?.boardParts?.borderGroove?.enabled, false);
+
+  const badColor = validateSkinItemDraft({
+    id: 'board_bad_groove_color',
+    category: 'board',
+    name: 'Неверный цвет паза',
+    description: 'Неверный hex',
+    priceCoins: 0,
+    isActive: true,
+    sortOrder: 52,
+    boardParts: {
+      borderGroove: { enabled: true, color: 'blue', height: 20 },
+    },
+  });
+  assert.equal(badColor.valid, false);
+
+  const badHeight = validateSkinItemDraft({
+    id: 'board_bad_groove_height',
+    category: 'board',
+    name: 'Неверная высота паза',
+    description: 'Высота больше 40',
+    priceCoins: 0,
+    isActive: true,
+    sortOrder: 53,
+    boardParts: {
+      borderGroove: { enabled: true, color: '#1b1d20', height: 60 },
+    },
+  });
+  assert.equal(badHeight.valid, false);
+
+  // Asset resolution forwards borderGroove cleanly and leaves legacy skins undefined
+  const withGrooveAssets = resolveEquippedSkinAssets(
+    { ...DEFAULT_EQUIPPED_SKINS, board: 'board_with_groove' },
+    ['board_with_groove'],
+    [...SKIN_CATALOG, valid.sanitized!]
+  );
+  assert.deepEqual(withGrooveAssets.boardBorderGroove, {
+    enabled: true,
+    color: '#4a321d',
+    height: 18,
+  });
+
+  const legacyAssets = resolveEquippedSkinAssets(DEFAULT_EQUIPPED_SKINS, [], SKIN_CATALOG);
+  assert.equal(legacyAssets.boardBorderGroove, undefined);
+
+  const rules = fs.readFileSync('firestore.rules', 'utf8');
+  assert.ok(rules.includes('function isValidShopItemBorderGroove('));
+  assert.ok(rules.includes("'borderGroove'"));
+});
+
+test('pointSlots validates, sanitizes, preserves legacy skins, and matches firestore.rules', () => {
+  assert.equal(DEFAULT_POINT_SLOTS_COLOR, '#3b2416');
+  assert.equal(DEFAULT_POINT_SLOTS_HEIGHT, 86);
+
+  const valid = validateSkinItemDraft({
+    id: 'board_with_point_slots',
+    category: 'board',
+    name: 'С настроенными лунками',
+    description: 'Проверка pointSlots в конфиге скина',
+    priceCoins: 350,
+    isActive: true,
+    sortOrder: 54,
+    boardParts: {
+      pointSlots: {
+        enabled: true,
+        color: '#2B4A5E',
+        height: 72,
+      },
+    },
+  });
+  assert.equal(valid.valid, true, valid.errors.join('; '));
+  assert.deepEqual(valid.sanitized?.boardParts?.pointSlots, {
+    enabled: true,
+    color: '#2b4a5e',
+    height: 72,
+  });
+
+  const disabled = validateSkinItemDraft({
+    id: 'board_no_point_slots',
+    category: 'board',
+    name: 'Без лунок',
+    description: 'Лунки отключены',
+    priceCoins: 0,
+    isActive: true,
+    sortOrder: 55,
+    boardParts: {
+      pointSlots: {
+        enabled: false,
+        color: '#3b2416',
+        height: 0,
+      },
+    },
+  });
+  assert.equal(disabled.valid, true, disabled.errors.join('; '));
+  assert.deepEqual(disabled.sanitized?.boardParts?.pointSlots, {
+    enabled: false,
+    color: '#3b2416',
+    height: 0,
+  });
+
+  const badColor = validateSkinItemDraft({
+    id: 'board_bad_point_color',
+    category: 'board',
+    name: 'Неверный цвет лунок',
+    description: 'Неверный hex',
+    priceCoins: 0,
+    isActive: true,
+    sortOrder: 56,
+    boardParts: {
+      pointSlots: { enabled: true, color: 'not-hex', height: 70 },
+    },
+  });
+  assert.equal(badColor.valid, false);
+
+  const badHeightHigh = validateSkinItemDraft({
+    id: 'board_bad_point_height_high',
+    category: 'board',
+    name: 'Высота больше 100',
+    description: 'Высота вне диапазона',
+    priceCoins: 0,
+    isActive: true,
+    sortOrder: 57,
+    boardParts: {
+      pointSlots: { enabled: true, color: '#3b2416', height: 120 },
+    },
+  });
+  assert.equal(badHeightHigh.valid, false);
+
+  const badHeightLow = validateSkinItemDraft({
+    id: 'board_bad_point_height_low',
+    category: 'board',
+    name: 'Отрицательная высота',
+    description: 'Высота меньше 0',
+    priceCoins: 0,
+    isActive: true,
+    sortOrder: 58,
+    boardParts: {
+      pointSlots: { enabled: true, color: '#3b2416', height: -5 },
+    },
+  });
+  assert.equal(badHeightLow.valid, false);
+
+  const withSlotsAssets = resolveEquippedSkinAssets(
+    { ...DEFAULT_EQUIPPED_SKINS, board: 'board_with_point_slots' },
+    ['board_with_point_slots'],
+    [...SKIN_CATALOG, valid.sanitized!]
+  );
+  assert.deepEqual(withSlotsAssets.boardPointSlots, {
+    enabled: true,
+    color: '#2b4a5e',
+    height: 72,
+  });
+
+  const legacyAssets = resolveEquippedSkinAssets(DEFAULT_EQUIPPED_SKINS, [], SKIN_CATALOG);
+  assert.equal(legacyAssets.boardPointSlots, undefined);
+
+  const rules = fs.readFileSync('firestore.rules', 'utf8');
+  assert.ok(rules.includes('function isValidShopItemPointSlots('));
+  assert.ok(rules.includes("'pointSlots'"));
+  assert.ok(!rules.includes("'bearingGroove'"));
+  assert.match(rules, /parts\.size\(\)\s*<=\s*15/);
+});

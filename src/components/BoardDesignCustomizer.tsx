@@ -955,6 +955,27 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
                 />
               </label>
+
+              <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3 py-2 text-xs cursor-pointer">
+                <span className="font-medium text-[var(--color-text-secondary)]">
+                  Цифры шага (+3 / +5)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(draftTheme.showMoveBadges)}
+                  onChange={(e) => {
+                    hasLocalEditsRef.current = true;
+                    setSaveError(null);
+                    setSaveNotice(null);
+                    setDraftTheme((prev) => ({
+                      ...prev,
+                      showMoveBadges: e.target.checked,
+                    }));
+                  }}
+                  data-testid="design-toggle-move-badges"
+                  className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
+                />
+              </label>
             </div>
 
             {GEOMETRY_SLIDERS.map((slider) => {

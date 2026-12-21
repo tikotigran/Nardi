@@ -272,21 +272,49 @@ service cloud.firestore {
         );
     }
 
+    function isValidShopItemBorderGroove(groove) {
+      return groove is map
+        && groove.size() <= 3
+        && groove.keys().hasOnly(['enabled', 'color', 'height'])
+        && (!('enabled' in groove) || groove.enabled is bool)
+        && (!('color' in groove) || isValidHexColor(groove.color))
+        && (!('height' in groove) || (groove.height is int && groove.height >= 0 && groove.height <= 40));
+    }
+
+    function isValidShopItemPointSlots(slots) {
+      return slots is map
+        && slots.size() <= 3
+        && slots.keys().hasOnly(['enabled', 'color', 'height'])
+        && (!('enabled' in slots) || slots.enabled is bool)
+        && (!('color' in slots) || isValidHexColor(slots.color))
+        && (!('height' in slots) || (slots.height is int && slots.height >= 0 && slots.height <= 100));
+    }
+
     function isValidShopItemBoardParts(parts) {
       return parts is map
-        && parts.size() <= 8
+        && parts.size() <= 15
         && parts.keys().hasOnly([
           'leftHalfImageUrl', 'rightHalfImageUrl', 'trianglesLayerImageUrl',
-          'hideDefaultPoints', 'barWidthPx', 'barOffsetPx', 'barColor', 'barOpacity'
+          'hideDefaultPoints', 'showTrianglesLayer', 'showCheckerGlow',
+          'checkerGlowColor', 'checkerGlowIntensity', 'showMoveBadges',
+          'barWidthPx', 'barOffsetPx', 'barColor', 'barOpacity',
+          'borderGroove', 'pointSlots'
         ])
         && (!('leftHalfImageUrl' in parts) || isValidBoardHalfImageUrl(parts.leftHalfImageUrl))
         && (!('rightHalfImageUrl' in parts) || isValidBoardHalfImageUrl(parts.rightHalfImageUrl))
         && (!('trianglesLayerImageUrl' in parts) || isValidAlphaPartImageUrl(parts.trianglesLayerImageUrl, 180000))
         && (!('hideDefaultPoints' in parts) || parts.hideDefaultPoints is bool)
+        && (!('showTrianglesLayer' in parts) || parts.showTrianglesLayer is bool)
+        && (!('showCheckerGlow' in parts) || parts.showCheckerGlow is bool)
+        && (!('checkerGlowColor' in parts) || isValidHexColor(parts.checkerGlowColor))
+        && (!('checkerGlowIntensity' in parts) || (parts.checkerGlowIntensity is int && parts.checkerGlowIntensity >= 0 && parts.checkerGlowIntensity <= 100))
+        && (!('showMoveBadges' in parts) || parts.showMoveBadges is bool)
         && (!('barWidthPx' in parts) || (parts.barWidthPx is int && parts.barWidthPx >= 0 && parts.barWidthPx <= 64))
         && (!('barOffsetPx' in parts) || (parts.barOffsetPx is int && parts.barOffsetPx >= -40 && parts.barOffsetPx <= 40))
         && (!('barColor' in parts) || isValidHexColor(parts.barColor))
-        && (!('barOpacity' in parts) || (parts.barOpacity is int && parts.barOpacity >= 0 && parts.barOpacity <= 100));
+        && (!('barOpacity' in parts) || (parts.barOpacity is int && parts.barOpacity >= 0 && parts.barOpacity <= 100))
+        && (!('borderGroove' in parts) || isValidShopItemBorderGroove(parts.borderGroove))
+        && (!('pointSlots' in parts) || isValidShopItemPointSlots(parts.pointSlots));
     }
 
     function isValidShopItemCheckerParts(parts) {
@@ -498,7 +526,7 @@ service cloud.firestore {
           'checkerStepPercent', 'maxStackHeightPercent', 'checkerSizePercent',
           'firstCheckerOffsetPx', 'checkerReliefDepth', 'triangleHeightPercent',
           'triangleCornerRadiusPx', 'showRailGroove', 'railGrooveHeightPx',
-          'frameWidthPx', 'barWidthPx', 'boardBorderRadiusPx', 'showPointNumbers',
+          'frameWidthPx', 'barWidthPx', 'boardBorderRadiusPx', 'showPointNumbers', 'showMoveBadges',
           'frameColor', 'barColor', 'grooveColor', 'fieldColor',
           'evenPointColor', 'oddPointColor', 'pointBorderColor',
           'whiteCheckerColor', 'whiteCheckerInnerColor',
@@ -528,6 +556,7 @@ service cloud.firestore {
         && (!('diceSoundUrl' in data) || isValidDiceSoundUrl(data.diceSoundUrl))
         && (!('checkerSoundUrl' in data) || isValidCheckerSoundUrl(data.checkerSoundUrl))
         && data.showPointNumbers is bool
+        && (!('showMoveBadges' in data) || data.showMoveBadges is bool)
         && isValidHexColor(data.frameColor)
         && isValidHexColor(data.barColor)
         && isValidHexColor(data.grooveColor)

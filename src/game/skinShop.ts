@@ -16,12 +16,72 @@ export interface BoardSkinParts {
   leftHalfImageUrl?: string;
   rightHalfImageUrl?: string;
   trianglesLayerImageUrl?: string;
-  hideDefaultPoints?: boolean;
+  hideDefaultPoints?: boolean; // Legacy field kept for backward compatibility
+  showTrianglesLayer?: boolean; // Controls ONLY the points/triangles layer (uploaded or default)
+  showCheckerGlow?: boolean; // Soft guiding glow around selected checker & legal moves
+  checkerGlowColor?: string; // #rrggbb calm glow color (default warm gold)
+  checkerGlowIntensity?: number; // 0..100 glow softness/intensity
+  showMoveBadges?: boolean; // Show numeric +3/+5 step badges on move hints (default false)
   barWidthPx?: number; // 0..64
   barOffsetPx?: number; // -40..40
   barColor?: string; // #rrggbb
   barOpacity?: number; // 0..100
+  borderGroove?: BoardBorderGrooveConfig;
+  pointSlots?: BoardPointSlotsConfig;
 }
+
+export interface BoardBorderGrooveConfig {
+  enabled: boolean;
+  color: string; // #rrggbb
+  height: number; // 0..40 px
+}
+
+export interface BoardPointSlotsConfig {
+  enabled: boolean;
+  color: string; // #rrggbb
+  height: number; // 0..100 (% of half-board quadrant height)
+}
+
+export const MIN_POINT_SLOTS_HEIGHT = 0;
+export const MAX_POINT_SLOTS_HEIGHT = 100;
+export const DEFAULT_POINT_SLOTS_HEIGHT = 86;
+export const DEFAULT_POINT_SLOTS_COLOR = '#3b2416';
+
+export const MIN_BORDER_GROOVE_HEIGHT_PX = 0;
+export const MAX_BORDER_GROOVE_HEIGHT_PX = 40;
+export const DEFAULT_BORDER_GROOVE_HEIGHT_PX = 24;
+export const DEFAULT_BORDER_GROOVE_COLOR = '#1e1109';
+
+export interface BorderGroovePreset {
+  id: string;
+  label: string;
+  color: string;
+}
+
+export const BORDER_GROOVE_PRESETS: readonly BorderGroovePreset[] = [
+  { id: 'dark_graphite', label: 'Тёмный графит', color: '#1b1d20' },
+  { id: 'wood', label: 'Дерево', color: '#1e1109' },
+  { id: 'bronze', label: 'Бронза', color: '#4a321d' },
+  { id: 'gold', label: 'Золото', color: '#7a5c29' },
+];
+
+export const DEFAULT_CHECKER_GLOW_COLOR = '#d4a359';
+export const DEFAULT_CHECKER_GLOW_INTENSITY = 55;
+export const DEFAULT_HIT_GLOW_COLOR = '#b85c4e';
+
+export interface CheckerGlowPreset {
+  id: string;
+  label: string;
+  color: string;
+}
+
+export const CHECKER_GLOW_PRESETS: readonly CheckerGlowPreset[] = [
+  { id: 'warm_gold', label: 'Тёплое золото', color: '#d4a359' },
+  { id: 'ivory', label: 'Слоновая кость', color: '#ede2cc' },
+  { id: 'silver', label: 'Серебро', color: '#c3cad4' },
+  { id: 'amber', label: 'Янтарь', color: '#c98a3b' },
+  { id: 'graphite', label: 'Графит', color: '#8a9099' },
+];
 
 export interface CheckerSkinParts {
   whiteImageUrl?: string;
@@ -491,6 +551,53 @@ function sanitizeBoardParts(raw: unknown): BoardSkinParts | undefined {
   if (typeof obj.hideDefaultPoints === 'boolean') {
     out.hideDefaultPoints = obj.hideDefaultPoints;
   }
+  if (typeof obj.showTrianglesLayer === 'boolean') {
+    out.showTrianglesLayer = obj.showTrianglesLayer;
+  }
+  if (typeof obj.showCheckerGlow === 'boolean') {
+    out.showCheckerGlow = obj.showCheckerGlow;
+  }
+  if (typeof obj.checkerGlowColor === 'string' && HEX_COLOR_RE.test(obj.checkerGlowColor.trim())) {
+    out.checkerGlowColor = obj.checkerGlowColor.trim().toLowerCase();
+  }
+  if (typeof obj.checkerGlowIntensity === 'number' && Number.isFinite(obj.checkerGlowIntensity)) {
+    out.checkerGlowIntensity = Math.max(0, Math.min(100, Math.round(obj.checkerGlowIntensity)));
+  }
+  if (typeof obj.showMoveBadges === 'boolean') {
+    out.showMoveBadges = obj.showMoveBadges;
+  }
+  if (obj.borderGroove && typeof obj.borderGroove === 'object') {
+    const g = obj.borderGroove as Record<string, unknown>;
+    const enabled = typeof g.enabled === 'boolean' ? g.enabled : true;
+    const color =
+      typeof g.color === 'string' && HEX_COLOR_RE.test(g.color.trim())
+        ? g.color.trim().toLowerCase()
+        : DEFAULT_BORDER_GROOVE_COLOR;
+    const height =
+      typeof g.height === 'number' && Number.isFinite(g.height)
+        ? Math.max(
+            MIN_BORDER_GROOVE_HEIGHT_PX,
+            Math.min(MAX_BORDER_GROOVE_HEIGHT_PX, Math.round(g.height))
+          )
+        : DEFAULT_BORDER_GROOVE_HEIGHT_PX;
+    out.borderGroove = { enabled, color, height };
+  }
+  if (obj.pointSlots && typeof obj.pointSlots === 'object') {
+    const p = obj.pointSlots as Record<string, unknown>;
+    const enabled = typeof p.enabled === 'boolean' ? p.enabled : true;
+    const color =
+      typeof p.color === 'string' && HEX_COLOR_RE.test(p.color.trim())
+        ? p.color.trim().toLowerCase()
+        : DEFAULT_POINT_SLOTS_COLOR;
+    const height =
+      typeof p.height === 'number' && Number.isFinite(p.height)
+        ? Math.max(
+            MIN_POINT_SLOTS_HEIGHT,
+            Math.min(MAX_POINT_SLOTS_HEIGHT, Math.round(p.height))
+          )
+        : DEFAULT_POINT_SLOTS_HEIGHT;
+    out.pointSlots = { enabled, color, height };
+  }
 
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -649,6 +756,47 @@ export function validateSkinItemDraft(draft: SkinItemDraft): SkinItemValidationR
     }
     if (draft.boardParts.barColor && !HEX_COLOR_RE.test(draft.boardParts.barColor.trim())) {
       errors.push('Цвет бара должен быть в формате #rrggbb.');
+    }
+    if (draft.boardParts.checkerGlowColor && !HEX_COLOR_RE.test(draft.boardParts.checkerGlowColor.trim())) {
+      errors.push('Цвет подсветки фишек должен быть в формате #rrggbb.');
+    }
+    if (
+      draft.boardParts.checkerGlowIntensity !== undefined &&
+      (!Number.isFinite(draft.boardParts.checkerGlowIntensity) ||
+        draft.boardParts.checkerGlowIntensity < 0 ||
+        draft.boardParts.checkerGlowIntensity > 100)
+    ) {
+      errors.push('Интенсивность подсветки должна быть от 0 до 100%.');
+    }
+    if (draft.boardParts.borderGroove) {
+      const g = draft.boardParts.borderGroove;
+      if (g.color && !HEX_COLOR_RE.test(g.color.trim())) {
+        errors.push('Цвет полосы-паза у борта должен быть в формате #rrggbb.');
+      }
+      if (
+        !Number.isFinite(g.height) ||
+        g.height < MIN_BORDER_GROOVE_HEIGHT_PX ||
+        g.height > MAX_BORDER_GROOVE_HEIGHT_PX
+      ) {
+        errors.push(
+          `Высота полосы-паза должна быть от ${MIN_BORDER_GROOVE_HEIGHT_PX} до ${MAX_BORDER_GROOVE_HEIGHT_PX} px.`
+        );
+      }
+    }
+    if (draft.boardParts.pointSlots) {
+      const p = draft.boardParts.pointSlots;
+      if (p.color && !HEX_COLOR_RE.test(p.color.trim())) {
+        errors.push('Цвет лунок (пунктов 1–6) должен быть в формате #rrggbb.');
+      }
+      if (
+        !Number.isFinite(p.height) ||
+        p.height < MIN_POINT_SLOTS_HEIGHT ||
+        p.height > MAX_POINT_SLOTS_HEIGHT
+      ) {
+        errors.push(
+          `Высота лунок (пунктов 1–6) должна быть от ${MIN_POINT_SLOTS_HEIGHT} до ${MAX_POINT_SLOTS_HEIGHT}%.`
+        );
+      }
     }
   }
   if (category === 'checkers' && draft.checkerParts) {
@@ -939,6 +1087,11 @@ export const SKIN_CATALOG: readonly SkinCatalogItem[] = [
       leftHalfImageUrl: '/assets/skins/wolf_board_left.webp',
       rightHalfImageUrl: '/assets/skins/wolf_board_right.webp',
       hideDefaultPoints: true,
+      showTrianglesLayer: false,
+      showCheckerGlow: true,
+      checkerGlowColor: DEFAULT_CHECKER_GLOW_COLOR,
+      checkerGlowIntensity: DEFAULT_CHECKER_GLOW_INTENSITY,
+      showMoveBadges: false,
       barWidthPx: 26,
       barOffsetPx: 0,
       barColor: '#252729',
@@ -1439,10 +1592,17 @@ export interface ActiveSkinAssets {
   boardRightImageUrl?: string;
   boardTrianglesImageUrl?: string;
   boardHideDefaultPoints?: boolean;
+  boardShowTrianglesLayer?: boolean;
+  boardShowCheckerGlow?: boolean;
+  boardCheckerGlowColor?: string;
+  boardCheckerGlowIntensity?: number;
+  boardShowMoveBadges?: boolean;
   boardBarWidthPx?: number;
   boardBarOffsetPx?: number;
   boardBarColor?: string;
   boardBarOpacity?: number;
+  boardBorderGroove?: BoardBorderGrooveConfig;
+  boardPointSlots?: BoardPointSlotsConfig;
   boardImageSource: string;
   boardSkippedReason?: 'not_found' | 'wrong_category' | 'not_owned';
   checkersId: string;
@@ -1583,10 +1743,17 @@ export function resolveEquippedSkinAssets(
     boardRightImageUrl: bp?.rightHalfImageUrl,
     boardTrianglesImageUrl: bp?.trianglesLayerImageUrl,
     boardHideDefaultPoints: bp?.hideDefaultPoints,
+    boardShowTrianglesLayer: bp?.showTrianglesLayer,
+    boardShowCheckerGlow: bp?.showCheckerGlow,
+    boardCheckerGlowColor: bp?.checkerGlowColor,
+    boardCheckerGlowIntensity: bp?.checkerGlowIntensity,
+    boardShowMoveBadges: bp?.showMoveBadges,
     boardBarWidthPx: bp?.barWidthPx,
     boardBarOffsetPx: bp?.barOffsetPx,
     boardBarColor: bp?.barColor,
     boardBarOpacity: bp?.barOpacity,
+    boardBorderGroove: bp?.borderGroove,
+    boardPointSlots: bp?.pointSlots,
     boardImageSource: boardSource,
     ...(board.skippedReason ? { boardSkippedReason: board.skippedReason } : {}),
     checkersId: checkers.id,
