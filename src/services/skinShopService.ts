@@ -16,6 +16,7 @@ import {
   auth,
   db,
   logFirestoreError,
+  waitForAuthReadyWithToken,
 } from '../firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
@@ -83,7 +84,17 @@ export function loadMergedShopCatalog(options?: { activeOnly?: boolean }): SkinC
   return mergeShopCatalog(readLocalShopItems(), options);
 }
 
-function buildShopItemFirestorePayload(
+function stripUndefinedEntries<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export function buildShopItemFirestorePayload(
   item: SkinCatalogItem,
   adminUid: string,
   includeCreatedAt: boolean
@@ -106,22 +117,54 @@ function buildShopItemFirestorePayload(
     payload.createdAt = serverTimestamp();
   }
   if (item.category === 'board') {
-    if (item.boardPatch && Object.keys(item.boardPatch).length > 0) {
-      payload.boardPatch = { ...item.boardPatch };
+    if (item.boardPatch) {
+      const cleanPatch = stripUndefinedEntries(item.boardPatch as Record<string, unknown>);
+      if (Object.keys(cleanPatch).length > 0) {
+        payload.boardPatch = cleanPatch;
+      }
     }
-    if (item.boardParts && Object.keys(item.boardParts).length > 0) {
-      payload.boardParts = { ...item.boardParts };
+    if (item.boardParts) {
+      const cleanParts = stripUndefinedEntries(item.boardParts as Record<string, unknown>);
+      delete cleanParts.bearingGroove;
+      for (const intKey of ['barWidthPx', 'barOffsetPx', 'barOpacity', 'checkerGlowIntensity'] as const) {
+        if (typeof cleanParts[intKey] === 'number' && Number.isFinite(cleanParts[intKey] as number)) {
+          cleanParts[intKey] = Math.round(cleanParts[intKey] as number);
+        }
+      }
+      if (cleanParts.borderGroove && typeof cleanParts.borderGroove === 'object') {
+        const g = stripUndefinedEntries(cleanParts.borderGroove as Record<string, unknown>);
+        if (typeof g.height === 'number' && Number.isFinite(g.height)) {
+          g.height = Math.round(g.height);
+        }
+        cleanParts.borderGroove = g;
+      }
+      if (cleanParts.pointSlots && typeof cleanParts.pointSlots === 'object') {
+        const p = stripUndefinedEntries(cleanParts.pointSlots as Record<string, unknown>);
+        if (typeof p.height === 'number' && Number.isFinite(p.height)) {
+          p.height = Math.round(p.height);
+        }
+        cleanParts.pointSlots = p;
+      }
+      if (Object.keys(cleanParts).length > 0) {
+        payload.boardParts = cleanParts;
+      }
     }
     if (item.previewSwatches && item.previewSwatches.length === 3) {
       payload.previewSwatches = [...item.previewSwatches];
     }
   } else if (item.category === 'checkers') {
     if (item.checkerStyle) payload.checkerStyle = item.checkerStyle;
-    if (item.checkerColors && Object.keys(item.checkerColors).length > 0) {
-      payload.checkerColors = { ...item.checkerColors };
+    if (item.checkerColors) {
+      const cleanColors = stripUndefinedEntries(item.checkerColors as Record<string, unknown>);
+      if (Object.keys(cleanColors).length > 0) {
+        payload.checkerColors = cleanColors;
+      }
     }
-    if (item.checkerParts && Object.keys(item.checkerParts).length > 0) {
-      payload.checkerParts = { ...item.checkerParts };
+    if (item.checkerParts) {
+      const cleanParts = stripUndefinedEntries(item.checkerParts as Record<string, unknown>);
+      if (Object.keys(cleanParts).length > 0) {
+        payload.checkerParts = cleanParts;
+      }
     }
   } else if (item.category === 'dice') {
     if (item.diceStyle) payload.diceStyle = item.diceStyle;
@@ -229,18 +272,39 @@ export async function adminSaveShopItem(params: {
     };
   }
 
-  const effectiveUid = auth.currentUser?.uid || params.adminUid;
+  const activeUser = await waitForAuthReadyWithToken(auth.currentUser);
+  if (!activeUser) {
+    throw new Error(
+      'Вы не авторизованы в Firebase. Войдите как администратор (Google) и повторите сохранение.'
+    );
+  }
+  const effectiveUid = activeUser.uid;
   const itemRef = doc(db, 'shop_items', savedItem.id);
+
+  let stage: 'read_existing' | 'batch_commit' = 'read_existing';
+  let debugPayloadKeys: string[] = [];
+  let debugBoardPartsKeys: string[] = [];
+  let debugDocExists = false;
+  let debugHasExistingCreatedAt = false;
+  let debugExistingIdMatches = true;
 
   try {
     const existingSnap = await getDoc(itemRef);
     const docExists = existingSnap.exists();
+    debugDocExists = docExists;
+    const existingData = docExists ? (existingSnap.data() as Record<string, unknown>) : undefined;
+    if (docExists && existingData && 'id' in existingData && existingData.id !== savedItem.id) {
+      debugExistingIdMatches = false;
+    }
     const payload = buildShopItemFirestorePayload(savedItem, effectiveUid, !docExists);
-    if (docExists) {
-      const prevCreated = existingSnap.data()?.createdAt;
-      if (prevCreated) {
-        payload.createdAt = prevCreated;
-      }
+    if (docExists && existingData && 'createdAt' in existingData) {
+      debugHasExistingCreatedAt = true;
+      payload.createdAt = existingData.createdAt;
+    }
+
+    debugPayloadKeys = Object.keys(payload);
+    if (payload.boardParts && typeof payload.boardParts === 'object') {
+      debugBoardPartsKeys = Object.keys(payload.boardParts as Record<string, unknown>);
     }
 
     const operation = docExists ? 'update' : 'create';
@@ -259,6 +323,7 @@ export async function adminSaveShopItem(params: {
       },
     });
 
+    stage = 'batch_commit';
     const batch = writeBatch(db);
     batch.set(itemRef, payload);
     batch.set(doc(db, 'adminAuditLog', audit.logId), {
@@ -277,8 +342,30 @@ export async function adminSaveShopItem(params: {
   } catch (error) {
     const code = extractFirestoreErrorCode(error);
     if (code === 'permission-denied') {
+      const diag = {
+        stage,
+        path: `shop_items/${savedItem.id}`,
+        docExists: debugDocExists,
+        hasExistingCreatedAt: debugHasExistingCreatedAt,
+        existingIdMatches: debugExistingIdMatches,
+        authUid: activeUser.uid,
+        authEmail: activeUser.email ?? null,
+        emailVerified: activeUser.emailVerified,
+        payloadKeys: debugPayloadKeys,
+        boardPartsKeys: debugBoardPartsKeys,
+        borderGroove: savedItem.boardParts?.borderGroove ?? null,
+        pointSlots: savedItem.boardParts?.pointSlots ?? null,
+      };
+      console.error('[adminSaveShopItem] permission-denied diagnostics:', diag);
+      logFirestoreError(
+        error,
+        stage === 'read_existing' ? OperationType.GET : OperationType.WRITE,
+        `shop_items/${savedItem.id}`
+      );
+      const authSummary = `${activeUser.email ?? 'no-email'}/${activeUser.emailVerified ? 'verified' : 'unverified'}`;
+      const detailLine = `[${stage} | ${savedItem.id} | exists:${debugDocExists ? 'yes' : 'no'} | createdAt:${debugHasExistingCreatedAt ? 'yes' : 'no'} | idOk:${debugExistingIdMatches ? 'yes' : 'no'} | parts:${debugBoardPartsKeys.length} | auth:${authSummary}]`;
       throw new Error(
-        'Нет прав Firestore для записи в shop_items. Убедитесь, что вы вошли как администратор и опубликовали обновлённые правила firestore.rules в Firebase Console (inardi-df7fc → (default) → Rules).'
+        `Нет прав Firestore для записи в shop_items. Убедитесь, что вы вошли как администратор и опубликовали обновлённые правила firestore.rules в Firebase Console (inardi-df7fc → (default) → Rules). ${detailLine}`
       );
     }
     logFirestoreError(error, OperationType.WRITE, `shop_items/${savedItem.id}`);
