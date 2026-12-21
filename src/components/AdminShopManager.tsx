@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Coins,
+  Copy,
   Eye,
   EyeOff,
   Loader2,
@@ -150,6 +151,9 @@ export const AdminShopManager: React.FC<AdminShopManagerProps> = ({
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [rulesCopyBusy, setRulesCopyBusy] = useState(false);
+  const [rulesCopied, setRulesCopied] = useState(false);
+  const [rulesFallbackText, setRulesFallbackText] = useState<string | null>(null);
 
   // Add / edit form state
   const [formOpen, setFormOpen] = useState(false);
@@ -403,6 +407,65 @@ export const AdminShopManager: React.FC<AdminShopManagerProps> = ({
     }
   };
 
+  const handleCopyFirestoreRules = async () => {
+    setRulesCopyBusy(true);
+    setRulesCopied(false);
+    try {
+      const mod = await import('../../firestore.rules?raw');
+      const rulesText = typeof mod.default === 'string' ? mod.default : '';
+      if (!rulesText.startsWith("rules_version = '2';")) {
+        throw new Error('Не удалось загрузить корректный файл firestore.rules.');
+      }
+      let copied = false;
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(rulesText);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      if (!copied && typeof document !== 'undefined') {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = rulesText;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.left = '-9999px';
+          ta.style.top = '0';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          copied = document.execCommand('copy');
+          document.body.removeChild(ta);
+        } catch {
+          copied = false;
+        }
+      }
+      if (copied) {
+        setRulesCopied(true);
+        setRulesFallbackText(null);
+        showNotice(
+          'firestore.rules скопирован! В Firebase Console (inardi-df7fc → (default) → Rules) нажмите Ctrl+A → Delete → Ctrl+V → Publish.'
+        );
+        window.setTimeout(() => setRulesCopied(false), 3000);
+      } else {
+        setRulesFallbackText(rulesText);
+        showNotice(
+          'Выделите весь текст в поле ниже (Ctrl+A → Ctrl+C) и вставьте в Firebase Console → (default) → Rules.'
+        );
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Не удалось прочитать файл firestore.rules.'
+      );
+    } finally {
+      setRulesCopyBusy(false);
+    }
+  };
+
   return (
     <section
       className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5 space-y-4"
@@ -428,6 +491,27 @@ export const AdminShopManager: React.FC<AdminShopManagerProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {isFirebase && (
+            <button
+              type="button"
+              disabled={rulesCopyBusy}
+              onClick={() => void handleCopyFirestoreRules()}
+              data-testid="admin-copy-firestore-rules-btn"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-500/45 bg-amber-950/35 hover:bg-amber-900/45 disabled:opacity-50 text-xs font-semibold text-amber-100 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              {rulesCopyBusy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : rulesCopied ? (
+                <Check className="w-3.5 h-3.5 text-emerald-300" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {rulesCopied ? 'Скопировано!' : 'Скопировать firestore.rules'}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             disabled={seedBusy}
@@ -483,6 +567,30 @@ export const AdminShopManager: React.FC<AdminShopManagerProps> = ({
           className="rounded-xl border border-emerald-500/45 bg-emerald-950/35 px-3.5 py-2.5 text-xs font-medium text-emerald-100"
         >
           {notice}
+        </div>
+      )}
+
+      {rulesFallbackText !== null && (
+        <div className="rounded-xl border border-amber-500/45 bg-amber-950/30 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2 text-xs text-amber-100">
+            <span className="font-semibold">
+              Актуальный firestore.rules (нажмите внутри → Ctrl+A → Ctrl+C):
+            </span>
+            <button
+              type="button"
+              onClick={() => setRulesFallbackText(null)}
+              className="px-2 py-0.5 rounded border border-amber-500/40 hover:bg-amber-900/40 text-[11px] cursor-pointer"
+            >
+              Закрыть
+            </button>
+          </div>
+          <textarea
+            readOnly
+            value={rulesFallbackText}
+            onFocus={(e) => e.currentTarget.select()}
+            data-testid="admin-firestore-rules-textarea"
+            className="w-full h-56 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2 font-mono text-[11px] text-[var(--color-text)] focus:outline-none"
+          />
         </div>
       )}
 
