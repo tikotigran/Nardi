@@ -122,7 +122,7 @@ export const OpponentProfileModal: React.FC<OpponentProfileModalProps> = ({
       aria-label={`Профиль соперника: ${player.name}`}
     >
       <div
-        className="relative w-full max-w-sm rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-5 shadow-2xl"
+        className="emerald-modal-frameless relative w-full max-w-sm rounded-3xl p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -199,7 +199,7 @@ export const OpponentProfileModal: React.FC<OpponentProfileModalProps> = ({
           </div>
         </div>
 
-        <div className="mt-4 rounded-xl border border-[var(--color-border)] bg-gradient-to-br from-[var(--color-surface-elevated)] to-[var(--color-surface-subtle)] p-4">
+        <div className="mt-5 pt-4 border-t border-white/[0.07]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
               Рейтинг (ELO)

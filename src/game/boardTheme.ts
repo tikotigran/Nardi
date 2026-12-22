@@ -72,9 +72,9 @@ export const DEFAULT_BOARD_THEME: BoardThemeConfig = {
   whiteCheckerInnerColor: '#e7d4b1',
   blackCheckerColor: '#2b211e',
   blackCheckerInnerColor: '#1d1614',
-  appBgColor: '#140f0b',
-  panelBgColor: '#1a110b',
-  accentColor: '#d4a359',
+  appBgColor: '#07130f',
+  panelBgColor: '#0b1d17',
+  accentColor: '#d8b25e',
   checkerStyle: 'classic',
   diceStyle: 'classic',
   diceSizePercent: 100,
@@ -578,46 +578,69 @@ export function getContrastTextColor(hex: string): string {
 export function deriveAppThemeCssVars(
   theme: BoardThemeConfig
 ): Record<string, string> {
-  const isLightPanel = getRelativeLuminance(theme.panelBgColor) > 0.58;
-  const bgCenter = adjustHexColor(theme.appBgColor, isLightPanel ? -10 : 26);
-  const bgEdge = adjustHexColor(theme.appBgColor, isLightPanel ? -22 : -8);
+  // Harmonize legacy wood-shell defaults with the emerald-gold site design system
+  const normalizedAppBg =
+    theme.appBgColor.toLowerCase() === '#140f0b' ? '#07130f' : theme.appBgColor;
+  const normalizedPanelBg =
+    theme.panelBgColor.toLowerCase() === '#1a110b' ? '#0b1d17' : theme.panelBgColor;
+  const normalizedAccent =
+    theme.accentColor.toLowerCase() === '#d4a359' ? '#d8b25e' : theme.accentColor;
 
-  const surfaceSubtle = adjustHexColor(theme.panelBgColor, isLightPanel ? -12 : -7);
-  const surfaceElevated = adjustHexColor(theme.panelBgColor, isLightPanel ? 10 : 14);
-  const surfaceHover = adjustHexColor(theme.panelBgColor, isLightPanel ? -18 : 26);
-  const surfaceActive = adjustHexColor(theme.panelBgColor, isLightPanel ? -26 : 34);
-  const borderSubtle = adjustHexColor(theme.panelBgColor, isLightPanel ? -26 : 26);
-  const border = adjustHexColor(theme.panelBgColor, isLightPanel ? -42 : 42);
-  const borderStrong = mixHexColor(
-    adjustHexColor(theme.panelBgColor, isLightPanel ? -60 : 58),
-    theme.accentColor,
-    0.26
-  );
+  const isLightPanel = getRelativeLuminance(normalizedPanelBg) > 0.58;
+  const bgCenter = isLightPanel
+    ? adjustHexColor(normalizedAppBg, -10)
+    : '#0f2a21';
+  const bgEdge = adjustHexColor(normalizedAppBg, isLightPanel ? -22 : -4);
 
-  const accentHover = adjustHexColor(theme.accentColor, isLightPanel ? -14 : 16);
-  const accentDeep = adjustHexColor(theme.accentColor, -34);
-  const accentText = getContrastTextColor(theme.accentColor);
-  const accentSoft = hexToRgba(theme.accentColor, 0.18);
-  const accentBorder = hexToRgba(theme.accentColor, 0.55);
+  const surfaceSubtle = adjustHexColor(normalizedPanelBg, isLightPanel ? -12 : -4);
+  const surfaceElevated = adjustHexColor(normalizedPanelBg, isLightPanel ? 10 : 10);
+  const surfaceHover = adjustHexColor(normalizedPanelBg, isLightPanel ? -18 : 20);
+  const surfaceActive = adjustHexColor(normalizedPanelBg, isLightPanel ? -26 : 28);
+  const borderSubtle = isLightPanel
+    ? 'rgba(26, 16, 8, 0.08)'
+    : 'rgba(255, 255, 255, 0.07)';
+  const border = isLightPanel
+    ? 'rgba(26, 16, 8, 0.14)'
+    : hexToRgba(normalizedAccent, 0.14);
+  const borderStrong = isLightPanel
+    ? 'rgba(26, 16, 8, 0.28)'
+    : hexToRgba(normalizedAccent, 0.34);
 
-  const primaryText = isLightPanel ? '#1a1008' : '#faf2e4';
-  const secondaryText = mixHexColor(primaryText, theme.panelBgColor, 0.18);
-  const mutedText = mixHexColor(primaryText, theme.panelBgColor, 0.34);
-  const dimText = mixHexColor(primaryText, theme.panelBgColor, 0.48);
+  const accentHover = adjustHexColor(normalizedAccent, isLightPanel ? -14 : 18);
+  const accentBright = adjustHexColor(normalizedAccent, isLightPanel ? -18 : 26);
+  const accentDeep = adjustHexColor(normalizedAccent, -38);
+  const accentText = isLightPanel ? '#faf2e4' : '#07130f';
+  const accentSoft = hexToRgba(normalizedAccent, 0.14);
+  const accentBorder = hexToRgba(normalizedAccent, 0.45);
 
-  const scrollbar = adjustHexColor(theme.panelBgColor, isLightPanel ? -48 : 54);
-  const scrollbarHover = mixHexColor(
-    adjustHexColor(theme.panelBgColor, isLightPanel ? -62 : 66),
-    theme.accentColor,
-    0.35
-  );
+  const primaryText = isLightPanel ? '#0b1914' : '#f7f2e7';
+  const secondaryText = isLightPanel
+    ? mixHexColor(primaryText, normalizedPanelBg, 0.18)
+    : '#d5cfc0';
+  const mutedText = isLightPanel
+    ? mixHexColor(primaryText, normalizedPanelBg, 0.34)
+    : '#9eb3aa';
+  const dimText = isLightPanel
+    ? mixHexColor(primaryText, normalizedPanelBg, 0.48)
+    : '#738d82';
+
+  const scrollbar = isLightPanel
+    ? 'rgba(26, 16, 8, 0.22)'
+    : hexToRgba(normalizedAccent, 0.22);
+  const scrollbarHover = isLightPanel
+    ? 'rgba(26, 16, 8, 0.38)'
+    : hexToRgba(normalizedAccent, 0.42);
+
+  const bgRadial = isLightPanel
+    ? `radial-gradient(ellipse at 50% 30%, ${bgCenter} 0%, ${normalizedAppBg} 68%, ${bgEdge} 100%)`
+    : `radial-gradient(ellipse at 50% 22%, rgba(31, 111, 84, 0.28) 0%, rgba(9, 25, 19, 0.94) 56%, ${bgEdge} 100%)`;
 
   return {
     // Unified semantic theme tokens
-    '--color-bg': theme.appBgColor,
+    '--color-bg': normalizedAppBg,
     '--color-bg-deep': bgEdge,
     '--color-bg-center': bgCenter,
-    '--color-surface': theme.panelBgColor,
+    '--color-surface': normalizedPanelBg,
     '--color-surface-subtle': surfaceSubtle,
     '--color-surface-elevated': surfaceElevated,
     '--color-surface-hover': surfaceHover,
@@ -625,7 +648,8 @@ export function deriveAppThemeCssVars(
     '--color-border': border,
     '--color-border-subtle': borderSubtle,
     '--color-border-strong': borderStrong,
-    '--color-accent': theme.accentColor,
+    '--color-accent': normalizedAccent,
+    '--color-accent-bright': accentBright,
     '--color-accent-hover': accentHover,
     '--color-accent-deep': accentDeep,
     '--color-accent-text': accentText,
@@ -638,13 +662,13 @@ export function deriveAppThemeCssVars(
     '--color-scrollbar': scrollbar,
     '--color-scrollbar-hover': scrollbarHover,
     // Backward-compatible app theme aliases
-    '--app-bg-color': theme.appBgColor,
-    '--app-bg-radial': `radial-gradient(ellipse at 50% 35%, ${bgCenter} 0%, ${theme.appBgColor} 68%, ${bgEdge} 100%)`,
-    '--app-panel-bg': theme.panelBgColor,
+    '--app-bg-color': normalizedAppBg,
+    '--app-bg-radial': bgRadial,
+    '--app-panel-bg': normalizedPanelBg,
     '--app-panel-surface': surfaceElevated,
     '--app-panel-surface-hover': surfaceHover,
     '--app-panel-border': border,
-    '--app-accent': theme.accentColor,
+    '--app-accent': normalizedAccent,
     '--app-accent-hover': accentHover,
     '--app-accent-text': accentText,
   };

@@ -35,6 +35,7 @@ import {
 } from '../services/walletLogic';
 import {
   formatCredits,
+  formatCreditsAmount,
   formatShopCoins,
   getShopCoinsBalance,
 } from '../game/skinShop';
@@ -249,7 +250,7 @@ export const WalletPanel: React.FC<WalletPanelProps> = ({
               className="mt-1.5 font-mono-tabular text-2xl font-bold text-emerald-100"
               data-testid="wallet-available-balance"
             >
-              {formatCredits(wallet.balance)}
+              {formatCreditsAmount(wallet.balance)}
             </div>
             <div className="mt-1 text-[11px] text-[#9ebea9]">
               Используются только для ставок за столами (не списываются на скины).

@@ -5,9 +5,9 @@ import {
   BookOpen,
   ChevronDown,
   Cpu,
+  Dices,
   Gift,
   Globe,
-  Layers,
   LifeBuoy,
   LogIn,
   LogOut,
@@ -42,16 +42,17 @@ import {
   inspectLobbyTableVisibility,
 } from '../services/lobbyService';
 import {
-  DEFAULT_RAKE_PERCENT,
   MIN_TABLE_STAKE,
-  PLATFORM_FEE_ENABLED,
   STAKE_PRESETS,
-  calculateMatchSettlement,
+  clampStakeSliderIndex,
+  getMaxAffordableStakeIndex,
   normalizeStake,
   validateTableStake,
 } from '../services/walletLogic';
+import { resolveScoringModeForTarget } from '../services/matchService';
 import {
-  formatCredits,
+  formatCreditsAmount,
+  formatStakeStepLabel,
   getShopCoinsBalance,
 } from '../game/skinShop';
 import { AvatarDisplay } from './AvatarDisplay';
@@ -122,7 +123,6 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   authUser,
   authError,
   isAdmin = false,
-  economyConfig,
   transport,
   currentActorId,
   tables,
@@ -188,27 +188,16 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
 
   const [newMode, setNewMode] = useState<GameMode>(defaultConfig.mode);
   const [newTarget, setNewTarget] = useState<TargetScore>(
-    defaultConfig.targetScore ?? 1
+    defaultConfig.targetScore === 5 ? 5 : 1
   );
-  const [newScoring, setNewScoring] = useState<ScoringMode>(
-    defaultConfig.scoringMode ?? 'wins'
-  );
-  const [newColor, setNewColor] = useState<TableColorChoice>('auto');
   const [newDifficulty, setNewDifficulty] = useState<AIDifficulty>(
     defaultConfig.aiDifficulty
   );
-  const [newStake, setNewStake] = useState<number>(MIN_TABLE_STAKE);
+  const [stakeIndex, setStakeIndex] = useState<number>(0);
 
   const targetOptions: { value: TargetScore; label: string }[] = [
     { value: 1, label: t('lobbyFormat1Game') },
-    { value: 3, label: t('lobbyFormatToN', { n: 3 }) },
     { value: 5, label: t('lobbyFormatToN', { n: 5 }) },
-  ];
-
-  const colorOptions: { value: TableColorChoice; label: string }[] = [
-    { value: 'auto', label: t('colorAuto') },
-    { value: 'white', label: t('white') },
-    { value: 'black', label: t('black') },
   ];
 
   const aiDifficultyOptions: { value: AIDifficulty; label: string }[] = [
@@ -250,39 +239,46 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     return `${iso} (${deltaSec >= 0 ? `${deltaSec}s ago` : `in ${-deltaSec}s`})`;
   };
 
-  const activeRakePercent = PLATFORM_FEE_ENABLED
-    ? economyConfig?.rakePercent ?? DEFAULT_RAKE_PERCENT
-    : 0;
   const isBanned = profile.isBanned === true;
 
-  const normalizedStake = normalizeStake(newStake);
-  const stakeValidationError =
-    setupTargetKind === 'online' ? validateTableStake(normalizedStake) : null;
-  const insufficientCreateBalance =
-    setupTargetKind === 'online' && normalizedStake > wallet.balance;
-  const stakeSettlementPreview = useMemo(
-    () => calculateMatchSettlement(normalizedStake * 2, activeRakePercent),
-    [activeRakePercent, normalizedStake]
+  const maxAffordableStakeIndex = useMemo(
+    () => getMaxAffordableStakeIndex(wallet.balance),
+    [wallet.balance]
   );
+  const effectiveStakeIndex = clampStakeSliderIndex(stakeIndex, wallet.balance);
+  const selectedStake = STAKE_PRESETS[effectiveStakeIndex];
+  const stakeValidationError =
+    setupTargetKind === 'online' ? validateTableStake(selectedStake) : null;
+  const insufficientCreateBalance =
+    setupTargetKind === 'online' &&
+    (maxAffordableStakeIndex < 0 || selectedStake > wallet.balance);
+  const sliderFillPct =
+    STAKE_PRESETS.length > 1
+      ? (effectiveStakeIndex / (STAKE_PRESETS.length - 1)) * 100
+      : 0;
+  const sliderMaxAffordablePct =
+    maxAffordableStakeIndex >= 0 && STAKE_PRESETS.length > 1
+      ? (maxAffordableStakeIndex / (STAKE_PRESETS.length - 1)) * 100
+      : 0;
 
   const openSetupModal = (kind: 'online' | 'ai') => {
     setNewMode(defaultConfig.mode);
-    setNewTarget(defaultConfig.targetScore ?? 1);
-    setNewScoring(defaultConfig.scoringMode ?? 'wins');
+    setNewTarget(defaultConfig.targetScore === 5 ? 5 : 1);
     setNewDifficulty(defaultConfig.aiDifficulty);
-    setNewStake(MIN_TABLE_STAKE);
+    setStakeIndex(0);
     setSetupTargetKind(kind);
   };
 
   const handleConfirmSetup = async (e: React.FormEvent) => {
     e.preventDefault();
+    const resolvedScoring = resolveScoringModeForTarget(newTarget);
     if (setupTargetKind === 'ai') {
       setSetupTargetKind(null);
       onStartBotMatch({
         mode: newMode,
         targetScore: newTarget,
-        scoringMode: newScoring,
-        colorChoice: newColor,
+        scoringMode: resolvedScoring,
+        colorChoice: 'auto',
         aiDifficulty: newDifficulty,
       });
       return;
@@ -291,7 +287,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     if (
       insufficientCreateBalance ||
       stakeValidationError ||
-      normalizedStake < MIN_TABLE_STAKE
+      selectedStake < MIN_TABLE_STAKE
     ) {
       return;
     }
@@ -299,9 +295,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     await onCreateTable({
       mode: newMode,
       targetScore: newTarget,
-      scoringMode: newScoring,
-      colorChoice: newColor,
-      stake: normalizedStake,
+      scoringMode: resolvedScoring,
+      colorChoice: 'auto',
+      stake: selectedStake,
     });
     setSetupTargetKind(null);
   };
@@ -313,7 +309,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     >
       <div className="max-w-6xl w-full mx-auto flex-1 min-h-0 flex flex-col gap-2.5 sm:gap-4">
         {/* Minimalist Single-Row Top Bar: Brand left, Balance + Profile Menu right */}
-        <header className="shrink-0 touch-none flex items-center justify-between gap-2 sm:gap-4 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 px-2.5 py-1.5 sm:px-5 sm:py-3 shadow-lg">
+        <header className="shrink-0 touch-none flex items-center justify-between gap-2 sm:gap-4 rounded-2xl emerald-panel px-2.5 py-1.5 sm:px-5 sm:py-3">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             <svg
               viewBox="0 0 56 56"
@@ -408,13 +404,11 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               data-testid="lobby-wallet-btn"
               aria-label="Кредиты для ставок — реклама и обмен монет"
               title="Кредиты (credits) — бесплатная реклама и обмен"
-              className="inline-flex items-center justify-center gap-1 h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl border border-emerald-400/50 bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-[11px] sm:text-sm font-bold text-emerald-200 leading-none transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl border border-emerald-400/35 bg-emerald-950/35 hover:bg-emerald-900/40 text-[11px] sm:text-sm font-bold text-emerald-200 leading-none transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span className="text-xs sm:text-sm leading-none shrink-0" aria-hidden="true">
-                💵
-              </span>
+              <Banknote className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
               <span className="font-mono-tabular leading-none" data-testid="lobby-wallet-balance">
-                {wallet.balance.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')}
+                {formatCreditsAmount(wallet.balance)}
               </span>
             </button>
 
@@ -633,7 +627,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
         </header>
 
         {/* Lobby Workspace: Title + Actions, Mode Filter + Refresh, Open Tables */}
-        <section className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-3 sm:p-5 gap-2.5 sm:gap-3.5 shadow-xl flex-1 min-h-0 flex flex-col overflow-hidden">
+        <section className="rounded-2xl emerald-panel p-3 sm:p-5 gap-2.5 sm:gap-3.5 flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* Panel Header Row 1: Title + Meta on left, Bot & Create Table buttons on right */}
           <div className="shrink-0 touch-none flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
             <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
@@ -659,7 +653,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 disabled={busy}
                 onClick={() => openSetupModal('ai')}
                 data-testid="open-bot-match-btn"
-                className="inline-flex items-center justify-center gap-1.5 h-9 sm:h-10 px-2.5 sm:px-4 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50 text-xs sm:text-sm font-semibold text-[var(--color-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 h-9 sm:h-10 px-2.5 sm:px-4 rounded-full border border-[var(--color-border-strong)] bg-white/[0.04] hover:bg-emerald-900/35 disabled:opacity-50 text-xs sm:text-sm font-semibold text-[var(--color-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Cpu className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
                 <span className="truncate">{t('lobbyPlayBot')}</span>
@@ -670,7 +664,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 disabled={busy || isBanned}
                 onClick={() => openSetupModal('online')}
                 data-testid="open-create-table-btn"
-                className="inline-flex items-center justify-center gap-1.5 h-9 sm:h-10 px-2.5 sm:px-4 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--color-accent-text)] shadow-md transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                className="gold-cta-btn inline-flex items-center justify-center gap-1.5 h-9 sm:h-10 px-3 sm:px-5 rounded-full disabled:opacity-50 text-xs sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
               >
                 <Plus className="w-4 h-4 shrink-0" />
                 <span className="truncate">{t('lobbyCreateTable')}</span>
@@ -837,7 +831,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   disabled={busy || isBanned}
                   onClick={() => openSetupModal('online')}
                   data-testid="empty-create-table-btn"
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--color-accent-text)] transition-all whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+                  className="gold-cta-btn inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:px-6 sm:py-2.5 rounded-full disabled:opacity-50 text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Plus className="w-4 h-4 shrink-0" />
                   <span className="truncate">{t('lobbyCreateTable')}</span>
@@ -847,7 +841,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   disabled={busy}
                   onClick={() => openSetupModal('ai')}
                   data-testid="empty-play-bot-btn"
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:px-5 sm:py-2.5 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs sm:text-sm font-semibold text-[var(--color-text)] transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:px-5 sm:py-2.5 rounded-full border border-[var(--color-border-strong)] bg-white/[0.04] hover:bg-emerald-900/35 text-xs sm:text-sm font-semibold text-[var(--color-text)] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <Cpu className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
                   <span className="truncate">{t('lobbyPlayBot')}</span>
@@ -873,7 +867,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     data-testid="open-table-card"
                     data-table-mode={table.mode}
                     data-table-stake={tableStake}
-                    className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-4 flex flex-col justify-between gap-3.5 hover:border-[var(--color-border-strong)] transition-colors"
+                    className="rounded-2xl border border-[var(--color-border)] bg-white/[0.03] p-4 flex flex-col justify-between gap-3.5 hover:border-[var(--color-border-strong)] hover:bg-emerald-950/35 transition-colors"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
@@ -903,17 +897,18 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       </div>
                     </div>
 
-                    {/* Stake & Pot Highlight Row */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-[var(--color-surface-subtle)] px-3 py-2 text-xs">
+                    {/* Stake & Pot Highlight Row (minimal hairline, single Banknote icon) */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[var(--color-border-subtle)] text-xs">
                       <div
                         className="inline-flex items-center gap-1.5 font-semibold"
                         data-testid="table-stake-badge"
                         title="Ставки в комнатах списываются только в зелёных купюрах (credits)"
                       >
                         <Banknote
-                          className={`w-3.5 h-3.5 ${
+                          className={`w-4 h-4 shrink-0 ${
                             tableStake > 0 ? 'text-emerald-400' : 'text-[var(--color-text-dim)]'
                           }`}
+                          aria-hidden="true"
                         />
                         <span
                           className={
@@ -923,13 +918,13 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                           }
                         >
                           {tableStake > 0
-                            ? t('lobbyStakeValue', { stake: formatCredits(tableStake) })
+                            ? t('lobbyStakeValue', { stake: formatCreditsAmount(tableStake) })
                             : t('lobbyFreeTable')}
                         </span>
                       </div>
                       {tableStake > 0 ? (
-                        <div className="text-[11px] text-emerald-300/80 font-mono-tabular">
-                          {t('lobbyPotTimer', { pot: formatCredits(tableStake * 2) })}
+                        <div className="inline-flex items-center gap-1 text-[11px] text-[var(--color-accent)] font-mono-tabular">
+                          <span>{t('lobbyPotTimer', { pot: formatCreditsAmount(tableStake * 2) })}</span>
                         </div>
                       ) : (
                         <div className="text-[11px] text-[var(--color-text-dim)]">
@@ -981,14 +976,16 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                           void onJoinTable(table.roomCode);
                         }}
                         data-testid="join-table-btn"
-                        className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed ${
+                        className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed ${
                           insufficientJoinBalance && onOpenBalanceModal
-                            ? 'border border-amber-500/60 bg-amber-950/60 text-amber-100 hover:bg-amber-900/60'
-                            : 'bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:bg-[var(--color-surface-active)] disabled:text-[var(--color-text-dim)] text-[var(--color-accent-text)]'
+                            ? 'border border-amber-400/50 bg-amber-950/50 text-amber-100 hover:bg-amber-900/60'
+                            : 'gold-cta-btn disabled:opacity-45 disabled:shadow-none'
                         }`}
                       >
                         {insufficientJoinBalance && onOpenBalanceModal ? (
                           <LifeBuoy className="w-3.5 h-3.5 text-amber-300" />
+                        ) : tableStake > 0 ? (
+                          <Banknote className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         ) : (
                           <Globe className="w-3.5 h-3.5" />
                         )}
@@ -997,10 +994,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                             ? t('lobbyYourTable')
                             : insufficientJoinBalance
                             ? onOpenBalanceModal
-                              ? `Пополнить (нужно ${formatCredits(tableStake)})`
-                              : t('lobbyNeedCoins', { stake: formatCredits(tableStake) })
+                              ? `Пополнить (${formatCreditsAmount(tableStake)})`
+                              : t('lobbyNeedCoins', { stake: formatCreditsAmount(tableStake) })
                             : tableStake > 0
-                            ? t('lobbyJoinFor', { stake: formatCredits(tableStake) })
+                            ? t('lobbyJoinFor', { stake: formatCreditsAmount(tableStake) })
                             : t('lobbyJoinTable')}
                         </span>
                       </button>
@@ -1014,26 +1011,37 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
         </section>
       </div>
 
-      {/* Unified Match Setup Modal */}
+      {/* Frameless Emerald-Gold Match Setup Modal */}
       {setupTargetKind !== null && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md"
           role="dialog"
           aria-modal="true"
           aria-labelledby="create-table-title"
           data-testid="create-table-modal"
+          onClick={() => setSetupTargetKind(null)}
         >
-          <div className="w-full max-w-md max-h-[92vh] overflow-y-auto overscroll-contain touch-pan-y theme-scrollbar rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] p-5 sm:p-6 shadow-2xl">
-            <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-[var(--color-border-subtle)]">
-              <div className="flex items-center gap-2.5">
+          <div
+            className="emerald-modal-frameless relative w-full max-w-[540px] max-h-[92vh] overflow-y-auto overscroll-contain touch-pan-y theme-scrollbar rounded-3xl text-[var(--color-text)] px-5 py-6 sm:px-8 sm:py-7"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header: Gold Dice Icon + Bold Uppercase Gold Title + Minimal Close */}
+            <div className="flex items-center justify-between gap-3 pb-5 border-b border-white/[0.07]">
+              <div className="flex items-center gap-3 min-w-0">
                 {setupTargetKind === 'ai' ? (
-                  <Cpu className="w-5 h-5 text-[var(--color-accent)]" />
+                  <Cpu
+                    className="w-6 h-6 sm:w-7 sm:h-7 text-[var(--color-accent-bright)] shrink-0 drop-shadow-[0_0_12px_rgba(240,207,125,0.45)]"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <Layers className="w-5 h-5 text-[var(--color-accent)]" />
+                  <Dices
+                    className="w-6 h-6 sm:w-7 sm:h-7 text-[var(--color-accent-bright)] shrink-0 drop-shadow-[0_0_12px_rgba(240,207,125,0.45)]"
+                    aria-hidden="true"
+                  />
                 )}
                 <h2
                   id="create-table-title"
-                  className="font-display text-2xl font-bold text-[var(--color-text)]"
+                  className="gold-title-text font-display text-2xl sm:text-[30px] font-bold uppercase tracking-[0.06em] leading-none truncate"
                 >
                   {setupTargetKind === 'ai'
                     ? t('setupTitleBot')
@@ -1044,145 +1052,80 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 type="button"
                 onClick={() => setSetupTargetKind(null)}
                 aria-label={t('close')}
-                className="p-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-[var(--color-text-secondary)] cursor-pointer"
+                className="p-2 rounded-full text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
               >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5 mt-4 p-1 rounded-xl bg-[var(--color-surface-subtle)] border border-[var(--color-border-subtle)]">
-              <button
-                type="button"
-                onClick={() => setSetupTargetKind('online')}
-                data-setup-kind="online"
-                className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  setupTargetKind === 'online'
-                    ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
-                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
-                }`}
-              >
-                <Globe className="w-3.5 h-3.5 text-[var(--color-accent)]" />
-                <span>{t('setupOnlineTab')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSetupTargetKind('ai')}
-                data-setup-kind="ai"
-                className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  setupTargetKind === 'ai'
-                    ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
-                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
-                }`}
-              >
-                <Cpu className="w-3.5 h-3.5 text-[var(--color-accent)]" />
-                <span>{t('setupAiTab')}</span>
+                <X className="w-5 h-5" />
               </button>
             </div>
 
             <form
               onSubmit={(e) => void handleConfirmSetup(e)}
-              className="mt-4 space-y-4"
+              className="mt-6 space-y-7"
             >
-              {/* Game Mode */}
-              <div>
-                <div className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)] mb-1.5">
-                  {t('setupGameMode')}
-                </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setNewMode('short')}
-                    data-create-mode="short"
-                    className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      newMode === 'short'
-                        ? 'bg-[var(--color-surface-active)] border-[var(--color-accent)] text-[var(--color-text)]'
-                        : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                    }`}
-                  >
-                    {t('backgammonShort')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setNewMode('long')}
-                    data-create-mode="long"
-                    className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      newMode === 'long'
-                        ? 'bg-[var(--color-surface-active)] border-[var(--color-accent)] text-[var(--color-text)]'
-                        : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                    }`}
-                  >
-                    {t('backgammonLong')}
-                  </button>
-                </div>
-              </div>
-
-              {/* Match Format */}
-              <div>
-                <div className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)] mb-1.5">
-                  {t('setupMatchFormat')}
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {targetOptions.map((opt) => (
+              {/* Single-row Game Mode (left) & Match Format (right) — no inner boxes */}
+              <div className="flex items-end justify-between gap-3 sm:gap-5">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--color-text-muted)] mb-2.5">
+                    {t('setupGameMode')}
+                  </div>
+                  <div className="flex items-center gap-1.5 sm:gap-2">
                     <button
-                      key={opt.value}
                       type="button"
-                      onClick={() => setNewTarget(opt.value)}
-                      data-create-target={opt.value}
-                      className={`px-3 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                        newTarget === opt.value
-                          ? 'bg-[var(--color-surface-active)] border-[var(--color-accent)] text-[var(--color-text)]'
-                          : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                      onClick={() => setNewMode('short')}
+                      data-create-mode="short"
+                      className={`px-2.5 sm:px-3.5 py-2 rounded-full text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                        newMode === 'short'
+                          ? 'emerald-pill-active'
+                          : 'emerald-pill-idle'
                       }`}
                     >
-                      {opt.label}
+                      <span className="sm:hidden">{t('lobbyFilterShort')}</span>
+                      <span className="hidden sm:inline">{t('backgammonShort')}</span>
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      onClick={() => setNewMode('long')}
+                      data-create-mode="long"
+                      className={`px-2.5 sm:px-3.5 py-2 rounded-full text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                        newMode === 'long'
+                          ? 'emerald-pill-active'
+                          : 'emerald-pill-idle'
+                      }`}
+                    >
+                      <span className="sm:hidden">{t('lobbyFilterLong')}</span>
+                      <span className="hidden sm:inline">{t('backgammonLong')}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="shrink-0 text-right">
+                  <div className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--color-text-muted)] mb-2.5">
+                    {t('setupMatchFormat')}
+                  </div>
+                  <div className="flex items-center justify-end gap-1.5 sm:gap-2">
+                    {targetOptions.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setNewTarget(opt.value)}
+                        data-create-target={opt.value}
+                        className={`px-2.5 sm:px-3.5 py-2 rounded-full text-[11px] sm:text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                          newTarget === opt.value
+                            ? 'gold-pill-active'
+                            : 'emerald-pill-idle'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
-              {/* Scoring Mode */}
-              <div>
-                <div className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)] mb-1.5">
-                  {t('setupScoringMode')}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={newTarget === 1}
-                    onClick={() => setNewScoring('wins')}
-                    data-create-scoring="wins"
-                    className={`px-3 py-2 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap ${
-                      newTarget === 1
-                        ? 'opacity-45 bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-dim)] cursor-not-allowed'
-                        : newScoring === 'wins'
-                        ? 'bg-[var(--color-surface-active)] border-[var(--color-accent)] text-[var(--color-text)] cursor-pointer'
-                        : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer'
-                    }`}
-                  >
-                    {t('setupScoringWinsFull')}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={newTarget === 1}
-                    onClick={() => setNewScoring('points')}
-                    data-create-scoring="points"
-                    className={`px-3 py-2 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap ${
-                      newTarget === 1
-                        ? 'opacity-45 bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-dim)] cursor-not-allowed'
-                        : newScoring === 'points'
-                        ? 'bg-[var(--color-surface-active)] border-[var(--color-accent)] text-[var(--color-text)] cursor-pointer'
-                        : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer'
-                    }`}
-                  >
-                    {t('setupScoringPointsFull')}
-                  </button>
-                </div>
-              </div>
-
-              {/* AI Difficulty */}
+              {/* AI Difficulty (shown only when launched via Play vs Bot button) */}
               {setupTargetKind === 'ai' && (
-                <div>
-                  <div className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)] mb-1.5">
+                <div className="pt-5 border-t border-white/[0.06]">
+                  <div className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--color-text-muted)] mb-2.5">
                     {t('setupAiDifficulty')}
                   </div>
                   <div className="grid grid-cols-3 gap-2">
@@ -1192,10 +1135,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         type="button"
                         onClick={() => setNewDifficulty(opt.value)}
                         data-ai-difficulty={opt.value}
-                        className={`px-3 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        className={`px-3 py-2.5 rounded-full text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
                           newDifficulty === opt.value
-                            ? 'bg-[var(--color-surface-active)] border-[var(--color-accent)] text-[var(--color-text)]'
-                            : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                            ? 'emerald-pill-active'
+                            : 'emerald-pill-idle'
                         }`}
                       >
                         {opt.label}
@@ -1205,68 +1148,141 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 </div>
               )}
 
-              {/* Stake Selection */}
+              {/* Frameless Stake Selector (Online Table only) */}
               {setupTargetKind === 'online' && (
-                <div className="space-y-2.5">
+                <div className="pt-5 border-t border-white/[0.06] space-y-5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)]">
+                    <span className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--color-text-muted)]">
                       {t('setupStakeTitle')}
                     </span>
-                    <span className="text-xs font-mono-tabular text-emerald-300">
-                      {t('setupAvailableCoins', {
-                        balance: formatCredits(wallet.balance),
-                      })}
+                    <span
+                      className="inline-flex items-center gap-1.5 text-xs font-mono-tabular text-[var(--color-text-secondary)]"
+                      data-testid="stake-available-balance"
+                    >
+                      <span>
+                        {t('setupAvailableCoins', {
+                          balance: formatCreditsAmount(wallet.balance),
+                        })}
+                      </span>
+                      <Banknote
+                        className="w-4 h-4 text-emerald-400 shrink-0"
+                        aria-hidden="true"
+                      />
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                    {STAKE_PRESETS.map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setNewStake(preset)}
-                        data-create-stake={preset}
-                        className={`px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                          normalizedStake === preset
-                            ? 'bg-emerald-950/60 border-emerald-400/70 text-emerald-100'
-                            : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                        }`}
-                      >
-                        {formatCredits(preset)}
-                      </button>
-                    ))}
+                  {/* Center hero stake amount + single Banknote icon */}
+                  <div className="flex items-center justify-center gap-2.5 py-1">
+                    <span
+                      className="inline-flex items-center gap-2.5 font-mono-tabular text-4xl sm:text-[42px] font-extrabold leading-none tracking-tight"
+                      data-testid="stake-selected-value"
+                    >
+                      <span className="gold-title-text">
+                        {formatCreditsAmount(selectedStake)}
+                      </span>
+                      <Banknote
+                        className="w-7 h-7 sm:w-8 sm:h-8 text-[var(--color-accent-bright)] shrink-0 drop-shadow-[0_0_12px_rgba(240,207,125,0.35)]"
+                        aria-hidden="true"
+                      />
+                    </span>
                   </div>
 
-                  <div>
-                    <label
-                      htmlFor="stake-custom-input"
-                      className="block text-[11px] font-medium text-[var(--color-text-dim)] mb-1"
-                    >
-                      {t('setupStakeCustom')}
-                    </label>
-                    <input
-                      id="stake-custom-input"
-                      type="number"
-                      min={MIN_TABLE_STAKE}
-                      max={1000000}
-                      step={1}
-                      value={newStake === 0 ? '' : newStake}
-                      placeholder={String(MIN_TABLE_STAKE)}
-                      onChange={(e) =>
-                        setNewStake(
-                          e.target.value === ''
-                            ? 0
-                            : normalizeStake(Number(e.target.value))
-                        )
-                      }
-                      data-testid="stake-custom-input"
-                      className="w-full px-3 py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
-                    />
+                  {/* Custom Gradient Range Slider with 10 discrete step ticks & labels */}
+                  <div className="px-2.5 pt-1">
+                    <div className="relative flex items-center h-7">
+                      {/* Base dark track */}
+                      <div className="w-full h-[5px] rounded-full bg-white/[0.1] overflow-hidden">
+                        {/* Affordable zone subtle emerald tint */}
+                        <div
+                          className="h-full bg-emerald-500/25"
+                          style={{ width: `${sliderMaxAffordablePct}%` }}
+                        />
+                      </div>
+                      {/* Active filled emerald → gold gradient track */}
+                      <div
+                        className="absolute left-0 h-[5px] rounded-full pointer-events-none"
+                        style={{
+                          width: `${sliderFillPct}%`,
+                          background:
+                            'linear-gradient(90deg, #1f6f54 0%, #3ca67f 48%, #f0cf7d 100%)',
+                          boxShadow: '0 0 12px rgba(216, 178, 94, 0.28)',
+                        }}
+                      />
+                      {/* Discrete step dots along the track */}
+                      {STAKE_PRESETS.map((stepVal, idx) => {
+                        const pct = (idx / (STAKE_PRESETS.length - 1)) * 100;
+                        const isAffordable = idx <= maxAffordableStakeIndex;
+                        const isReached = idx <= effectiveStakeIndex;
+                        return (
+                          <span
+                            key={stepVal}
+                            aria-hidden="true"
+                            className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-[7px] h-[7px] rounded-full pointer-events-none transition-colors ${
+                              isReached
+                                ? 'bg-[#f5dc93]'
+                                : isAffordable
+                                ? 'bg-emerald-300/45'
+                                : 'bg-white/15'
+                            }`}
+                            style={{ left: `${pct}%` }}
+                          />
+                        );
+                      })}
+                      {/* Native accessible range input overlay */}
+                      <input
+                        type="range"
+                        min={0}
+                        max={STAKE_PRESETS.length - 1}
+                        step={1}
+                        value={effectiveStakeIndex}
+                        disabled={maxAffordableStakeIndex < 0}
+                        onChange={(e) => {
+                          const next = clampStakeSliderIndex(
+                            Number(e.target.value),
+                            wallet.balance
+                          );
+                          setStakeIndex(next);
+                        }}
+                        aria-label={t('setupStakeTitle')}
+                        data-testid="stake-range-slider"
+                        className="absolute -inset-x-2.5 inset-y-0 w-[calc(100%+20px)] h-full opacity-0 cursor-pointer disabled:cursor-not-allowed z-10"
+                      />
+                      {/* Custom round gold thumb with soft ring */}
+                      <div
+                        className="stake-slider-thumb absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[22px] h-[22px] rounded-full pointer-events-none transition-[left] duration-75"
+                        style={{ left: `${sliderFillPct}%` }}
+                        aria-hidden="true"
+                      />
+                    </div>
+
+                    {/* Step labels beneath ticks */}
+                    <div className="relative h-4 mt-2 select-none">
+                      {STAKE_PRESETS.map((stepVal, idx) => {
+                        const pct = (idx / (STAKE_PRESETS.length - 1)) * 100;
+                        const isSelected = idx === effectiveStakeIndex;
+                        const isAffordable = idx <= maxAffordableStakeIndex;
+                        return (
+                          <span
+                            key={stepVal}
+                            style={{ left: `${pct}%` }}
+                            className={`absolute top-0 -translate-x-1/2 font-mono-tabular text-[9px] sm:text-[10.5px] leading-none whitespace-nowrap transition-colors ${
+                              isSelected
+                                ? 'text-[var(--color-accent-bright)] font-bold'
+                                : isAffordable
+                                ? 'text-[var(--color-text-muted)]'
+                                : 'text-[var(--color-text-dim)]/55'
+                            }`}
+                          >
+                            {formatStakeStepLabel(stepVal)}
+                          </span>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   {stakeValidationError && (
                     <p
-                      className="text-xs font-semibold text-amber-300"
+                      className="text-xs font-semibold text-amber-300 text-center"
                       data-testid="stake-min-error"
                     >
                       {stakeValidationError}
@@ -1274,24 +1290,23 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   )}
 
                   {insufficientCreateBalance && (
-                    <div className="space-y-2 rounded-xl border border-rose-500/35 bg-rose-950/30 p-2.5">
+                    <div className="flex flex-col items-center gap-2.5 pt-1 text-center">
                       <p
                         className="text-xs font-semibold text-rose-300"
                         data-testid="stake-balance-error"
                       >
                         {t('setupInsufficientCoins', {
-                          balance: formatCredits(wallet.balance),
+                          balance: formatCreditsAmount(wallet.balance),
                         })}
                       </p>
                       {onOpenBalanceModal && (
                         <button
                           type="button"
                           onClick={() => {
-                            const required = normalizedStake;
                             setSetupTargetKind(null);
-                            onOpenBalanceModal(required);
+                            onOpenBalanceModal(selectedStake);
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/60 bg-amber-900/40 px-3 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-900/65 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-900/35 px-4 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-900/60 transition-colors cursor-pointer"
                         >
                           <LifeBuoy className="h-3.5 w-3.5 text-amber-300" />
                           <span>Пополнить / Спасательный круг</span>
@@ -1299,71 +1314,15 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       )}
                     </div>
                   )}
-
-                  {normalizedStake > 0 && !insufficientCreateBalance && !stakeValidationError && (
-                    <div
-                      className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 space-y-1 text-xs"
-                      data-testid="stake-preview-box"
-                    >
-                      <div className="flex items-center justify-between text-[var(--color-text-secondary)]">
-                        <span>{t('setupPotX2')}</span>
-                        <span className="font-mono-tabular font-bold text-[var(--color-text)]">
-                          {formatCredits(stakeSettlementPreview.pot)}
-                        </span>
-                      </div>
-                      {PLATFORM_FEE_ENABLED && (
-                        <div className="flex items-center justify-between text-[var(--color-text-muted)]">
-                          <span>
-                            {t('setupPlatformFee', { percent: activeRakePercent })}
-                          </span>
-                          <span className="font-mono-tabular">
-                            {formatCredits(stakeSettlementPreview.rake)}
-                          </span>
-                        </div>
-                      )}
-                      <div className="flex items-center justify-between text-emerald-300 font-semibold">
-                        <span>{t('setupWinnerPayout')}</span>
-                        <span className="font-mono-tabular">
-                          {formatCredits(stakeSettlementPreview.winAmount)}
-                        </span>
-                      </div>
-                      <div className="pt-1 border-t border-[var(--color-border-subtle)] text-[11px] text-[var(--color-text-dim)]">
-                        {t('setupTimerRule')}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
 
-              {/* Color Choice */}
-              <div>
-                <div className="text-xs font-semibold tracking-wider text-[var(--color-text-muted)] mb-1.5">
-                  {t('setupColorSide')}
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {colorOptions.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setNewColor(opt.value)}
-                      data-create-color={opt.value}
-                      className={`px-3 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                        newColor === opt.value
-                          ? 'bg-[var(--color-surface-active)] border-[var(--color-accent)] text-[var(--color-text)]'
-                          : 'bg-[var(--color-surface-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-[var(--color-border-subtle)] flex items-center justify-end gap-2.5">
+              {/* Footer: Plain unbordered Cancel left + Large gold pill CTA right */}
+              <div className="pt-5 border-t border-white/[0.06] flex items-center justify-between gap-4">
                 <button
                   type="button"
                   onClick={() => setSetupTargetKind(null)}
-                  className="px-4 py-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs sm:text-sm font-semibold text-[var(--color-text-secondary)] transition-colors whitespace-nowrap cursor-pointer"
+                  className="px-2 py-2.5 text-sm font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   {t('cancel')}
                 </button>
@@ -1371,23 +1330,22 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   type="submit"
                   disabled={busy || insufficientCreateBalance || Boolean(stakeValidationError)}
                   data-testid="confirm-create-table-btn"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-bold text-[var(--color-accent-text)] transition-colors whitespace-nowrap cursor-pointer"
+                  className="gold-cta-btn inline-flex items-center justify-center gap-2 px-6 sm:px-7 py-3 rounded-full disabled:opacity-45 disabled:shadow-none disabled:cursor-not-allowed text-sm sm:text-[15px] font-bold transition-all whitespace-nowrap cursor-pointer"
                 >
                   {setupTargetKind === 'ai' ? (
                     <>
-                      <Cpu className="w-4 h-4" />
+                      <Cpu className="w-4 h-4 shrink-0" />
                       <span>{t('setupStartGame')}</span>
                     </>
                   ) : (
                     <>
-                      <Plus className="w-4 h-4" />
+                      <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
                       <span>
-                        {normalizedStake > 0
-                          ? t('setupCreateFor', {
-                              stake: formatCredits(normalizedStake),
-                            })
-                          : t('setupCreateEnter')}
+                        {t('setupCreateFor', {
+                          stake: formatCreditsAmount(selectedStake),
+                        })}
                       </span>
+                      <Banknote className="w-4 h-4 shrink-0" aria-hidden="true" />
                     </>
                   )}
                 </button>

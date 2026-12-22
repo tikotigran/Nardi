@@ -46,14 +46,20 @@ export function generateRoomCode(): string {
   return `NRD-${code}`;
 }
 
+export function resolveScoringModeForTarget(
+  targetScore: TargetScore
+): ScoringMode {
+  return targetScore <= 1 ? 'wins' : 'points';
+}
+
 export function calculateRoundPoints(
   rank: VictoryRank,
   scoringMode: ScoringMode,
   targetScore: TargetScore = 1,
   bySurrender: boolean = false
 ): number {
+  if (targetScore <= 1) return 1;
   if (bySurrender) {
-    if (targetScore <= 1) return 1;
     return rank === 'mars' ? 2 : 1;
   }
   if (scoringMode === 'wins') return 1;
@@ -291,7 +297,7 @@ export function resolveRoundWin(
 
   const prevMars = room.marsCount ?? { white: 0, black: 0 };
   const nextMarsCount =
-    winInfo.rank === 'mars'
+    room.targetScore > 1 && winInfo.rank === 'mars'
       ? {
           ...prevMars,
           [winInfo.winner]: (prevMars[winInfo.winner] ?? 0) + 1,

@@ -95,7 +95,7 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--color-border-strong)] bg-gradient-to-b from-[var(--color-surface-elevated)] via-[var(--color-surface)] to-[var(--color-bg-deep)] shadow-2xl"
+        className="emerald-modal-frameless relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

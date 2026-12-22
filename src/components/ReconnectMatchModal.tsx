@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Banknote, Clock, Flag, RotateCcw, WifiOff } from 'lucide-react';
 import { Player, RoomState } from '../game/types';
-import { formatCredits } from '../game/skinShop';
+import { formatCreditsAmount } from '../game/skinShop';
 import { AvatarDisplay } from './AvatarDisplay';
 
 interface ReconnectMatchModalProps {
@@ -77,7 +77,7 @@ export const ReconnectMatchModal: React.FC<ReconnectMatchModalProps> = ({
       aria-labelledby="reconnect-modal-title"
       data-testid="reconnect-match-modal"
     >
-      <div className="w-full max-w-md rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] p-6 sm:p-7 shadow-2xl">
+      <div className="emerald-modal-frameless w-full max-w-md rounded-3xl text-[var(--color-text)] p-6 sm:p-7">
         <div className="flex flex-col items-center text-center">
           <div className="w-14 h-14 rounded-full bg-[var(--color-surface-active)] border border-[var(--color-accent)] flex items-center justify-center mb-3.5">
             <WifiOff className="w-7 h-7 text-[var(--color-accent)]" />
@@ -122,7 +122,7 @@ export const ReconnectMatchModal: React.FC<ReconnectMatchModalProps> = ({
             </div>
           )}
 
-          <div className="w-full mt-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5 flex items-center justify-between gap-3">
+          <div className="w-full mt-5 border-y border-white/[0.07] py-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <AvatarDisplay
                 avatar={opponent.avatar}
@@ -152,7 +152,7 @@ export const ReconnectMatchModal: React.FC<ReconnectMatchModalProps> = ({
               {stake > 0 && (
                 <div className="inline-flex items-center gap-1 text-[11px] font-mono-tabular font-semibold text-emerald-200 mt-0.5">
                   <Banknote className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
-                  <span>{formatCredits(stake)}</span>
+                  <span>{formatCreditsAmount(stake)}</span>
                 </div>
               )}
             </div>
@@ -173,7 +173,7 @@ export const ReconnectMatchModal: React.FC<ReconnectMatchModalProps> = ({
               onClick={onReconnect}
               disabled={busy || remainingMs === 0}
               data-testid="reconnect-resume-btn"
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-[var(--color-accent-text)] font-bold text-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
+              className="gold-cta-btn w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full disabled:opacity-50 font-bold text-sm transition-all cursor-pointer disabled:cursor-not-allowed"
             >
               <RotateCcw className="w-4 h-4" />
               <span>{busy ? 'Подключение...' : 'Вернуться в игру'}</span>
@@ -184,7 +184,7 @@ export const ReconnectMatchModal: React.FC<ReconnectMatchModalProps> = ({
               onClick={onSurrender}
               disabled={busy}
               data-testid="reconnect-surrender-btn"
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[#562925] bg-[#2a1513] hover:bg-[#3a1c19] disabled:opacity-50 text-[#f3cbc6] font-semibold text-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-[#f3cbc6] hover:bg-rose-950/35 disabled:opacity-50 font-semibold text-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
             >
               <Flag className="w-4 h-4 text-[#f87171]" />
               <span>Выйти / Сдаться</span>

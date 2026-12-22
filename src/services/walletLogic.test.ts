@@ -32,6 +32,8 @@ import {
   extractFirestoreErrorCode,
   formatWalletClaimErrorMessage,
   planProfilePreparationForClaim,
+  clampStakeSliderIndex,
+  getMaxAffordableStakeIndex,
   validateTableStake,
 } from './walletLogic';
 import { quoteDepositConversion } from './cashierLogic';
@@ -323,7 +325,7 @@ test('computeDailyBonusStatus follows 7-day schedule, 24h cooldown, 48h reset, a
 
 test('computeRescueStatus activates only below 50 coins with 4-hour cooldown and +100 amount', () => {
   const t0 = 1_700_000_000_000;
-  assert.equal(MIN_TABLE_STAKE, 50);
+  assert.equal(MIN_TABLE_STAKE, 10);
   assert.equal(RESCUE_AMOUNT, 100);
 
   // Balance >= 50 -> inactive
@@ -358,14 +360,26 @@ test('computeRescueStatus activates only below 50 coins with 4-hour cooldown and
   assert.equal(unlocked.remainingMs, 0);
 });
 
-test('validateTableStake rejects 0 and values below 50, STAKE_PRESETS excludes 0, and COIN_PACKS quote Telegram Stars', () => {
-  assert.deepEqual([...STAKE_PRESETS], [50, 100, 250, 500, 1000]);
+test('validateTableStake rejects 0 and values below 10, STAKE_PRESETS defines slider steps, and slider clamps to balance', () => {
+  assert.deepEqual(
+    [...STAKE_PRESETS],
+    [10, 100, 250, 500, 1000, 5000, 10000, 20000, 50000, 100000]
+  );
   assert.ok(validateTableStake(0));
   assert.ok(validateTableStake(-10));
-  assert.ok(validateTableStake(10));
-  assert.ok(validateTableStake(49));
+  assert.ok(validateTableStake(9));
+  assert.equal(validateTableStake(10), null);
   assert.equal(validateTableStake(50), null);
   assert.equal(validateTableStake(500), null);
+  assert.equal(getMaxAffordableStakeIndex(0), -1);
+  assert.equal(getMaxAffordableStakeIndex(9), -1);
+  assert.equal(getMaxAffordableStakeIndex(10), 0);
+  assert.equal(getMaxAffordableStakeIndex(1000), 4);
+  assert.equal(getMaxAffordableStakeIndex(250000), 9);
+  assert.equal(clampStakeSliderIndex(8, 5), 0);
+  assert.equal(clampStakeSliderIndex(8, 1000), 4);
+  assert.equal(clampStakeSliderIndex(2, 1000), 2);
+  assert.equal(clampStakeSliderIndex(-3, 1000), 0);
 
   assert.deepEqual(
     COIN_PACKS.map((p) => ({

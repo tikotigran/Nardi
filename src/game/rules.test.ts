@@ -363,11 +363,14 @@ import {
 import { createDefaultProfile } from '../services/profileService';
 
 test('Match series scoring awards 1 point for wins mode and 1/2 points for Oin/Mars', () => {
-  assert.equal(calculateRoundPoints('oin', 'wins'), 1);
-  assert.equal(calculateRoundPoints('mars', 'wins'), 1);
+  assert.equal(calculateRoundPoints('oin', 'wins', 5), 1);
+  assert.equal(calculateRoundPoints('mars', 'wins', 5), 1);
 
-  assert.equal(calculateRoundPoints('oin', 'points'), 1);
-  assert.equal(calculateRoundPoints('mars', 'points'), 2);
+  assert.equal(calculateRoundPoints('oin', 'points', 5), 1);
+  assert.equal(calculateRoundPoints('mars', 'points', 5), 2);
+
+  assert.equal(calculateRoundPoints('mars', 'points', 1), 1);
+  assert.equal(calculateRoundPoints('mars', 'wins', 1), 1);
 });
 
 test('Series match transitions from round_over to next round and match_over at targetScore 5', () => {

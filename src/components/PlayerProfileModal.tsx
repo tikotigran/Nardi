@@ -21,7 +21,7 @@ import {
   getPlayerRank,
   resolveProfileDisplayStats,
 } from '../services/playerStatsLogic';
-import { formatCredits } from '../game/skinShop';
+import { formatCreditsAmount } from '../game/skinShop';
 import { AvatarDisplay } from './AvatarDisplay';
 
 interface PlayerProfileModalProps {
@@ -160,7 +160,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative max-h-[92vh] w-full max-w-xl overflow-y-auto overscroll-contain theme-scrollbar rounded-2xl border border-[var(--color-border-strong)] bg-gradient-to-b from-[var(--color-surface-elevated)] via-[var(--color-surface)] to-[var(--color-bg-deep)] p-5 text-[var(--color-text)] shadow-[0_24px_64px_rgba(0,0,0,0.72)] sm:p-6"
+        className="emerald-modal-frameless relative max-h-[92vh] w-full max-w-xl overflow-y-auto overscroll-contain theme-scrollbar rounded-3xl p-5 text-[var(--color-text)] sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -258,7 +258,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                   data-testid="profile-coins-balance"
                   className="font-mono-tabular text-lg font-bold text-emerald-200"
                 >
-                  {formatCredits(coinsBalance)}
+                  {formatCreditsAmount(coinsBalance)}
                 </span>
                 <button
                   type="button"

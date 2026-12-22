@@ -119,7 +119,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
       aria-labelledby="gameover-title"
       data-testid="gameover-modal"
     >
-      <div className="w-full max-w-md rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] p-6 sm:p-7 shadow-2xl">
+      <div className="emerald-modal-frameless w-full max-w-md rounded-3xl text-[var(--color-text)] p-6 sm:p-7">
         <div className="flex flex-col items-center text-center">
           <div className="w-14 h-14 rounded-full bg-[var(--color-surface-active)] border border-[var(--color-accent)] flex items-center justify-center mb-3.5">
             <Trophy className="w-7 h-7 text-[var(--color-accent)]" />
@@ -179,7 +179,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         </div>
 
         {/* Series Scoreboard */}
-        <div className="mt-5 rounded-xl bg-[var(--color-surface-subtle)] border border-[var(--color-border-subtle)] p-3.5 flex items-center justify-between gap-2">
+        <div className="mt-5 pt-4 border-t border-white/[0.07] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <AvatarDisplay
               avatar={players.white.avatar}
@@ -382,7 +382,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               type="button"
               data-testid="back-to-settings-btn"
               onClick={onBackToMenu}
-              className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] text-[var(--color-accent-text)] font-bold text-sm transition-colors whitespace-nowrap cursor-pointer"
+              className="gold-cta-btn flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full font-bold text-sm transition-all whitespace-nowrap cursor-pointer"
             >
               <Home className="w-4 h-4" />
               <span>{t('goReturnLobby')}</span>
@@ -394,7 +394,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 data-testid="rematch-yes-btn"
                 disabled={rematchBusy || localRematchVote === 'yes'}
                 onClick={onRematchYes}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-60 text-[var(--color-accent-text)] font-bold text-sm transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+                className="gold-cta-btn flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full disabled:opacity-60 font-bold text-sm transition-all whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
               >
                 <RotateCcw className="w-4 h-4" />
                 <span>
@@ -419,7 +419,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                   data-start="true"
                   data-testid="rematch-btn"
                   onClick={onRematch}
-                  className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] text-[var(--color-accent-text)] font-bold text-sm transition-colors whitespace-nowrap cursor-pointer"
+                  className="gold-cta-btn flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full font-bold text-sm transition-all whitespace-nowrap cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4" />
                   <span>{t('goRematch')}</span>
@@ -431,11 +431,11 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 onClick={onBackToMenu}
                 className={`${
                   isPaidMatch || isTimeoutMatchOver ? 'flex-1' : ''
-                } inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl ${
+                } inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full ${
                   isPaidMatch || isTimeoutMatchOver
-                    ? 'bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] text-[var(--color-accent-text)] font-bold'
-                    : 'border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-[var(--color-text-secondary)] font-semibold'
-                } text-sm transition-colors whitespace-nowrap cursor-pointer`}
+                    ? 'gold-cta-btn font-bold'
+                    : 'border border-white/[0.1] bg-white/[0.04] hover:bg-emerald-900/35 text-[var(--color-text-secondary)] font-semibold'
+                } text-sm transition-all whitespace-nowrap cursor-pointer`}
               >
                 <Home className="w-4 h-4" />
                 <span>{t('goReturnLobby')}</span>
@@ -448,7 +448,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 data-start="true"
                 data-testid="next-round-btn"
                 onClick={onNextRound}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] text-[var(--color-accent-text)] font-bold text-sm transition-colors whitespace-nowrap cursor-pointer"
+                className="gold-cta-btn flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full font-bold text-sm transition-all whitespace-nowrap cursor-pointer"
               >
                 <span>{t('goNextRound')}</span>
                 <ArrowRight className="w-4 h-4" />

@@ -2739,7 +2739,7 @@ service cloud.firestore {
         && incoming().pot == incoming().stake
         && (!('adminDiceRoll' in incoming()) || incoming().adminDiceRoll == null)
         && (!('closedByAdmin' in incoming()) || incoming().closedByAdmin == false)
-        && incoming().stake >= 50
+        && incoming().stake >= 10
         && (incoming().rakePercent == 0 || incoming().rakePercent == expectedRakePercent())
         && incoming().turnDurationSec == 45
         && getAfter(/databases/$(database)/documents/wallets/$(incoming().hostUid)).data.lastAction == 'stake_lock_host'

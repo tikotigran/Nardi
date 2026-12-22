@@ -1,7 +1,7 @@
 import React from 'react';
 import { Banknote, Coins, History, Info, ShoppingBag, X } from 'lucide-react';
 import { AdRewardStatus } from '../game/economyPackages';
-import { formatCredits, formatShopCoins } from '../game/skinShop';
+import { formatCredits, formatCreditsAmount, formatShopCoins } from '../game/skinShop';
 import {
   CoinPack,
   CoinPackPaymentMethod,
@@ -82,7 +82,7 @@ export const BalanceModal: React.FC<BalanceModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative max-h-[92vh] w-full max-w-xl overflow-y-auto theme-scrollbar rounded-2xl border border-[var(--color-border-strong)] bg-gradient-to-b from-[var(--color-surface-elevated)] via-[var(--color-surface)] to-[var(--color-bg-deep)] p-5 shadow-2xl sm:p-6"
+        className="emerald-modal-frameless relative max-h-[92vh] w-full max-w-xl overflow-y-auto theme-scrollbar rounded-3xl p-5 sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -121,11 +121,11 @@ export const BalanceModal: React.FC<BalanceModalProps> = ({
                 <span>Для ставок (credits)</span>
               </div>
               <div className="mt-0.5 font-mono text-xl font-bold text-emerald-100">
-                {formatCredits(coinsBalance)}
+                {formatCreditsAmount(coinsBalance)}
               </div>
               {frozenCoins > 0 && (
                 <div className="mt-0.5 text-[10px] text-[#9ebea9]">
-                  В столах: {formatCredits(frozenCoins)}
+                  В столах: {formatCreditsAmount(frozenCoins)}
                 </div>
               )}
             </div>

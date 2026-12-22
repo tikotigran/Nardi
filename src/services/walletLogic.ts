@@ -3,7 +3,7 @@ import { GameState, Player } from '../game/types';
 export const INITIAL_WALLET_BALANCE = 1000;
 export const REAL_INITIAL_WALLET_BALANCE = 1000;
 export const INITIAL_1000_TARGET = 1000;
-export const MIN_TABLE_STAKE = 50;
+export const MIN_TABLE_STAKE = 10;
 export const FAUCET_THRESHOLD = 50;
 export const FAUCET_AMOUNT = 100;
 export const RESCUE_THRESHOLD = 50;
@@ -62,7 +62,29 @@ export const DEFAULT_RAKE_PERCENT = PLATFORM_FEE_ENABLED
 export const PAID_TURN_DURATION_SEC = 45;
 export const PAID_RESERVE_BANK_MS = 90_000;
 export const MAX_STAKE_AMOUNT = 1_000_000;
-export const STAKE_PRESETS = [50, 100, 250, 500, 1000] as const;
+export const STAKE_PRESETS = [
+  10, 100, 250, 500, 1000, 5000, 10000, 20000, 50000, 100000,
+] as const;
+
+export function getMaxAffordableStakeIndex(balance: number): number {
+  const safeBalance = Number.isFinite(balance) ? balance : 0;
+  let maxIdx = -1;
+  for (let i = 0; i < STAKE_PRESETS.length; i += 1) {
+    if (STAKE_PRESETS[i] <= safeBalance) {
+      maxIdx = i;
+    } else {
+      break;
+    }
+  }
+  return maxIdx;
+}
+
+export function clampStakeSliderIndex(index: number, balance: number): number {
+  const maxAffordable = getMaxAffordableStakeIndex(balance);
+  if (maxAffordable < 0) return 0;
+  const safeIndex = Math.round(Number.isFinite(index) ? index : 0);
+  return Math.max(0, Math.min(maxAffordable, safeIndex));
+}
 
 export type CoinPackPaymentMethod = 'telegram_stars' | 'usdt_ton';
 

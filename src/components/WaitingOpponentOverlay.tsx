@@ -1,7 +1,7 @@
 import React from 'react';
 import { Banknote, Loader2, LogOut, UserRoundSearch } from 'lucide-react';
 import { Player, RoomState } from '../game/types';
-import { formatCredits } from '../game/skinShop';
+import { formatCreditsAmount } from '../game/skinShop';
 import { useI18n } from '../i18n/I18nContext';
 import { AvatarDisplay } from './AvatarDisplay';
 
@@ -31,13 +31,13 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
       className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-black/75 backdrop-blur-[2px] rounded-2xl"
       data-testid="waiting-opponent-screen"
     >
-      <div className="w-full max-w-md rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)]/98 p-5 sm:p-6 shadow-2xl text-center space-y-5">
-        <div className="space-y-1.5">
-          <div className="inline-flex items-center justify-center gap-2 text-xs font-semibold text-[var(--color-accent)]">
+      <div className="emerald-modal-frameless w-full max-w-md rounded-3xl p-6 sm:p-7 text-center space-y-6">
+        <div className="space-y-2">
+          <div className="inline-flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-[0.1em] text-[var(--color-accent)]">
             <Loader2 className="w-4 h-4 animate-spin" />
             <span>{t('waitOpenInLobby')}</span>
           </div>
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-[var(--color-text)]">
+          <h2 className="gold-title-text font-display text-2xl sm:text-3xl font-bold uppercase tracking-[0.04em]">
             {t('waitTitle')}
           </h2>
           <p className="text-xs sm:text-sm text-[var(--color-text-muted)]">
@@ -46,12 +46,12 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
           </p>
           {(room.stake ?? 0) > 0 && (
             <div
-              className="mt-2 inline-flex flex-col items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-950/30 px-3.5 py-2 text-xs"
+              className="mt-3 flex flex-col items-center gap-1 pt-2 text-xs"
               data-testid="waiting-stake-info"
             >
-              <div className="inline-flex items-center gap-1.5 font-mono-tabular text-sm font-bold text-emerald-200">
-                <Banknote className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
-                <span>{formatCredits(room.stake! * 2)}</span>
+              <div className="inline-flex items-center gap-2 font-mono-tabular text-xl font-extrabold">
+                <span className="gold-title-text">{formatCreditsAmount(room.stake! * 2)}</span>
+                <Banknote className="w-5 h-5 text-[var(--color-accent-bright)] shrink-0" aria-hidden="true" />
               </div>
               <div className="text-[11px] text-[var(--color-text-muted)]">
                 {t('waitTimerRefundHint')}
@@ -61,7 +61,7 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
         </div>
 
         {/* Two Seats Visual */}
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4">
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 py-5 border-y border-white/[0.07]">
           <div className="flex flex-col items-center gap-2 min-w-0">
             <AvatarDisplay
               avatar={me.avatar}
@@ -100,7 +100,7 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
           type="button"
           onClick={onCancelWaiting}
           data-testid="cancel-waiting-table-btn"
-          className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-[#6b342e] bg-[#2d1513] hover:bg-[#3d1c19] text-sm font-semibold text-[#fca5a5] transition-colors whitespace-nowrap cursor-pointer"
+          className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full border border-[#6b342e]/80 bg-[#2d1513]/70 hover:bg-[#3d1c19] text-sm font-semibold text-[#fca5a5] transition-colors whitespace-nowrap cursor-pointer"
         >
           <LogOut className="w-4 h-4" />
           <span>{t('waitCancelExit')}</span>

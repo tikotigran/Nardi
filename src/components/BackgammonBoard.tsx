@@ -1796,7 +1796,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             aria-live="polite"
             className="pointer-events-none absolute inset-0 z-[40] flex items-center justify-center p-4"
           >
-            <div className="px-5 py-3 rounded-xl bg-[#1b110b]/95 border border-[#d4a359] text-[#faf2e4] font-semibold text-sm sm:text-base shadow-2xl">
+            <div className="emerald-modal-frameless px-5 py-3 rounded-2xl text-[var(--color-text)] font-semibold text-sm sm:text-base">
               {t('boardNoMovesBanner')}
             </div>
           </div>

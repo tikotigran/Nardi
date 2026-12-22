@@ -7,7 +7,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { Player, RoomState } from '../game/types';
-import { formatCredits } from '../game/skinShop';
+import { formatCreditsAmount } from '../game/skinShop';
 import { useI18n } from '../i18n/I18nContext';
 import { PaidTimerDisplay } from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
@@ -156,10 +156,10 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
 
     return (
       <section
-        className={`rounded-xl border p-2.5 transition-colors ${
+        className={`rounded-2xl border p-2.5 transition-colors ${
           isTurn
-            ? 'border-[var(--color-accent)] bg-[var(--color-surface-elevated)]'
-            : 'border-[var(--color-border)] bg-[var(--color-surface)]'
+            ? 'border-[var(--color-accent-border)] bg-emerald-950/45 shadow-[0_0_20px_rgba(31,111,84,0.22)]'
+            : 'border-white/[0.06] bg-white/[0.02]'
         }`}
         data-testid={testId}
       >
@@ -260,12 +260,12 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     <>
       {/* Desktop Left Sidebar */}
       <aside
-        className="hidden lg:flex lg:flex-col lg:w-[264px] h-full min-h-0 shrink-0 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-2.5 justify-between gap-2 shadow-xl overflow-y-auto overscroll-contain touch-pan-y theme-scrollbar"
+        className="hidden lg:flex lg:flex-col lg:w-[264px] h-full min-h-0 shrink-0 rounded-2xl emerald-panel p-2.5 justify-between gap-2 overflow-y-auto overscroll-contain touch-pan-y theme-scrollbar"
         data-testid="desktop-sidebar"
       >
         {renderDesktopPlayerCard(topSide, 'opponent-card')}
 
-        <section className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-2.5 flex flex-col gap-2">
+        <section className="py-2.5 px-1.5 border-y border-white/[0.06] flex flex-col gap-2.5">
           <div className="text-center">
             <div className="text-[11px] font-semibold tracking-wider uppercase text-[var(--color-text-muted)]">
               {mode === 'short' ? t('backgammonShort') : t('backgammonLong')}
@@ -281,13 +281,13 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             </div>
             {isPaidMatch && (
               <div
-                className="mt-1.5 inline-flex items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-950/35 font-mono-tabular text-xs font-bold text-emerald-200"
+                className="mt-2 inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full border border-emerald-400/30 bg-emerald-950/35 font-mono-tabular text-xs font-bold text-emerald-200"
                 data-testid="sidebar-stake-pot"
-                title={`На кону: ${formatCredits(pot)}`}
-                aria-label={`На кону: ${formatCredits(pot)}`}
+                title={`На кону: ${formatCreditsAmount(pot)}`}
+                aria-label={`На кону: ${formatCreditsAmount(pot)}`}
               >
                 <Banknote className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
-                <span>{formatCredits(pot)}</span>
+                <span>{formatCreditsAmount(pot)}</span>
               </div>
             )}
           </div>
@@ -391,7 +391,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
 
       {/* Mobile / Telegram Mini App Compact Top Strip */}
       <div
-        className="lg:hidden flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-[var(--color-surface)]/95 border border-[var(--color-border)] shadow-md shrink-0"
+        className="lg:hidden flex items-center justify-between gap-1.5 px-2 py-1 rounded-xl emerald-panel shrink-0"
         data-testid="mobile-top-hud"
       >
         <button
@@ -457,13 +457,13 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         <div className="flex items-center gap-1 shrink-0">
           {isPaidMatch && (
             <div
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-950/35 font-mono-tabular text-[11px] font-bold text-emerald-200 shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-emerald-400/30 bg-emerald-950/35 font-mono-tabular text-[11px] font-bold text-emerald-200 shrink-0"
               data-testid="mobile-stake-pot"
-              title={`На кону: ${formatCredits(pot)}`}
-              aria-label={`На кону: ${formatCredits(pot)}`}
+              title={`На кону: ${formatCreditsAmount(pot)}`}
+              aria-label={`На кону: ${formatCreditsAmount(pot)}`}
             >
               <Banknote className="w-3 h-3 text-emerald-400 shrink-0" aria-hidden="true" />
-              <span>{formatCredits(pot)}</span>
+              <span>{formatCreditsAmount(pot)}</span>
             </div>
           )}
 
@@ -498,7 +498,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
 
       {/* Mobile / Telegram Mini App Compact Bottom Local Player Strip */}
       <div
-        className="lg:hidden order-last flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-[var(--color-surface)]/95 border border-[var(--color-border)] shadow-md shrink-0"
+        className="lg:hidden order-last flex items-center justify-between gap-1.5 px-2 py-1 rounded-xl emerald-panel shrink-0"
         data-testid="mobile-bottom-hud"
       >
         <button

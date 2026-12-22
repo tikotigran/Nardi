@@ -30,7 +30,7 @@ import {
   RescueRefillStatus,
 } from '../services/walletLogic';
 import {
-  formatCredits,
+  formatCreditsAmount,
   formatShopCoins,
   getShopCoinsBalance,
 } from '../game/skinShop';
@@ -251,7 +251,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
               title="Купюры для ставок в комнатах (credits)"
             >
               <Banknote className="w-3.5 h-3.5 text-emerald-400" />
-              <span>{formatCredits(wallet.balance)}</span>
+              <span>{formatCreditsAmount(wallet.balance)}</span>
             </div>
 
             {onOpenShop && (

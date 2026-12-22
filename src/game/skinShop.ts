@@ -1338,6 +1338,19 @@ export function formatCredits(amount: number): string {
   return `${safe.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} 💵`;
 }
 
+export function formatCreditsAmount(amount: number): string {
+  const safe = Number.isFinite(amount) ? Math.trunc(amount) : 0;
+  return safe.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+
+export function formatStakeStepLabel(amount: number): string {
+  const safe = Number.isFinite(amount) ? Math.max(0, Math.trunc(amount)) : 0;
+  if (safe >= 1000 && safe % 1000 === 0) {
+    return `${safe / 1000}K`;
+  }
+  return String(safe);
+}
+
 export interface SkinPurchaseCheckResult {
   allowed: boolean;
   reasonCode:

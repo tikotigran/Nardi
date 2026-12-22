@@ -13,8 +13,10 @@ import {
   resolveSeriesMarsCounts,
 } from './playerStatsLogic';
 import {
+  calculateRoundPoints,
   createMatchRoom,
   resolveRoundWin,
+  resolveScoringModeForTarget,
   startNextRoundInRoom,
   startRematchInRoom,
 } from './matchService';
@@ -292,4 +294,48 @@ test('firestore.rules allows marsWins, marsLosses, roundsPlayed, and seriesNumbe
   assert.match(rules, /function expectedMatchRatingKey\(/);
   assert.match(rules, /function existingStatsInt\(/);
   assert.match(rules, /function isModeEntryUnchanged\(/);
+});
+
+test('resolveScoringModeForTarget disables mars scoring for 1-game matches and enables it for To-5 series', () => {
+  assert.equal(resolveScoringModeForTarget(1), 'wins');
+  assert.equal(resolveScoringModeForTarget(5), 'points');
+  assert.equal(calculateRoundPoints('mars', 'points', 1, false), 1);
+  assert.equal(calculateRoundPoints('mars', 'wins', 1, false), 1);
+  assert.equal(calculateRoundPoints('mars', 'points', 5, false), 2);
+  assert.equal(calculateRoundPoints('oin', 'points', 5, false), 1);
+
+  const profile = createDefaultProfile();
+  const singleRoom = createMatchRoom({
+    mode: 'short',
+    opponent: 'online',
+    aiDifficulty: 'medium',
+    targetScore: 1,
+    scoringMode: resolveScoringModeForTarget(1),
+    profile,
+    roomCode: 'NRD-ONE1',
+  });
+  const singleAfterMars = resolveRoundWin(
+    singleRoom,
+    { winner: 'white', rank: 'mars', loserBorneOff: 0, loserPipCount: 50 },
+    false
+  );
+  assert.equal(singleAfterMars.scores.white, 1);
+  assert.deepEqual(singleAfterMars.marsCount, { white: 0, black: 0 });
+
+  const seriesRoom = createMatchRoom({
+    mode: 'short',
+    opponent: 'online',
+    aiDifficulty: 'medium',
+    targetScore: 5,
+    scoringMode: resolveScoringModeForTarget(5),
+    profile,
+    roomCode: 'NRD-FIVE',
+  });
+  const seriesAfterMars = resolveRoundWin(
+    seriesRoom,
+    { winner: 'white', rank: 'mars', loserBorneOff: 0, loserPipCount: 50 },
+    false
+  );
+  assert.equal(seriesAfterMars.scores.white, 2);
+  assert.deepEqual(seriesAfterMars.marsCount, { white: 1, black: 0 });
 });
