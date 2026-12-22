@@ -1,15 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   BOARD_THEME_PRESETS,
   DEFAULT_BOARD_THEME,
+  DEFAULT_MOBILE_BOARD_THEME,
   adjustHexColor,
+  areBoardThemeProfilesEqual,
   areBoardThemesEqual,
   buildThemePreviewBoardState,
   deriveAppThemeCssVars,
   deriveBoardSurfaceCssVars,
+  detectBoardThemeDevice,
+  extractBoardThemeProfiles,
+  getDefaultBoardThemeForDevice,
+  resolveBoardThemeForDevice,
   sanitizeBoardThemeConfig,
   serializeBoardThemeForFirestore,
+  serializeBoardThemeProfilesForFirestore,
 } from './boardTheme';
 import {
   computeCheckerStackLayout,
@@ -356,6 +364,97 @@ test('sanitizeBoardThemeConfig validates diceSizePercent (60..160) and serialize
     ),
     false
   );
+});
+
+test('desktop and mobile board theme profiles serialize independently without duplicating audio blobs', () => {
+  // Legacy flat document without sub-profiles safely populates both desktop and mobile
+  const legacy = extractBoardThemeProfiles({
+    ...DEFAULT_BOARD_THEME,
+    barWidthPx: 38,
+    diceSoundUrl: 'https://example.com/dice.mp3',
+  });
+  assert.equal(legacy.desktop.barWidthPx, 38);
+  assert.equal(legacy.mobile.barWidthPx, 38);
+  assert.equal(legacy.mobile.diceSoundUrl, 'https://example.com/dice.mp3');
+
+  // Independent profiles preserve distinct geometry and shared top-level audio
+  const profiles = {
+    desktop: {
+      ...DEFAULT_BOARD_THEME,
+      barWidthPx: 40,
+      checkerStepPercent: 60,
+      maxStackHeightPercent: 88,
+      diceSoundUrl: 'https://example.com/shared-dice.mp3',
+      checkerSoundUrl: 'https://example.com/shared-click.mp3',
+    },
+    mobile: {
+      ...DEFAULT_MOBILE_BOARD_THEME,
+      barWidthPx: 14,
+      checkerStepPercent: 52,
+      maxStackHeightPercent: 78,
+      diceSoundUrl: 'https://example.com/shared-dice.mp3',
+      checkerSoundUrl: 'https://example.com/shared-click.mp3',
+    },
+  };
+
+  const payload = serializeBoardThemeProfilesForFirestore(profiles, 'admin_uid_1');
+  assert.equal(payload.barWidthPx, 40);
+  assert.equal(payload.diceSoundUrl, 'https://example.com/shared-dice.mp3');
+  assert.equal(payload.desktop.barWidthPx, 40);
+  assert.equal(payload.mobile.barWidthPx, 14);
+  assert.equal(payload.mobile.checkerStepPercent, 52);
+  assert.equal(payload.mobile.maxStackHeightPercent, 78);
+  assert.equal('diceSoundUrl' in payload.desktop, false);
+  assert.equal('checkerSoundUrl' in payload.mobile, false);
+
+  const hydrated = extractBoardThemeProfiles(payload);
+  assert.equal(areBoardThemeProfilesEqual(hydrated, profiles), true);
+  assert.equal(
+    areBoardThemeProfilesEqual(hydrated, {
+      ...profiles,
+      mobile: { ...profiles.mobile, barWidthPx: 20 },
+    }),
+    false
+  );
+
+  // Device defaults, detection, and resolution
+  assert.equal(getDefaultBoardThemeForDevice('desktop').barWidthPx, 40);
+  assert.equal(getDefaultBoardThemeForDevice('mobile').barWidthPx, 22);
+  assert.equal(detectBoardThemeDevice(1440, false), 'desktop');
+  assert.equal(detectBoardThemeDevice(390, false), 'mobile');
+  assert.equal(detectBoardThemeDevice(1280, true), 'mobile');
+  assert.equal(resolveBoardThemeForDevice(hydrated, 'desktop').barWidthPx, 40);
+  assert.equal(resolveBoardThemeForDevice(hydrated, 'mobile').barWidthPx, 14);
+
+  // Firestore rules and editor UI contracts
+  const rulesSrc = fs.readFileSync('firestore.rules', 'utf8');
+  assert.ok(rulesSrc.includes('function isValidBoardThemeProfileMap'));
+  assert.ok(rulesSrc.includes("(!('desktop' in data) || isValidBoardThemeProfileMap(data.desktop))"));
+  assert.ok(rulesSrc.includes("(!('mobile' in data) || isValidBoardThemeProfileMap(data.mobile))"));
+
+  const customizerSrc = fs.readFileSync('src/components/BoardDesignCustomizer.tsx', 'utf8');
+  assert.ok(customizerSrc.includes('design-device-toggle'));
+  assert.ok(customizerSrc.includes('design-device-desktop'));
+  assert.ok(customizerSrc.includes('design-device-mobile'));
+  assert.ok(customizerSrc.includes('data-preview-device={activeDevice}'));
+  assert.ok(customizerSrc.includes('skinAssets={skinAssets}'));
+  assert.ok(customizerSrc.includes('layoutMode={activeDevice}'));
+  assert.ok(customizerSrc.includes('preferThemeBarWidth'));
+  assert.ok(customizerSrc.includes('mergeWithLatest: true'));
+
+  const boardSrc = fs.readFileSync('src/components/BackgammonBoard.tsx', 'utf8');
+  assert.ok(boardSrc.includes("layoutMode?: 'auto' | 'desktop' | 'mobile'"));
+  assert.ok(boardSrc.includes('data-layout-mode={layoutMode}'));
+  assert.ok(boardSrc.includes("layoutMode === 'mobile'"));
+
+  const adminSrc = fs.readFileSync('src/components/AdminDashboard.tsx', 'utf8');
+  assert.ok(adminSrc.includes('skinAssets={skinAssets}'));
+
+  const settingsSrc = fs.readFileSync('src/components/AdminGameSettingsPanel.tsx', 'utf8');
+  assert.ok(settingsSrc.includes('skinAssets={skinAssets}'));
+
+  const appSrc = fs.readFileSync('src/App.tsx', 'utf8');
+  assert.ok(appSrc.includes('skinAssets={activeSkinAssets}'));
 });
 
 

@@ -492,6 +492,13 @@ export interface BoardThemeConfig {
   updatedByUid?: string | null;
 }
 
+export type BoardThemeDevice = 'desktop' | 'mobile';
+
+export interface BoardThemeProfiles {
+  desktop: BoardThemeConfig;
+  mobile: BoardThemeConfig;
+}
+
 export interface AdminDiceRollMeta {
   rollId: string;
   dice: [number, number];

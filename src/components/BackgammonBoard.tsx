@@ -58,6 +58,8 @@ interface BackgammonBoardProps {
   viewerSide?: Player;
   theme?: BoardThemeConfig;
   skinAssets?: ActiveSkinAssets;
+  preferThemeBarWidth?: boolean;
+  layoutMode?: 'auto' | 'desktop' | 'mobile';
   previewMode?: boolean;
   legalSteps: MoveStep[];
   moveOptionsForSelected: MoveOption[];
@@ -471,12 +473,26 @@ interface BoardNumberRailProps {
   rightPts: number[];
   position: 'top' | 'bottom';
   isLongMode: boolean;
+  layoutMode?: 'auto' | 'desktop' | 'mobile';
 }
 
 const BoardNumberRail: React.FC<BoardNumberRailProps> = React.memo(
-  ({ leftPts, rightPts, position, isLongMode }) => (
+  ({ leftPts, rightPts, position, isLongMode, layoutMode = 'auto' }) => {
+    const barColsClass =
+      layoutMode === 'desktop'
+        ? 'grid-cols-[6fr_var(--board-bar-w,40px)_6fr]'
+        : layoutMode === 'mobile'
+          ? 'grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),28px)_6fr]'
+          : 'grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr]';
+    const heightClass =
+      layoutMode === 'mobile'
+        ? 'h-4'
+        : layoutMode === 'desktop'
+          ? 'h-[18px]'
+          : 'h-4 sm:h-[18px]';
+    return (
     <div
-      className={`shrink-0 h-4 sm:h-[18px] grid grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr] items-center ${
+      className={`shrink-0 ${heightClass} grid ${barColsClass} items-center ${
         position === 'top' ? 'pb-0.5' : 'pt-0.5'
       }`}
       aria-hidden="true"
@@ -525,7 +541,8 @@ const BoardNumberRail: React.FC<BoardNumberRailProps> = React.memo(
         })}
       </div>
     </div>
-  )
+    );
+  }
 );
 BoardNumberRail.displayName = 'BoardNumberRail';
 
@@ -708,6 +725,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   viewerSide = 'white',
   theme,
   skinAssets,
+  preferThemeBarWidth = false,
+  layoutMode = 'auto',
   previewMode = false,
   legalSteps,
   moveOptionsForSelected,
@@ -820,7 +839,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   const useCustomBoardImage = Boolean(!useCustomHalves && boardImageUrl && !boardImgFailed);
 
   const effectiveBarWidth =
-    skinAssets?.boardBarWidthPx !== undefined
+    !preferThemeBarWidth && skinAssets?.boardBarWidthPx !== undefined
       ? skinAssets.boardBarWidthPx
       : resolvedTheme.barWidthPx;
   const effectiveBarOffset = skinAssets?.boardBarOffsetPx ?? 0;
@@ -984,6 +1003,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     resolvedTheme.showPointNumbers,
     resolvedTheme.boardMaxHeightPercent,
     previewMode,
+    layoutMode,
   ]);
 
   const geometry = useMemo(
@@ -1616,7 +1636,13 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
               }
             : undefined
         }
-        className={`md:hidden w-full min-h-[28px] px-2 py-0.5 rounded-lg border flex items-center justify-between gap-2 shrink-0 transition-colors ${
+        className={`${
+          layoutMode === 'desktop'
+            ? 'hidden'
+            : layoutMode === 'mobile'
+              ? 'flex'
+              : 'flex md:hidden'
+        } w-full min-h-[28px] px-2 py-0.5 rounded-lg border items-center justify-between gap-2 shrink-0 transition-colors ${
           canBearOffSide
             ? 'cursor-pointer hover:brightness-110'
             : 'bg-[var(--board-tray-bg,#1b1009)]/95 border-[color:var(--board-tray-border,#4b311d)] cursor-default'
@@ -1756,14 +1782,38 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
   const isLongMode = config.mode === 'long';
 
+  const isForcedMobile = layoutMode === 'mobile';
+  const isForcedDesktop = layoutMode === 'desktop';
+  const rootGapClass = isForcedMobile
+    ? 'gap-1'
+    : isForcedDesktop
+      ? 'gap-0'
+      : 'gap-1 md:gap-0';
+  const frameGridClass = isForcedMobile
+    ? 'grid-cols-1'
+    : isForcedDesktop
+      ? 'grid-cols-[1fr_52px] gap-2'
+      : 'grid-cols-1 md:grid-cols-[1fr_52px] lg:grid-cols-[1fr_58px] md:gap-2';
+  const fieldBarColsClass = isForcedMobile
+    ? 'grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),28px)_6fr]'
+    : isForcedDesktop
+      ? 'grid-cols-[6fr_var(--board-bar-w,40px)_6fr]'
+      : 'grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr]';
+  const desktopTrayVisibilityClass = isForcedMobile
+    ? 'hidden'
+    : isForcedDesktop
+      ? 'flex'
+      : 'hidden md:flex';
+
   return (
     <div
       ref={boardRootRef}
       style={boardContainerStyle}
       className={`relative w-full max-w-[820px] flex-1 min-h-0 mx-auto flex flex-col ${
-        previewMode ? 'gap-1 md:gap-0' : 'justify-center gap-1 md:gap-0'
+        previewMode ? rootGapClass : `justify-center ${rootGapClass}`
       }`}
       data-testid="backgammon-board"
+      data-layout-mode={layoutMode}
       data-rotated={boardLayout.rotated ? 'true' : 'false'}
       data-animating={isAnimating ? 'true' : 'false'}
     >
@@ -1802,7 +1852,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           </div>
         )}
 
-        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1fr_52px] lg:grid-cols-[1fr_58px] md:gap-2">
+        <div className={`flex-1 min-h-0 grid ${frameGridClass}`}>
           {/* Playing Field Container */}
           <div className="flex flex-col h-full min-h-0">
             {resolvedTheme.showPointNumbers && (
@@ -1811,6 +1861,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 rightPts={boardLayout.topRight}
                 position="top"
                 isLongMode={isLongMode}
+                layoutMode={layoutMode}
               />
             )}
 
@@ -1832,7 +1883,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
               }
               className={`relative flex-1 ${
                 previewMode ? '' : 'min-h-[200px] md:min-h-[340px] lg:min-h-0'
-              } rounded-lg wood-field border-2 shadow-inner overflow-hidden grid grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),28px)_6fr] sm:grid-cols-[6fr_clamp(0px,var(--board-bar-w,40px),34px)_6fr] md:grid-cols-[6fr_var(--board-bar-w,40px)_6fr]`}
+              } rounded-lg wood-field border-2 shadow-inner overflow-hidden grid ${fieldBarColsClass}`}
             >
               {useCustomBoardImage && boardImageUrl && (
                 <>
@@ -2011,15 +2062,22 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 rightPts={boardLayout.bottomRight}
                 position="bottom"
                 isLongMode={isLongMode}
+                layoutMode={layoutMode}
               />
             )}
           </div>
 
-          {/* Desktop/Tablet Right Side Bear-off Trays (>= 768px) */}
+          {/* Desktop/Tablet Right Side Bear-off Trays (>= 768px or forced desktop) */}
           <div
-            className={`hidden md:flex flex-col gap-2 h-full ${
+            className={`${desktopTrayVisibilityClass} flex-col gap-2 h-full ${
               previewMode ? 'min-h-[290px]' : 'min-h-[380px]'
-            } lg:min-h-0 ${resolvedTheme.showPointNumbers ? 'py-4 sm:py-[18px]' : ''}`}
+            } lg:min-h-0 ${
+              resolvedTheme.showPointNumbers
+                ? isForcedDesktop
+                  ? 'py-[18px]'
+                  : 'py-4 sm:py-[18px]'
+                : ''
+            }`}
           >
             {renderBearOffTray(boardLayout.topBearOffSide, 'top')}
             {renderBearOffTray(boardLayout.bottomBearOffSide, 'bottom')}

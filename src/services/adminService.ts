@@ -121,6 +121,15 @@ export function subscribeToEconomyConfig(
 ): () => void {
   if (!isFirebase) {
     void fetchEconomyConfig(false).then(onUpdate);
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === LOCAL_ECONOMY_KEY) {
+        void fetchEconomyConfig(false).then(onUpdate);
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', handleStorage);
+      return () => window.removeEventListener('storage', handleStorage);
+    }
     return () => {};
   }
 

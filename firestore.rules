@@ -511,6 +511,68 @@ service cloud.firestore {
       );
     }
 
+    function isValidBoardThemeProfileMap(data) {
+      return data is map
+        && data.keys().hasAll([
+          'checkerStepPercent', 'maxStackHeightPercent', 'checkerSizePercent',
+          'firstCheckerOffsetPx', 'checkerReliefDepth', 'triangleHeightPercent',
+          'triangleCornerRadiusPx', 'showRailGroove', 'railGrooveHeightPx',
+          'frameWidthPx', 'barWidthPx', 'boardBorderRadiusPx', 'showPointNumbers',
+          'frameColor', 'barColor', 'grooveColor', 'fieldColor',
+          'evenPointColor', 'oddPointColor', 'pointBorderColor',
+          'whiteCheckerColor', 'whiteCheckerInnerColor',
+          'blackCheckerColor', 'blackCheckerInnerColor'
+        ])
+        && data.keys().hasOnly([
+          'checkerStepPercent', 'maxStackHeightPercent', 'checkerSizePercent',
+          'firstCheckerOffsetPx', 'checkerReliefDepth', 'triangleHeightPercent',
+          'triangleCornerRadiusPx', 'showRailGroove', 'railGrooveHeightPx',
+          'frameWidthPx', 'barWidthPx', 'boardBorderRadiusPx', 'showPointNumbers', 'showMoveBadges',
+          'frameColor', 'barColor', 'grooveColor', 'fieldColor',
+          'evenPointColor', 'oddPointColor', 'pointBorderColor',
+          'whiteCheckerColor', 'whiteCheckerInnerColor',
+          'blackCheckerColor', 'blackCheckerInnerColor',
+          'appBgColor', 'panelBgColor', 'accentColor', 'checkerStyle', 'diceStyle',
+          'boardMaxHeightPercent', 'diceSizePercent',
+          'checkerAnimationDurationMs', 'diceAnimationType', 'diceAnimationDurationMs'
+        ])
+        && data.checkerStepPercent is int && data.checkerStepPercent >= 30 && data.checkerStepPercent <= 95
+        && data.maxStackHeightPercent is int && data.maxStackHeightPercent >= 60 && data.maxStackHeightPercent <= 95
+        && data.checkerSizePercent is int && data.checkerSizePercent >= 70 && data.checkerSizePercent <= 105
+        && data.firstCheckerOffsetPx is int && data.firstCheckerOffsetPx >= 0 && data.firstCheckerOffsetPx <= 15
+        && data.checkerReliefDepth is int && data.checkerReliefDepth >= 0 && data.checkerReliefDepth <= 100
+        && data.triangleHeightPercent is int && data.triangleHeightPercent >= 65 && data.triangleHeightPercent <= 90
+        && data.triangleCornerRadiusPx is int && data.triangleCornerRadiusPx >= 0 && data.triangleCornerRadiusPx <= 30
+        && data.showRailGroove is bool
+        && data.railGrooveHeightPx is int && data.railGrooveHeightPx >= 0 && data.railGrooveHeightPx <= 40
+        && data.frameWidthPx is int && data.frameWidthPx >= 4 && data.frameWidthPx <= 24
+        && data.barWidthPx is int && data.barWidthPx >= 5 && data.barWidthPx <= 64
+        && data.boardBorderRadiusPx is int && data.boardBorderRadiusPx >= 0 && data.boardBorderRadiusPx <= 28
+        && (!('boardMaxHeightPercent' in data) || (data.boardMaxHeightPercent is int && data.boardMaxHeightPercent >= 35 && data.boardMaxHeightPercent <= 100))
+        && (!('diceSizePercent' in data) || (data.diceSizePercent is int && data.diceSizePercent >= 60 && data.diceSizePercent <= 160))
+        && (!('checkerAnimationDurationMs' in data) || (data.checkerAnimationDurationMs is int && data.checkerAnimationDurationMs >= 100 && data.checkerAnimationDurationMs <= 1000))
+        && (!('diceAnimationType' in data) || (data.diceAnimationType is string && data.diceAnimationType.size() <= 24 && data.diceAnimationType in ['spin', 'bounce', 'shake']))
+        && (!('diceAnimationDurationMs' in data) || (data.diceAnimationDurationMs is int && data.diceAnimationDurationMs >= 400 && data.diceAnimationDurationMs <= 2500))
+        && data.showPointNumbers is bool
+        && (!('showMoveBadges' in data) || data.showMoveBadges is bool)
+        && isValidHexColor(data.frameColor)
+        && isValidHexColor(data.barColor)
+        && isValidHexColor(data.grooveColor)
+        && isValidHexColor(data.fieldColor)
+        && isValidHexColor(data.evenPointColor)
+        && isValidHexColor(data.oddPointColor)
+        && isValidHexColor(data.pointBorderColor)
+        && isValidHexColor(data.whiteCheckerColor)
+        && isValidHexColor(data.whiteCheckerInnerColor)
+        && isValidHexColor(data.blackCheckerColor)
+        && isValidHexColor(data.blackCheckerInnerColor)
+        && (!('appBgColor' in data) || isValidHexColor(data.appBgColor))
+        && (!('panelBgColor' in data) || isValidHexColor(data.panelBgColor))
+        && (!('accentColor' in data) || isValidHexColor(data.accentColor))
+        && (!('checkerStyle' in data) || (data.checkerStyle is string && data.checkerStyle.size() <= 24 && data.checkerStyle in ['classic', 'smooth', 'premium']))
+        && (!('diceStyle' in data) || (data.diceStyle is string && data.diceStyle.size() <= 24 && data.diceStyle in ['classic', 'dark_gold', 'tactile_3d']));
+    }
+
     function isValidBoardThemeConfig(data) {
       return data.keys().hasAll([
           'checkerStepPercent', 'maxStackHeightPercent', 'checkerSizePercent',
@@ -534,6 +596,7 @@ service cloud.firestore {
           'appBgColor', 'panelBgColor', 'accentColor', 'checkerStyle', 'diceStyle',
           'boardMaxHeightPercent', 'diceSizePercent',
           'checkerAnimationDurationMs', 'diceAnimationType', 'diceAnimationDurationMs', 'diceSoundUrl', 'checkerSoundUrl',
+          'desktop', 'mobile',
           'updatedAt', 'updatedBy', 'updatedByUid'
         ])
         && data.checkerStepPercent is int && data.checkerStepPercent >= 30 && data.checkerStepPercent <= 95
@@ -573,6 +636,8 @@ service cloud.firestore {
         && (!('accentColor' in data) || isValidHexColor(data.accentColor))
         && (!('checkerStyle' in data) || (data.checkerStyle is string && data.checkerStyle.size() <= 24 && data.checkerStyle in ['classic', 'smooth', 'premium']))
         && (!('diceStyle' in data) || (data.diceStyle is string && data.diceStyle.size() <= 24 && data.diceStyle in ['classic', 'dark_gold', 'tactile_3d']))
+        && (!('desktop' in data) || isValidBoardThemeProfileMap(data.desktop))
+        && (!('mobile' in data) || isValidBoardThemeProfileMap(data.mobile))
         && (!('updatedBy' in data) || data.updatedBy == null || isValidId(data.updatedBy))
         && (!('updatedByUid' in data) || data.updatedByUid == null || isValidId(data.updatedByUid));
     }

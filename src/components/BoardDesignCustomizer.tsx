@@ -1,13 +1,22 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   Dices,
+  Monitor,
   MoveRight,
   Palette,
   Play,
   RotateCcw,
   Save,
+  Smartphone,
   Sparkles,
   Upload,
   Volume2,
@@ -15,18 +24,21 @@ import {
 import {
   BOARD_THEME_BOUNDS,
   BOARD_THEME_PRESETS,
-  DEFAULT_BOARD_THEME,
   MAX_CHECKER_SOUND_FILE_BYTES,
   MAX_DICE_SOUND_FILE_BYTES,
+  areBoardThemeProfilesEqual,
   areBoardThemesEqual,
   buildThemePreviewBoardState,
   deriveAppThemeCssVars,
+  getDefaultBoardThemeForDevice,
   isValidCheckerSoundUrl,
   isValidDiceSoundUrl,
   sanitizeBoardThemeConfig,
 } from '../game/boardTheme';
 import {
   BoardThemeConfig,
+  BoardThemeDevice,
+  BoardThemeProfiles,
   CheckerStyle,
   DiceAnimationType,
   DiceStyle,
@@ -34,9 +46,11 @@ import {
   Player,
 } from '../game/types';
 import { rollDicePair } from '../game/rules';
+import { ActiveSkinAssets } from '../game/skinShop';
 import {
-  fetchBoardThemeConfig,
-  saveBoardThemeConfig,
+  fetchBoardThemeProfiles,
+  saveBoardThemeProfile,
+  saveBoardThemeProfiles,
 } from '../services/boardThemeService';
 import {
   previewCheckerPlaceSound,
@@ -49,11 +63,41 @@ import { CheckerPiece } from './CheckerPiece';
 import { DieFace } from './DiceTray';
 import { useI18n } from '../i18n/I18nContext';
 
+export type BoardRuleFlagKey =
+  | 'showMoveBadges'
+  | 'showPointNumbers'
+  | 'showRailGroove';
+
+export interface BoardDesignExternalState {
+  dirty: boolean;
+  desktopDirty: boolean;
+  mobileDirty: boolean;
+  activeDevice: BoardThemeDevice;
+  saving: boolean;
+  showMoveBadges: boolean;
+  showPointNumbers: boolean;
+  showRailGroove: boolean;
+  saveError: string | null;
+  saveNotice: string | null;
+}
+
+export interface BoardDesignCustomizerHandle {
+  save: () => Promise<boolean>;
+  reset: () => void;
+  setBooleanFlag: (key: BoardRuleFlagKey, value: boolean) => void;
+  setActiveDevice: (device: BoardThemeDevice) => void;
+}
+
 interface BoardDesignCustomizerProps {
   currentTheme: BoardThemeConfig;
+  currentProfiles?: BoardThemeProfiles;
+  skinAssets?: ActiveSkinAssets;
   currentUid: string;
   isFirebase: boolean;
+  embedded?: boolean;
   onThemeApplied?: (theme: BoardThemeConfig) => void;
+  onProfilesApplied?: (profiles: BoardThemeProfiles) => void;
+  onExternalStateChange?: (state: BoardDesignExternalState) => void;
 }
 
 const NOOP = () => {};
@@ -259,7 +303,7 @@ const PREVIEW_CHECKER_ROUTE: readonly number[] = [24, 21, 15, 8];
 
 function formatFirestoreSaveError(err: unknown): string {
   const rulesHint =
-    ' Убедитесь, что актуальные правила из firestore.rules опубликованы в Firebase Console (Firestore Database → Rules) для активного проекта и вы вошли как администратор.';
+    ' Убедитесь, что актуальные правила из firestore.rules (включая профили desktop и mobile для config/boardTheme) опубликованы в Firebase Console (Firestore Database → Rules) и вы вошли как администратор.';
   if (err instanceof Error) {
     const msg = err.message.trim();
     if (msg.startsWith('{')) {
@@ -292,23 +336,87 @@ function formatFirestoreSaveError(err: unknown): string {
   return String(err || 'Неизвестная ошибка при сохранении в Firestore.');
 }
 
-export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
+function normalizeProfilesProp(
+  currentTheme: BoardThemeConfig,
+  currentProfiles?: BoardThemeProfiles
+): BoardThemeProfiles {
+  if (currentProfiles) {
+    return {
+      desktop: sanitizeBoardThemeConfig(currentProfiles.desktop),
+      mobile: sanitizeBoardThemeConfig(currentProfiles.mobile),
+    };
+  }
+  const fallback = sanitizeBoardThemeConfig(currentTheme);
+  return {
+    desktop: fallback,
+    mobile: fallback,
+  };
+}
+
+export const BoardDesignCustomizer = forwardRef<
+  BoardDesignCustomizerHandle,
+  BoardDesignCustomizerProps
+>(({
   currentTheme,
+  currentProfiles,
+  skinAssets,
   currentUid,
   isFirebase,
+  embedded = false,
   onThemeApplied,
-}) => {
+  onProfilesApplied,
+  onExternalStateChange,
+}, ref) => {
   const { t } = useI18n();
-  const [draftTheme, setDraftTheme] = useState<BoardThemeConfig>(() =>
-    sanitizeBoardThemeConfig(currentTheme)
+  const baseProfiles = useMemo(
+    () => normalizeProfilesProp(currentTheme, currentProfiles),
+    [currentTheme, currentProfiles]
   );
+  const [activeDevice, setActiveDevice] = useState<BoardThemeDevice>('desktop');
+  const [draftProfiles, setDraftProfiles] = useState<BoardThemeProfiles>(() => baseProfiles);
+  const draftTheme = draftProfiles[activeDevice];
+  const activeDeviceLabel =
+    activeDevice === 'mobile' ? t('designDeviceMobile') : t('designDeviceDesktop');
+
+  const setDraftTheme = (
+    updater:
+      | BoardThemeConfig
+      | ((prev: BoardThemeConfig) => BoardThemeConfig),
+    options?: { shareAudio?: boolean }
+  ) => {
+    setDraftProfiles((prevProfiles) => {
+      const current = prevProfiles[activeDevice];
+      const nextActive =
+        typeof updater === 'function' ? updater(current) : updater;
+      if (options?.shareAudio) {
+        const otherKey: BoardThemeDevice =
+          activeDevice === 'desktop' ? 'mobile' : 'desktop';
+        return {
+          ...prevProfiles,
+          [activeDevice]: nextActive,
+          [otherKey]: {
+            ...prevProfiles[otherKey],
+            diceSoundUrl: nextActive.diceSoundUrl,
+            checkerSoundUrl: nextActive.checkerSoundUrl,
+          },
+        };
+      }
+      return {
+        ...prevProfiles,
+        [activeDevice]: nextActive,
+      };
+    });
+  };
+
   const [previewSide, setPreviewSide] = useState<Player>('white');
+  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [soundUrlInput, setSoundUrlInput] = useState<string>(() =>
-    currentTheme.diceSoundUrl && currentTheme.diceSoundUrl.startsWith('https://')
-      ? currentTheme.diceSoundUrl
+    baseProfiles.desktop.diceSoundUrl &&
+    baseProfiles.desktop.diceSoundUrl.startsWith('https://')
+      ? baseProfiles.desktop.diceSoundUrl
       : ''
   );
   const [soundError, setSoundError] = useState<string | null>(null);
@@ -316,9 +424,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
   const soundFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [checkerSoundUrlInput, setCheckerSoundUrlInput] = useState<string>(() =>
-    currentTheme.checkerSoundUrl &&
-    currentTheme.checkerSoundUrl.startsWith('https://')
-      ? currentTheme.checkerSoundUrl
+    baseProfiles.desktop.checkerSoundUrl &&
+    baseProfiles.desktop.checkerSoundUrl.startsWith('https://')
+      ? baseProfiles.desktop.checkerSoundUrl
       : ''
   );
   const [checkerSoundError, setCheckerSoundError] = useState<string | null>(null);
@@ -330,7 +438,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
 
   useEffect(() => {
     if (!hasLocalEditsRef.current) {
-      const next = sanitizeBoardThemeConfig(currentTheme);
+      const next = baseProfiles.desktop;
       setSoundUrlInput(
         next.diceSoundUrl.startsWith('https://') ? next.diceSoundUrl : ''
       );
@@ -344,24 +452,25 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
         setUploadedCheckerSoundName(null);
       }
     }
-  }, [currentTheme]);
+  }, [baseProfiles]);
 
-  // Sync draft from Firestore when not actively editing locally
+  // Sync draft profiles from Firestore when not actively editing locally
   useEffect(() => {
     if (!hasLocalEditsRef.current) {
-      setDraftTheme(sanitizeBoardThemeConfig(currentTheme));
+      setDraftProfiles(baseProfiles);
     }
-  }, [currentTheme]);
+  }, [baseProfiles]);
 
   // Explicitly fetch latest config/boardTheme on mount (F5 reload hydration)
   useEffect(() => {
     if (!isFirebase) return;
     let active = true;
-    void fetchBoardThemeConfig(true).then((fresh) => {
+    void fetchBoardThemeProfiles(true).then((fresh) => {
       if (!active) return;
-      onThemeApplied?.(fresh);
+      onProfilesApplied?.(fresh);
+      onThemeApplied?.(fresh.desktop);
       if (!hasLocalEditsRef.current) {
-        setDraftTheme(fresh);
+        setDraftProfiles(fresh);
       }
     });
     return () => {
@@ -388,9 +497,17 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
     };
   }, []);
 
+  const desktopDirty = useMemo(
+    () => !areBoardThemesEqual(draftProfiles.desktop, baseProfiles.desktop),
+    [baseProfiles.desktop, draftProfiles.desktop]
+  );
+  const mobileDirty = useMemo(
+    () => !areBoardThemesEqual(draftProfiles.mobile, baseProfiles.mobile),
+    [baseProfiles.mobile, draftProfiles.mobile]
+  );
   const hasUnsavedChanges = useMemo(
-    () => !areBoardThemesEqual(draftTheme, sanitizeBoardThemeConfig(currentTheme)),
-    [currentTheme, draftTheme]
+    () => !areBoardThemeProfilesEqual(draftProfiles, baseProfiles),
+    [baseProfiles, draftProfiles]
   );
 
   const updateNumberField = (key: NumericThemeKey, value: number) => {
@@ -529,7 +646,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
     if (trimmed === '') {
       hasLocalEditsRef.current = true;
       setUploadedSoundName(null);
-      setDraftTheme((prev) => ({ ...prev, diceSoundUrl: '' }));
+      setDraftTheme((prev) => ({ ...prev, diceSoundUrl: '' }), { shareAudio: true });
       return;
     }
     if (!trimmed.toLowerCase().startsWith('https://')) {
@@ -542,7 +659,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
     }
     hasLocalEditsRef.current = true;
     setUploadedSoundName(null);
-    setDraftTheme((prev) => ({ ...prev, diceSoundUrl: trimmed }));
+    setDraftTheme((prev) => ({ ...prev, diceSoundUrl: trimmed }), { shareAudio: true });
   };
 
   const handleDiceSoundFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -583,7 +700,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
       hasLocalEditsRef.current = true;
       setSoundUrlInput('');
       setUploadedSoundName(`${file.name} (${Math.max(1, Math.round(file.size / 1024))} КБ)`);
-      setDraftTheme((prev) => ({ ...prev, diceSoundUrl: result }));
+      setDraftTheme((prev) => ({ ...prev, diceSoundUrl: result }), { shareAudio: true });
     };
     reader.onerror = () => {
       setSoundError('Ошибка чтения аудиофайла.');
@@ -598,7 +715,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
     setSoundError(null);
     setSaveError(null);
     setSaveNotice(null);
-    setDraftTheme((prev) => ({ ...prev, diceSoundUrl: '' }));
+    setDraftTheme((prev) => ({ ...prev, diceSoundUrl: '' }), { shareAudio: true });
   };
 
   const handleCheckerSoundUrlChange = (rawUrl: string) => {
@@ -610,7 +727,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
     if (trimmed === '') {
       hasLocalEditsRef.current = true;
       setUploadedCheckerSoundName(null);
-      setDraftTheme((prev) => ({ ...prev, checkerSoundUrl: '' }));
+      setDraftTheme((prev) => ({ ...prev, checkerSoundUrl: '' }), { shareAudio: true });
       return;
     }
     if (!trimmed.toLowerCase().startsWith('https://')) {
@@ -625,7 +742,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
     }
     hasLocalEditsRef.current = true;
     setUploadedCheckerSoundName(null);
-    setDraftTheme((prev) => ({ ...prev, checkerSoundUrl: trimmed }));
+    setDraftTheme((prev) => ({ ...prev, checkerSoundUrl: trimmed }), { shareAudio: true });
   };
 
   const handleCheckerSoundFileUpload = (
@@ -670,7 +787,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
       setUploadedCheckerSoundName(
         `${file.name} (${Math.max(1, Math.round(file.size / 1024))} КБ)`
       );
-      setDraftTheme((prev) => ({ ...prev, checkerSoundUrl: result }));
+      setDraftTheme((prev) => ({ ...prev, checkerSoundUrl: result }), { shareAudio: true });
     };
     reader.onerror = () => {
       setCheckerSoundError('Ошибка чтения аудиофайла.');
@@ -685,7 +802,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
     setCheckerSoundError(null);
     setSaveError(null);
     setSaveNotice(null);
-    setDraftTheme((prev) => ({ ...prev, checkerSoundUrl: '' }));
+    setDraftTheme((prev) => ({ ...prev, checkerSoundUrl: '' }), { shareAudio: true });
   };
 
   const handleApplyPreset = (presetTheme: BoardThemeConfig, label: string) => {
@@ -710,86 +827,264 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
   const handleResetDefault = () => {
     hasLocalEditsRef.current = true;
     setSaveError(null);
-    setSoundError(null);
-    setSoundUrlInput('');
-    setUploadedSoundName(null);
-    setCheckerSoundError(null);
-    setCheckerSoundUrlInput('');
-    setUploadedCheckerSoundName(null);
-    setDraftTheme(DEFAULT_BOARD_THEME);
+    const defaultForDevice = getDefaultBoardThemeForDevice(activeDevice);
+    setDraftProfiles((prev) => ({
+      ...prev,
+      [activeDevice]: {
+        ...defaultForDevice,
+        // Keep shared custom sounds intact when resetting layout geometry
+        diceSoundUrl: prev.desktop.diceSoundUrl,
+        checkerSoundUrl: prev.desktop.checkerSoundUrl,
+      },
+    }));
+    const otherLabel =
+      activeDevice === 'mobile' ? t('designDeviceDesktop') : t('designDeviceMobile');
     setSaveNotice(
-      'Установлены стандартные параметры в предпросмотре. Нажмите «Сохранить и применить для всех», чтобы сохранить.'
+      `Сброшен профиль «${activeDeviceLabel}» в предпросмотре (профиль «${otherLabel}» не изменён). Нажмите «Сохранить и применить для всех», чтобы записать.`
     );
   };
 
-  const handleSaveAndApply = async () => {
+  const handleSaveAndApply = async (): Promise<boolean> => {
     setSaving(true);
     setSaveError(null);
     setSaveNotice(null);
+    const audioChanged =
+      draftProfiles.desktop.diceSoundUrl !== baseProfiles.desktop.diceSoundUrl ||
+      draftProfiles.desktop.checkerSoundUrl !== baseProfiles.desktop.checkerSoundUrl ||
+      draftProfiles.mobile.diceSoundUrl !== baseProfiles.mobile.diceSoundUrl ||
+      draftProfiles.mobile.checkerSoundUrl !== baseProfiles.mobile.checkerSoundUrl;
+    const onlyDesktopDirty = desktopDirty && !mobileDirty;
+    const onlyMobileDirty = mobileDirty && !desktopDirty;
+    const scopeLabel =
+      desktopDirty && mobileDirty
+        ? 'ПК + Mobile'
+        : onlyMobileDirty
+          ? 'Mobile'
+          : onlyDesktopDirty
+            ? 'ПК'
+            : activeDeviceLabel;
     try {
-      const saved = await saveBoardThemeConfig({
-        theme: draftTheme,
-        adminUid: currentUid,
-        isFirebase,
-      });
+      const savedProfiles = onlyMobileDirty || onlyDesktopDirty
+        ? await saveBoardThemeProfile({
+            profile: onlyMobileDirty ? 'mobile' : 'desktop',
+            theme: onlyMobileDirty ? draftProfiles.mobile : draftProfiles.desktop,
+            currentProfiles: draftProfiles,
+            adminUid: currentUid,
+            isFirebase,
+            mergeWithLatest: true,
+            syncSharedAudio: audioChanged,
+          })
+        : await saveBoardThemeProfiles({
+            profiles: draftProfiles,
+            adminUid: currentUid,
+            isFirebase,
+            updatedScopeLabel: scopeLabel,
+          });
       hasLocalEditsRef.current = false;
-      setDraftTheme(saved);
-      onThemeApplied?.(saved);
+      setDraftProfiles(savedProfiles);
+      onProfilesApplied?.(savedProfiles);
+      onThemeApplied?.(savedProfiles.desktop);
       setSaveNotice(
         isFirebase
-          ? 'Сохранено в Firestore — настройки доски применены для всех игроков.'
-          : 'Сохранено локально (Firebase не подключён).'
+          ? `Сохранено в Firestore [${scopeLabel}] — настройки ПК и Mobile применены без перезаписи другого профиля.`
+          : `Сохранено локально [${scopeLabel}] (Firebase не подключён).`
       );
+      return true;
     } catch (err) {
       setSaveError(formatFirestoreSaveError(err));
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
+  useEffect(() => {
+    onExternalStateChange?.({
+      dirty: hasUnsavedChanges,
+      desktopDirty,
+      mobileDirty,
+      activeDevice,
+      saving,
+      showMoveBadges: Boolean(draftTheme.showMoveBadges),
+      showPointNumbers: Boolean(draftTheme.showPointNumbers),
+      showRailGroove: Boolean(draftTheme.showRailGroove),
+      saveError,
+      saveNotice,
+    });
+  }, [
+    activeDevice,
+    desktopDirty,
+    draftTheme.showMoveBadges,
+    draftTheme.showPointNumbers,
+    draftTheme.showRailGroove,
+    hasUnsavedChanges,
+    mobileDirty,
+    onExternalStateChange,
+    saveError,
+    saveNotice,
+    saving,
+  ]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      save: handleSaveAndApply,
+      reset: handleResetDefault,
+      setActiveDevice: (device: BoardThemeDevice) => {
+        setActiveDevice(device);
+        setSaveNotice(null);
+        setSaveError(null);
+      },
+      setBooleanFlag: (key: BoardRuleFlagKey, value: boolean) => {
+        hasLocalEditsRef.current = true;
+        setSaveError(null);
+        setSaveNotice(null);
+        setDraftTheme((prev) => ({
+          ...prev,
+          [key]: value,
+        }));
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeDevice, desktopDirty, draftProfiles, mobileDirty, currentUid, isFirebase]
+  );
+
   return (
     <section
-      className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5 space-y-5"
+      className={
+        embedded
+          ? 'space-y-3.5'
+          : 'rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4 space-y-3.5'
+      }
       data-testid="admin-design-panel"
     >
-      {/* Top Toolbar: Title, Presets & Primary Save/Reset */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[var(--color-border-subtle)]">
-        <div>
-          <div className="flex items-center gap-2">
-            <Palette className="w-5 h-5 text-[var(--color-accent)] shrink-0" />
-            <h2 className="font-display text-xl font-bold text-[var(--color-text)]">
-              {t('designTitle')}
-            </h2>
+      {/* Compact Single-Line Toolbar: Title + [ПК | Mobile] + Reset + Save */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pb-3 border-b border-[var(--color-border-subtle)]">
+        {!embedded ? (
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Palette className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
+              <h2 className="font-display text-base sm:text-lg font-bold text-[var(--color-text)] truncate">
+                {t('designTitle')}
+              </h2>
+            </div>
+            <p className="text-[11px] text-[var(--color-text-dim)] mt-0.5 truncate">
+              {t('designSubtitle')}
+            </p>
           </div>
-          <p className="text-xs text-[var(--color-text-dim)] mt-0.5">
-            {t('designSubtitle')}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleResetDefault}
-            disabled={saving}
-            data-testid="design-reset-btn"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50 text-xs font-semibold text-[var(--color-text-secondary)] transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5 text-[var(--color-accent)]" />
-            <span>{t('designResetDefault')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleSaveAndApply()}
-            disabled={saving}
-            data-testid="design-save-btn"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--color-accent-text)] transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <Save className="w-4 h-4" />
-            <span>
-              {saving ? t('designSaving') : t('designSaveAll')}
+        ) : (
+          <div className="text-xs text-[var(--color-text-muted)]">
+            Профиль геометрии и посадки фишек:{' '}
+            <span className="font-bold text-[var(--color-accent)]">
+              {activeDevice === 'mobile' ? 'Mobile / Telegram Mini App' : 'ПК (десктоп)'}
             </span>
-          </button>
+          </div>
+        )}
+
+        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full shrink-0">
+          {/* Segmented Device Profile Switcher: ПК | Mobile */}
+          <div
+            role="tablist"
+            aria-label="Профиль устройства"
+            data-testid="design-device-toggle"
+            className="inline-flex items-center rounded-lg border border-[var(--color-accent-border)]/60 bg-[var(--color-surface-subtle)] p-0.5 shrink-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeDevice === 'desktop'}
+              onClick={() => {
+                setActiveDevice('desktop');
+                setSaveNotice(null);
+              }}
+              data-testid="design-device-desktop"
+              className={`inline-flex items-center gap-1 px-2.5 min-h-[34px] rounded-md text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeDevice === 'desktop'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] shadow-sm'
+                  : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text)]'
+              }`}
+            >
+              <Monitor className="w-3.5 h-3.5 shrink-0" />
+              <span>{t('designDeviceDesktop')}</span>
+              {desktopDirty && (
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    activeDevice === 'desktop' ? 'bg-[var(--color-accent-text)]' : 'bg-[var(--color-accent)]'
+                  }`}
+                  aria-label="Есть изменения"
+                />
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeDevice === 'mobile'}
+              onClick={() => {
+                setActiveDevice('mobile');
+                setSaveNotice(null);
+              }}
+              data-testid="design-device-mobile"
+              className={`inline-flex items-center gap-1 px-2.5 min-h-[34px] rounded-md text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeDevice === 'mobile'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] shadow-sm'
+                  : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text)]'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5 shrink-0" />
+              <span>{t('designDeviceMobile')}</span>
+              {mobileDirty && (
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    activeDevice === 'mobile' ? 'bg-[var(--color-accent-text)]' : 'bg-[var(--color-accent)]'
+                  }`}
+                  aria-label="Есть изменения"
+                />
+              )}
+            </button>
+          </div>
+
+          {!embedded && (
+            <>
+              <button
+                type="button"
+                onClick={handleResetDefault}
+                disabled={saving}
+                data-testid="design-reset-btn"
+                title={`${t('designResetDefault')} (${activeDeviceLabel})`}
+                className="inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50 text-xs font-semibold text-[var(--color-text-secondary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
+                <span>{`Сбросить (${activeDeviceLabel})`}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveAndApply()}
+                disabled={saving}
+                data-testid="design-save-btn"
+                className="inline-flex items-center gap-1.5 px-3 min-h-[36px] rounded-lg bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-xs font-bold text-[var(--color-accent-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {saving ? t('designSaving') : t('designSaveAll')}
+                </span>
+              </button>
+            </>
+          )}
         </div>
+      </div>
+
+      {/* Subtle PC vs Mobile Geometry Comparison Bar */}
+      <div
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] px-3 py-1.5 text-[11px] font-mono-tabular text-[var(--color-text-muted)]"
+        data-testid="design-profile-comparison"
+      >
+        <span className={activeDevice === 'desktop' ? 'text-[var(--color-accent)] font-bold' : ''}>
+          ПК: бар {draftProfiles.desktop.barWidthPx}px · шаг {draftProfiles.desktop.checkerStepPercent}% · стопка {draftProfiles.desktop.maxStackHeightPercent}% · рамка {draftProfiles.desktop.frameWidthPx}px
+        </span>
+        <span className="text-white/15 hidden sm:inline">|</span>
+        <span className={activeDevice === 'mobile' ? 'text-[var(--color-accent)] font-bold' : ''}>
+          Mobile: бар {draftProfiles.mobile.barWidthPx}px · шаг {draftProfiles.mobile.checkerStepPercent}% · стопка {draftProfiles.mobile.maxStackHeightPercent}% · рамка {draftProfiles.mobile.frameWidthPx}px
+        </span>
       </div>
 
       {/* 1-Click Presets Row */}
@@ -860,10 +1155,10 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
         </div>
       )}
 
-      {/* Split Workspace: Controls (Left) + Live Sticky Preview (Right) */}
-      <div className="grid grid-cols-1 xl:grid-cols-[1fr_1.15fr] gap-5 items-start">
+      {/* Split Workspace: Live Preview (Top on mobile, Sticky Right on desktop) + Controls */}
+      <div className="grid grid-cols-1 xl:grid-cols-[1fr_1.15fr] gap-4 sm:gap-5 items-start">
         {/* Controls Column */}
-        <div className="space-y-4">
+        <div className="space-y-4 order-2 xl:order-1 min-w-0">
           {/* Card 1: Checker Stacking & Relief */}
           <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4 space-y-3.5">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--color-accent)]">
@@ -897,7 +1192,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                       updateNumberField(slider.key, Number(e.target.value))
                     }
                     data-testid={`design-slider-${slider.key}`}
-                    className="w-full accent-[var(--color-accent)] cursor-pointer"
+                    className="admin-range w-full cursor-pointer"
                   />
                   {slider.hint && (
                     <p className="text-[11px] text-[var(--color-text-dim)]">{slider.hint}</p>
@@ -914,7 +1209,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pb-1">
-              <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3 py-2 text-xs cursor-pointer">
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5 min-h-[48px] text-xs sm:text-sm cursor-pointer">
                 <span className="font-medium text-[var(--color-text-secondary)]">
                   Тёмная полоса-паз у борта
                 </span>
@@ -931,11 +1226,11 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     }));
                   }}
                   data-testid="design-toggle-groove"
-                  className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
+                  className="w-5 h-5 shrink-0 accent-[var(--color-accent)] cursor-pointer"
                 />
               </label>
 
-              <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3 py-2 text-xs cursor-pointer">
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5 min-h-[48px] text-xs sm:text-sm cursor-pointer">
                 <span className="font-medium text-[var(--color-text-secondary)]">
                   Номера пунктов (1–24)
                 </span>
@@ -952,11 +1247,11 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     }));
                   }}
                   data-testid="design-toggle-numbers"
-                  className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
+                  className="w-5 h-5 shrink-0 accent-[var(--color-accent)] cursor-pointer"
                 />
               </label>
 
-              <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3 py-2 text-xs cursor-pointer">
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5 min-h-[48px] text-xs sm:text-sm cursor-pointer sm:col-span-2">
                 <span className="font-medium text-[var(--color-text-secondary)]">
                   Цифры шага (+3 / +5)
                 </span>
@@ -973,7 +1268,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     }));
                   }}
                   data-testid="design-toggle-move-badges"
-                  className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
+                  className="w-5 h-5 shrink-0 accent-[var(--color-accent)] cursor-pointer"
                 />
               </label>
             </div>
@@ -1012,7 +1307,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                       updateNumberField(slider.key, Number(e.target.value))
                     }
                     data-testid={`design-slider-${slider.key}`}
-                    className="w-full accent-[var(--color-accent)] cursor-pointer disabled:cursor-not-allowed"
+                    className="admin-range w-full cursor-pointer disabled:cursor-not-allowed"
                   />
                   {slider.hint && (
                     <p className="text-[11px] text-[var(--color-text-dim)]">{slider.hint}</p>
@@ -1138,7 +1433,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     updateNumberField('diceSizePercent', Number(e.target.value))
                   }
                   data-testid="design-slider-diceSizePercent"
-                  className="w-full accent-[var(--color-accent)] cursor-pointer"
+                  className="admin-range w-full cursor-pointer"
                 />
                 <p className="text-[11px] text-[var(--color-text-dim)]">
                   60% — компактные · 100% — стандарт · 160% — крупные (тень и разброс подстраиваются автоматически)
@@ -1186,7 +1481,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   )
                 }
                 data-testid="design-slider-checkerAnimationDurationMs"
-                className="w-full accent-[var(--color-accent)] cursor-pointer"
+                className="admin-range w-full cursor-pointer"
               />
               <p className="text-[11px] text-[var(--color-text-dim)]">
                 100 мс — очень быстро · 280 мс — оптимально · 1000 мс — плавно и медленно
@@ -1256,7 +1551,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     )
                   }
                   data-testid="design-slider-diceAnimationDurationMs"
-                  className="w-full accent-[var(--color-accent)] cursor-pointer"
+                  className="admin-range w-full cursor-pointer"
                 />
                 <p className="text-[11px] text-[var(--color-text-dim)]">
                   400 мс — резкий бросок · 750 мс — стандарт · 2500 мс — долгое вращение. Звук автоматически синхронизируется с этой длительностью.
@@ -1306,7 +1601,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   onChange={(e) => handleDiceSoundUrlChange(e.target.value)}
                   placeholder="https://example.com/dice-roll.mp3"
                   data-testid="design-dice-sound-url-input"
-                  className="w-full rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3 py-2 text-xs text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)]"
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3 py-2 text-sm sm:text-xs text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)]"
                 />
               </div>
 
@@ -1323,9 +1618,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   type="button"
                   onClick={() => soundFileInputRef.current?.click()}
                   data-testid="design-upload-dice-sound-btn"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text-secondary)] transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[42px] rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text-secondary)] transition-colors cursor-pointer"
                 >
-                  <Upload className="w-3.5 h-3.5 text-[var(--color-accent)]" />
+                  <Upload className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
                   <span>Загрузить файл (.mp3 / .wav / .ogg)</span>
                 </button>
 
@@ -1338,9 +1633,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     )
                   }
                   data-testid="design-preview-dice-sound-btn"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-accent-hover)] transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[42px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-accent-hover)] transition-colors cursor-pointer"
                 >
-                  <Play className="w-3.5 h-3.5 text-[var(--color-accent)]" />
+                  <Play className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
                   <span>Прослушать</span>
                 </button>
 
@@ -1349,9 +1644,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     type="button"
                     onClick={handleResetDiceSound}
                     data-testid="design-reset-dice-sound-btn"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#562925] bg-[#2a1513] hover:bg-[#3a1c19] text-xs font-semibold text-[#fca5a5] transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[42px] rounded-xl border border-[#562925] bg-[#2a1513] hover:bg-[#3a1c19] text-xs font-semibold text-[#fca5a5] transition-colors cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                     <span>Сбросить на стандартный</span>
                   </button>
                 )}
@@ -1414,7 +1709,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   onChange={(e) => handleCheckerSoundUrlChange(e.target.value)}
                   placeholder="https://example.com/checker-clack.mp3"
                   data-testid="design-checker-sound-url-input"
-                  className="w-full rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3 py-2 text-xs text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)]"
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3 py-2 text-sm sm:text-xs text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-accent)]"
                 />
               </div>
 
@@ -1431,9 +1726,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                   type="button"
                   onClick={() => checkerSoundFileInputRef.current?.click()}
                   data-testid="design-upload-checker-sound-btn"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text-secondary)] transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[42px] rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text-secondary)] transition-colors cursor-pointer"
                 >
-                  <Upload className="w-3.5 h-3.5 text-[var(--color-accent)]" />
+                  <Upload className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
                   <span>Загрузить файл (.mp3 / .wav / .ogg)</span>
                 </button>
 
@@ -1443,9 +1738,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     previewCheckerPlaceSound(draftTheme.checkerSoundUrl)
                   }
                   data-testid="design-preview-checker-sound-btn"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-accent-hover)] transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[42px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-accent-hover)] transition-colors cursor-pointer"
                 >
-                  <Play className="w-3.5 h-3.5 text-[var(--color-accent)]" />
+                  <Play className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
                   <span>Прослушать</span>
                 </button>
 
@@ -1454,9 +1749,9 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                     type="button"
                     onClick={handleResetCheckerSound}
                     data-testid="design-reset-checker-sound-btn"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#562925] bg-[#2a1513] hover:bg-[#3a1c19] text-xs font-semibold text-[#fca5a5] transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[42px] rounded-xl border border-[#562925] bg-[#2a1513] hover:bg-[#3a1c19] text-xs font-semibold text-[#fca5a5] transition-colors cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                     <span>Сбросить на стандартный</span>
                   </button>
                 )}
@@ -1489,10 +1784,10 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                 return (
                   <label
                     key={item.key}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-2.5 py-2 text-xs cursor-pointer hover:border-[var(--color-border-strong)]"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3 py-2 min-h-[46px] text-xs cursor-pointer hover:border-[var(--color-border-strong)]"
                   >
                     <span className="text-[var(--color-text-secondary)] truncate">{t(item.labelKey)}</span>
-                    <span className="inline-flex items-center gap-1.5 shrink-0">
+                    <span className="inline-flex items-center gap-2 shrink-0">
                       <span className="font-mono-tabular text-[11px] uppercase text-[var(--color-text-muted)]">
                         {colorVal}
                       </span>
@@ -1501,7 +1796,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                         value={colorVal}
                         onChange={(e) => updateColorField(item.key, e.target.value)}
                         data-testid={`design-color-${item.key}`}
-                        className="w-7 h-6 rounded border border-[var(--color-border-strong)] bg-transparent cursor-pointer p-0"
+                        className="w-9 h-7 rounded border border-[var(--color-border-strong)] bg-transparent cursor-pointer p-0"
                       />
                     </span>
                   </label>
@@ -1521,10 +1816,10 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                 return (
                   <label
                     key={item.key}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-2.5 py-2 text-xs cursor-pointer hover:border-[var(--color-border-strong)]"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] px-3 py-2 min-h-[46px] text-xs cursor-pointer hover:border-[var(--color-border-strong)]"
                   >
                     <span className="text-[var(--color-text-secondary)] truncate">{item.label}</span>
-                    <span className="inline-flex items-center gap-1.5 shrink-0">
+                    <span className="inline-flex items-center gap-2 shrink-0">
                       <span className="font-mono-tabular text-[11px] uppercase text-[var(--color-text-muted)]">
                         {colorVal}
                       </span>
@@ -1533,7 +1828,7 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
                         value={colorVal}
                         onChange={(e) => updateColorField(item.key, e.target.value)}
                         data-testid={`design-color-${item.key}`}
-                        className="w-7 h-6 rounded border border-[var(--color-border-strong)] bg-transparent cursor-pointer p-0"
+                        className="w-9 h-7 rounded border border-[var(--color-border-strong)] bg-transparent cursor-pointer p-0"
                       />
                     </span>
                   </label>
@@ -1543,10 +1838,10 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
           </div>
         </div>
 
-        {/* Sticky Live Preview Column */}
-        <div className="xl:sticky xl:top-4 rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface-subtle)] p-3.5 sm:p-4 space-y-3">
+        {/* Sticky Live Preview Column (First on mobile with collapse toggle, sticky right on desktop) */}
+        <div className="order-1 xl:order-2 xl:sticky xl:top-4 rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface-subtle)] p-3.5 sm:p-4 space-y-3 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <h3 className="text-sm font-bold text-[var(--color-text)]">
                 {t('designPreviewTitle')}
               </h3>
@@ -1555,104 +1850,142 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
               </p>
             </div>
 
-            <div className="inline-flex rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-0.5 text-xs">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setPreviewSide('white')}
-                className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
-                  previewSide === 'white'
-                    ? 'bg-[var(--color-surface-active)] text-[var(--color-text)]'
-                    : 'text-[var(--color-text-dim)] hover:text-[var(--color-text)]'
-                }`}
+                onClick={() => setMobilePreviewOpen((open) => !open)}
+                className="xl:hidden px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-xs font-semibold text-[var(--color-text-secondary)] cursor-pointer"
+                data-testid="design-mobile-preview-toggle"
               >
-                {t('designPreviewBottomWhite')}
+                {mobilePreviewOpen ? 'Скрыть превью' : 'Показать превью'}
               </button>
-              <button
-                type="button"
-                onClick={() => setPreviewSide('black')}
-                className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
-                  previewSide === 'black'
-                    ? 'bg-[var(--color-surface-active)] text-[var(--color-text)]'
-                    : 'text-[var(--color-text-dim)] hover:text-[var(--color-text)]'
-                }`}
-              >
-                {t('designPreviewBottomBlack')}
-              </button>
+              <div className="inline-flex rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setPreviewSide('white')}
+                  className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors cursor-pointer ${
+                    previewSide === 'white'
+                      ? 'bg-[var(--color-surface-active)] text-[var(--color-text)]'
+                      : 'text-[var(--color-text-dim)] hover:text-[var(--color-text)]'
+                  }`}
+                >
+                  {t('designPreviewBottomWhite')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewSide('black')}
+                  className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors cursor-pointer ${
+                    previewSide === 'black'
+                      ? 'bg-[var(--color-surface-active)] text-[var(--color-text)]'
+                      : 'text-[var(--color-text-dim)] hover:text-[var(--color-text)]'
+                  }`}
+                >
+                  {t('designPreviewBottomBlack')}
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Interactive Animation Test Controls for Live Preview */}
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={handleTestCheckerMove}
-              disabled={previewCheckerAnimating}
-              data-testid="preview-test-checker-btn"
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50 text-xs font-semibold text-[var(--color-text)] transition-colors cursor-pointer"
-            >
-              <MoveRight className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
-              <span>Тест хода фишки</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleTestDiceRoll}
-              data-testid="preview-test-dice-btn"
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--color-accent-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-accent-hover)] transition-colors cursor-pointer"
-            >
-              <Dices className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
-              <span>Тест броска заров</span>
-            </button>
-          </div>
-
-          <div
-            style={previewEnvCssVars as React.CSSProperties}
-            className="w-full rounded-xl p-2.5 sm:p-3 wood-table-bg border border-[var(--color-border-subtle)]/80 flex flex-col gap-2"
-            data-testid="design-live-preview-wrapper"
-          >
-            <BackgammonBoard
-              state={previewState}
-              viewerSide={previewSide}
-              theme={draftTheme}
-              previewMode
-              legalSteps={EMPTY_STEPS}
-              moveOptionsForSelected={EMPTY_OPTIONS}
-              selectedSource={null}
-              isHumanTurn={false}
-              diceRolling={previewDiceRolling}
-              diceRollNonce={previewDiceNonce}
-              canClickBoardToRoll={false}
-              onSelectSource={NOOP}
-              onExecuteOption={NOOP}
-              onBoardRoll={NOOP}
-              onAnimatingChange={setPreviewCheckerAnimating}
-              onCheckerLanded={() =>
-                previewCheckerPlaceSound(draftTheme.checkerSoundUrl)
-              }
-            />
-
-            {/* Mini preview of surrounding panels & interactive accent button */}
-            <div
-              className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-[11px]"
-              style={{
-                backgroundColor: draftTheme.panelBgColor,
-                borderColor: previewEnvCssVars['--app-panel-border'],
-              }}
-            >
-              <span className="text-[var(--color-text-secondary)] truncate">
-                Фишки: {draftTheme.checkerAnimationDurationMs} мс · Зары:{' '}
-                {draftTheme.diceAnimationDurationMs} мс
-              </span>
+          <div className={mobilePreviewOpen ? 'space-y-3' : 'hidden xl:block xl:space-y-3'}>
+            {/* Interactive Animation Test Controls for Live Preview */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleTestCheckerMove}
+                disabled={previewCheckerAnimating}
+                data-testid="preview-test-checker-btn"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[42px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50 text-xs font-semibold text-[var(--color-text)] transition-colors cursor-pointer"
+              >
+                <MoveRight className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
+                <span className="truncate">Тест хода</span>
+              </button>
               <button
                 type="button"
                 onClick={handleTestDiceRoll}
-                className="px-2.5 py-1 rounded-md font-bold shrink-0 cursor-pointer hover:brightness-110 transition-all"
+                data-testid="preview-test-dice-btn"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[42px] rounded-xl border border-[var(--color-accent-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-accent-hover)] transition-colors cursor-pointer"
+              >
+                <Dices className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
+                <span className="truncate">Тест заров</span>
+              </button>
+            </div>
+
+            <div
+              style={previewEnvCssVars as React.CSSProperties}
+              className={`wood-table-bg flex flex-col gap-2 overflow-hidden transition-all duration-200 ${
+                activeDevice === 'mobile'
+                  ? 'w-full max-w-[380px] mx-auto rounded-[28px] border-2 border-[var(--color-accent-border)]/60 p-2 shadow-[0_18px_40px_rgba(0,0,0,0.5)]'
+                  : 'w-full rounded-xl border border-[var(--color-border-subtle)]/80 p-2 sm:p-3'
+              }`}
+              data-testid="design-live-preview-wrapper"
+              data-preview-device={activeDevice}
+            >
+              <div className="flex items-center justify-between gap-2 px-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                <span className="inline-flex items-center gap-1">
+                  {activeDevice === 'mobile' ? (
+                    <Smartphone className="w-3 h-3 text-[var(--color-accent)]" />
+                  ) : (
+                    <Monitor className="w-3 h-3 text-[var(--color-accent)]" />
+                  )}
+                  <span>
+                    {activeDevice === 'mobile'
+                      ? 'Пропорции Mobile / Telegram Mini App'
+                      : 'Пропорции ПК (широкий экран)'}
+                  </span>
+                </span>
+                <span className="font-mono-tabular text-[var(--color-accent)]">
+                  Бар {draftTheme.barWidthPx}px
+                </span>
+              </div>
+
+              <BackgammonBoard
+                state={previewState}
+                viewerSide={previewSide}
+                theme={draftTheme}
+                skinAssets={skinAssets}
+                preferThemeBarWidth
+                layoutMode={activeDevice}
+                previewMode
+                legalSteps={EMPTY_STEPS}
+                moveOptionsForSelected={EMPTY_OPTIONS}
+                selectedSource={null}
+                isHumanTurn={false}
+                diceRolling={previewDiceRolling}
+                diceRollNonce={previewDiceNonce}
+                canClickBoardToRoll={false}
+                onSelectSource={NOOP}
+                onExecuteOption={NOOP}
+                onBoardRoll={NOOP}
+                onAnimatingChange={setPreviewCheckerAnimating}
+                onCheckerLanded={() =>
+                  previewCheckerPlaceSound(draftTheme.checkerSoundUrl)
+                }
+              />
+
+              {/* Mini preview of surrounding panels & interactive accent button */}
+              <div
+                className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-[11px]"
                 style={{
-                  backgroundColor: draftTheme.accentColor,
-                  color: previewEnvCssVars['--app-accent-text'],
+                  backgroundColor: draftTheme.panelBgColor,
+                  borderColor: previewEnvCssVars['--app-panel-border'],
                 }}
               >
-                {t('boardRollBtnNormal')}
-              </button>
+                <span className="text-[var(--color-text-secondary)] truncate">
+                  Фишки: {draftTheme.checkerAnimationDurationMs} мс · Зары:{' '}
+                  {draftTheme.diceAnimationDurationMs} мс
+                </span>
+                <button
+                  type="button"
+                  onClick={handleTestDiceRoll}
+                  className="px-2.5 py-1 rounded-md font-bold shrink-0 cursor-pointer hover:brightness-110 transition-all"
+                  style={{
+                    backgroundColor: draftTheme.accentColor,
+                    color: previewEnvCssVars['--app-accent-text'],
+                  }}
+                >
+                  {t('boardRollBtnNormal')}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1672,6 +2005,41 @@ export const BoardDesignCustomizer: React.FC<BoardDesignCustomizerProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Single Sticky Bottom Save Bar — shown ONLY when unsaved changes exist (avoids duplicate toolbar) */}
+      {!embedded && hasUnsavedChanges && (
+        <div
+          className="sticky bottom-0 z-30 -mx-3 sm:-mx-4 -mb-3 sm:-mb-4 mt-2 px-3 sm:px-4 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] rounded-b-xl border-t border-[var(--color-accent-border)]/60 bg-[var(--color-surface)]/95 backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+          data-testid="design-sticky-save-bar"
+        >
+          <span className="text-xs font-semibold text-[var(--color-accent)] truncate">
+            {t('designUnsaved')}
+          </span>
+          <div className="flex items-center gap-1.5 w-full sm:w-auto shrink-0">
+            <button
+              type="button"
+              onClick={handleResetDefault}
+              disabled={saving}
+              className="inline-flex items-center justify-center gap-1.5 px-3 min-h-[38px] rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50 text-xs font-semibold text-[var(--color-text-secondary)] whitespace-nowrap cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-[var(--color-accent)]" />
+              <span>{`Сбросить (${activeDeviceLabel})`}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSaveAndApply()}
+              disabled={saving}
+              data-testid="design-sticky-save-btn"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 min-h-[38px] rounded-lg bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-xs font-bold text-[var(--color-accent-text)] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{saving ? t('designSaving') : t('designSaveAll')}</span>
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
-};
+});
+
+BoardDesignCustomizer.displayName = 'BoardDesignCustomizer';

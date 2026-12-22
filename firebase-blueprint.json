@@ -340,6 +340,8 @@
         "diceAnimationDurationMs": { "type": "integer" },
         "diceSoundUrl": { "type": "string", "maxLength": 650000 },
         "checkerSoundUrl": { "type": "string", "maxLength": 290000 },
+        "desktop": { "type": "object", "description": "Independent desktop board geometry & theme profile (excludes audio blobs)." },
+        "mobile": { "type": "object", "description": "Independent mobile / Telegram Mini App board geometry & theme profile (excludes audio blobs)." },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedByUid": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }

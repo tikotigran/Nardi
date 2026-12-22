@@ -215,6 +215,52 @@
     0 2px 6px rgba(0, 0, 0, 0.65);
 }
 
+/* Touch-friendly range slider for mobile & desktop admin settings */
+.admin-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 28px;
+  background: transparent;
+  touch-action: pan-y;
+}
+.admin-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+.admin-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -8px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 32%, #fff3c7 0%, #e8c166 55%, #a87b29 100%);
+  border: 2px solid #0b1d17;
+  box-shadow: 0 0 0 3px rgba(216, 178, 94, 0.2), 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+.admin-range::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+.admin-range::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 32%, #fff3c7 0%, #e8c166 55%, #a87b29 100%);
+  border: 2px solid #0b1d17;
+  box-shadow: 0 0 0 3px rgba(216, 178, 94, 0.2), 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 .theme-scrollbar {
   scrollbar-width: thin;
   scrollbar-color: var(--color-scrollbar) transparent;

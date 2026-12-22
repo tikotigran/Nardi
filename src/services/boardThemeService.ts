@@ -14,68 +14,122 @@ import {
 } from '../firebase';
 import {
   DEFAULT_BOARD_THEME,
+  extractBoardThemeProfiles,
   sanitizeBoardThemeConfig,
-  serializeBoardThemeForFirestore,
+  serializeBoardThemeProfilesForFirestore,
 } from '../game/boardTheme';
-import { BoardThemeConfig } from '../game/types';
+import {
+  BoardThemeConfig,
+  BoardThemeDevice,
+  BoardThemeProfiles,
+} from '../game/types';
 import { createAdminAuditLogPayload } from './adminLogic';
 
 const LOCAL_BOARD_THEME_KEY = 'narde_board_theme_v1';
+export const LOCAL_BOARD_THEME_PROFILES_KEY = 'narde_board_theme_profiles_v2';
 
-export function readLocalBoardTheme(): BoardThemeConfig {
-  if (typeof window === 'undefined') return DEFAULT_BOARD_THEME;
+type RawBoardThemeDoc = Partial<BoardThemeConfig> & {
+  desktop?: Partial<BoardThemeConfig> | null;
+  mobile?: Partial<BoardThemeConfig> | null;
+};
+
+const DEFAULT_PROFILES: BoardThemeProfiles = {
+  desktop: DEFAULT_BOARD_THEME,
+  mobile: DEFAULT_BOARD_THEME,
+};
+
+export function readLocalBoardThemeProfiles(): BoardThemeProfiles {
+  if (typeof window === 'undefined') return DEFAULT_PROFILES;
   try {
-    const raw = window.localStorage.getItem(LOCAL_BOARD_THEME_KEY);
-    if (!raw) return DEFAULT_BOARD_THEME;
-    return sanitizeBoardThemeConfig(JSON.parse(raw) as Partial<BoardThemeConfig>);
+    const rawProfiles = window.localStorage.getItem(LOCAL_BOARD_THEME_PROFILES_KEY);
+    if (rawProfiles) {
+      return extractBoardThemeProfiles(JSON.parse(rawProfiles) as RawBoardThemeDoc);
+    }
+    const legacy = window.localStorage.getItem(LOCAL_BOARD_THEME_KEY);
+    if (!legacy) return DEFAULT_PROFILES;
+    return extractBoardThemeProfiles(JSON.parse(legacy) as RawBoardThemeDoc);
   } catch {
-    return DEFAULT_BOARD_THEME;
+    return DEFAULT_PROFILES;
   }
 }
 
-export function writeLocalBoardTheme(theme: BoardThemeConfig): void {
+export function writeLocalBoardThemeProfiles(profiles: BoardThemeProfiles): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(LOCAL_BOARD_THEME_KEY, JSON.stringify(theme));
+    const normalized: BoardThemeProfiles = {
+      desktop: sanitizeBoardThemeConfig(profiles.desktop),
+      mobile: sanitizeBoardThemeConfig(profiles.mobile),
+    };
+    window.localStorage.setItem(
+      LOCAL_BOARD_THEME_PROFILES_KEY,
+      JSON.stringify(normalized)
+    );
+    window.localStorage.setItem(
+      LOCAL_BOARD_THEME_KEY,
+      JSON.stringify(normalized.desktop)
+    );
   } catch {
     // Ignore storage quota issues
   }
 }
 
-export async function fetchBoardThemeConfig(
+export function readLocalBoardTheme(
+  device: BoardThemeDevice = 'desktop'
+): BoardThemeConfig {
+  const profiles = readLocalBoardThemeProfiles();
+  return device === 'mobile' ? profiles.mobile : profiles.desktop;
+}
+
+export function writeLocalBoardTheme(theme: BoardThemeConfig): void {
+  const current = readLocalBoardThemeProfiles();
+  writeLocalBoardThemeProfiles({
+    ...current,
+    desktop: sanitizeBoardThemeConfig(theme),
+  });
+}
+
+export async function fetchBoardThemeProfiles(
   isFirebase = true
-): Promise<BoardThemeConfig> {
+): Promise<BoardThemeProfiles> {
   if (!isFirebase) {
-    return readLocalBoardTheme();
+    return readLocalBoardThemeProfiles();
   }
 
   const ref = doc(db, 'config', 'boardTheme');
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
-      return DEFAULT_BOARD_THEME;
+      return DEFAULT_PROFILES;
     }
-    const next = sanitizeBoardThemeConfig(
-      snap.data() as Partial<BoardThemeConfig>
-    );
-    writeLocalBoardTheme(next);
+    const next = extractBoardThemeProfiles(snap.data() as RawBoardThemeDoc);
+    writeLocalBoardThemeProfiles(next);
     return next;
   } catch (error) {
     logFirestoreError(error, OperationType.GET, 'config/boardTheme');
-    return readLocalBoardTheme();
+    return readLocalBoardThemeProfiles();
   }
 }
 
-export function subscribeToBoardTheme(
+export async function fetchBoardThemeConfig(
+  isFirebase = true
+): Promise<BoardThemeConfig> {
+  const profiles = await fetchBoardThemeProfiles(isFirebase);
+  return profiles.desktop;
+}
+
+export function subscribeToBoardThemeProfiles(
   isFirebase: boolean,
-  onUpdate: (theme: BoardThemeConfig) => void,
+  onUpdate: (profiles: BoardThemeProfiles) => void,
   onError?: (err: unknown) => void
 ): () => void {
   if (!isFirebase) {
-    onUpdate(readLocalBoardTheme());
+    onUpdate(readLocalBoardThemeProfiles());
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === LOCAL_BOARD_THEME_KEY) {
-        onUpdate(readLocalBoardTheme());
+      if (
+        e.key === LOCAL_BOARD_THEME_PROFILES_KEY ||
+        e.key === LOCAL_BOARD_THEME_KEY
+      ) {
+        onUpdate(readLocalBoardThemeProfiles());
       }
     };
     if (typeof window !== 'undefined') {
@@ -88,26 +142,23 @@ export function subscribeToBoardTheme(
   let active = true;
   const ref = doc(db, 'config', 'boardTheme');
 
-  // Real-time onSnapshot listener for initial hydration & live updates
   const unsub = onSnapshot(
     ref,
     (snap) => {
       if (!active) return;
       if (!snap.exists()) {
-        onUpdate(DEFAULT_BOARD_THEME);
+        onUpdate(DEFAULT_PROFILES);
         return;
       }
-      const next = sanitizeBoardThemeConfig(
-        snap.data() as Partial<BoardThemeConfig>
-      );
-      writeLocalBoardTheme(next);
+      const next = extractBoardThemeProfiles(snap.data() as RawBoardThemeDoc);
+      writeLocalBoardThemeProfiles(next);
       onUpdate(next);
     },
     (error) => {
       logFirestoreError(error, OperationType.GET, 'config/boardTheme');
       if (active) {
         onError?.(error);
-        onUpdate(readLocalBoardTheme());
+        onUpdate(readLocalBoardThemeProfiles());
       }
     }
   );
@@ -118,44 +169,74 @@ export function subscribeToBoardTheme(
   };
 }
 
-export async function saveBoardThemeConfig(params: {
-  theme: Partial<BoardThemeConfig>;
+export function subscribeToBoardTheme(
+  isFirebase: boolean,
+  onUpdate: (theme: BoardThemeConfig) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  return subscribeToBoardThemeProfiles(
+    isFirebase,
+    (profiles) => onUpdate(profiles.desktop),
+    onError
+  );
+}
+
+export async function saveBoardThemeProfiles(params: {
+  profiles: BoardThemeProfiles;
   adminUid: string;
   isFirebase?: boolean;
-}): Promise<BoardThemeConfig> {
-  const sanitized = sanitizeBoardThemeConfig(params.theme);
+  updatedScopeLabel?: string;
+}): Promise<BoardThemeProfiles> {
+  const desktop = sanitizeBoardThemeConfig(params.profiles.desktop);
+  const mobile = sanitizeBoardThemeConfig({
+    ...params.profiles.mobile,
+    // Shared audio stays stored once at top-level so Firestore doc stays < 1 MB
+    diceSoundUrl: desktop.diceSoundUrl,
+    checkerSoundUrl: desktop.checkerSoundUrl,
+  });
+  const normalized: BoardThemeProfiles = { desktop, mobile };
 
   if (params.isFirebase === false) {
-    writeLocalBoardTheme(sanitized);
+    writeLocalBoardThemeProfiles(normalized);
+    const nowMs = Date.now();
     return {
-      ...sanitized,
-      updatedBy: params.adminUid,
-      updatedByUid: params.adminUid,
-      updatedAtMs: Date.now(),
+      desktop: {
+        ...desktop,
+        updatedBy: params.adminUid,
+        updatedByUid: params.adminUid,
+        updatedAtMs: nowMs,
+      },
+      mobile: {
+        ...mobile,
+        updatedBy: params.adminUid,
+        updatedByUid: params.adminUid,
+        updatedAtMs: nowMs,
+      },
     };
   }
 
   const effectiveUid = auth.currentUser?.uid || params.adminUid;
   const ref = doc(db, 'config', 'boardTheme');
   const path = 'config/boardTheme';
-  const payload = serializeBoardThemeForFirestore(sanitized, effectiveUid);
+  const payload = serializeBoardThemeProfilesForFirestore(normalized, effectiveUid);
+  const scopeLabel = params.updatedScopeLabel || 'ПК + Mobile';
   const audit = createAdminAuditLogPayload({
     action: 'board_theme_update',
     adminUid: effectiveUid,
     adminEmail: auth.currentUser?.email ?? null,
-    details: `Обновлён дизайн доски (фишки ${sanitized.checkerAnimationDurationMs}мс, зары ${sanitized.diceAnimationType}/${sanitized.diceAnimationDurationMs}мс)`,
+    details: `Обновлён дизайн доски [${scopeLabel}] (бар ПК ${desktop.barWidthPx}px / Mobile ${mobile.barWidthPx}px)`,
     metadata: {
-      checkerStepPercent: sanitized.checkerStepPercent,
-      maxStackHeightPercent: sanitized.maxStackHeightPercent,
-      checkerSizePercent: sanitized.checkerSizePercent,
-      diceSizePercent: sanitized.diceSizePercent,
-      checkerAnimationDurationMs: sanitized.checkerAnimationDurationMs,
-      diceAnimationType: sanitized.diceAnimationType,
-      diceAnimationDurationMs: sanitized.diceAnimationDurationMs,
-      hasCustomDiceSound: Boolean(sanitized.diceSoundUrl),
-      hasCustomCheckerSound: Boolean(sanitized.checkerSoundUrl),
-      frameColor: sanitized.frameColor,
-      fieldColor: sanitized.fieldColor,
+      scope: scopeLabel,
+      desktopBarWidthPx: desktop.barWidthPx,
+      desktopCheckerStepPercent: desktop.checkerStepPercent,
+      desktopMaxStackHeightPercent: desktop.maxStackHeightPercent,
+      mobileBarWidthPx: mobile.barWidthPx,
+      mobileCheckerStepPercent: mobile.checkerStepPercent,
+      mobileMaxStackHeightPercent: mobile.maxStackHeightPercent,
+      hasCustomDiceSound: Boolean(desktop.diceSoundUrl),
+      hasCustomCheckerSound: Boolean(desktop.checkerSoundUrl),
+      frameColor: desktop.frameColor,
+      fieldColor: desktop.fieldColor,
     },
   });
 
@@ -171,14 +252,82 @@ export async function saveBoardThemeConfig(params: {
       createdAt: serverTimestamp(),
     });
     await batch.commit();
-    writeLocalBoardTheme(sanitized);
+    writeLocalBoardThemeProfiles(normalized);
+    const nowMs = Date.now();
     return {
-      ...sanitized,
-      updatedBy: effectiveUid,
-      updatedByUid: effectiveUid,
-      updatedAtMs: Date.now(),
+      desktop: {
+        ...desktop,
+        updatedBy: effectiveUid,
+        updatedByUid: effectiveUid,
+        updatedAtMs: nowMs,
+      },
+      mobile: {
+        ...mobile,
+        updatedBy: effectiveUid,
+        updatedByUid: effectiveUid,
+        updatedAtMs: nowMs,
+      },
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path, payload);
   }
+}
+
+export async function saveBoardThemeProfile(params: {
+  profile: BoardThemeDevice;
+  theme: Partial<BoardThemeConfig>;
+  currentProfiles: BoardThemeProfiles;
+  adminUid: string;
+  isFirebase?: boolean;
+  mergeWithLatest?: boolean;
+  syncSharedAudio?: boolean;
+}): Promise<BoardThemeProfiles> {
+  const sanitizedActive = sanitizeBoardThemeConfig(params.theme);
+  const baseProfiles = params.mergeWithLatest
+    ? await fetchBoardThemeProfiles(params.isFirebase !== false)
+    : params.currentProfiles;
+  const siblingKey: BoardThemeDevice =
+    params.profile === 'mobile' ? 'desktop' : 'mobile';
+  const sibling = baseProfiles[siblingKey];
+  const preserveSiblingAudio = params.syncSharedAudio === false;
+  const nextActive: BoardThemeConfig = preserveSiblingAudio
+    ? sanitizeBoardThemeConfig({
+        ...sanitizedActive,
+        diceSoundUrl: sibling.diceSoundUrl,
+        checkerSoundUrl: sibling.checkerSoundUrl,
+      })
+    : sanitizedActive;
+  const nextSibling: BoardThemeConfig = sanitizeBoardThemeConfig({
+    ...sibling,
+    diceSoundUrl: nextActive.diceSoundUrl,
+    checkerSoundUrl: nextActive.checkerSoundUrl,
+  });
+
+  const nextProfiles: BoardThemeProfiles =
+    params.profile === 'mobile'
+      ? { desktop: nextSibling, mobile: nextActive }
+      : { desktop: nextActive, mobile: nextSibling };
+
+  return saveBoardThemeProfiles({
+    profiles: nextProfiles,
+    adminUid: params.adminUid,
+    isFirebase: params.isFirebase,
+    updatedScopeLabel: params.profile === 'mobile' ? 'Mobile' : 'ПК',
+  });
+}
+
+export async function saveBoardThemeConfig(params: {
+  theme: Partial<BoardThemeConfig>;
+  adminUid: string;
+  isFirebase?: boolean;
+}): Promise<BoardThemeConfig> {
+  const currentProfiles = readLocalBoardThemeProfiles();
+  const saved = await saveBoardThemeProfile({
+    profile: 'desktop',
+    theme: params.theme,
+    currentProfiles,
+    adminUid: params.adminUid,
+    isFirebase: params.isFirebase,
+  });
+  return saved.desktop;
 }

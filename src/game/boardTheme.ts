@@ -1,5 +1,7 @@
 import {
   BoardThemeConfig,
+  BoardThemeDevice,
+  BoardThemeProfiles,
   CheckerStyle,
   DiceAnimationType,
   DiceStyle,
@@ -84,6 +86,23 @@ export const DEFAULT_BOARD_THEME: BoardThemeConfig = {
   diceSoundUrl: '',
   checkerSoundUrl: '',
 };
+
+/**
+ * Mobile / Telegram Mini App defaults (slightly trimmer bar & frame for narrow screens).
+ * Existing legacy Firestore documents without a `mobile` field still inherit the saved
+ * top-level layout until the admin explicitly customizes/resets the Mobile profile.
+ */
+export const DEFAULT_MOBILE_BOARD_THEME: BoardThemeConfig = {
+  ...DEFAULT_BOARD_THEME,
+  barWidthPx: 22,
+  frameWidthPx: 8,
+};
+
+export function getDefaultBoardThemeForDevice(
+  device: BoardThemeDevice
+): BoardThemeConfig {
+  return device === 'mobile' ? DEFAULT_MOBILE_BOARD_THEME : DEFAULT_BOARD_THEME;
+}
 
 export const BOARD_THEME_PRESETS: BoardThemePreset[] = [
   {
@@ -524,6 +543,158 @@ export function serializeBoardThemeForFirestore(
     updatedBy: adminUid,
     updatedByUid: adminUid,
   };
+}
+
+export type SerializedBoardThemeProfilePatch = Omit<
+  BoardThemeConfig,
+  'diceSoundUrl' | 'checkerSoundUrl' | 'updatedAt' | 'updatedAtMs' | 'updatedBy' | 'updatedByUid'
+>;
+
+export function serializeBoardThemeProfilePatchForFirestore(
+  theme: Partial<BoardThemeConfig>
+): SerializedBoardThemeProfilePatch {
+  const s = sanitizeBoardThemeConfig(theme);
+  return {
+    checkerStepPercent: s.checkerStepPercent,
+    maxStackHeightPercent: s.maxStackHeightPercent,
+    checkerSizePercent: s.checkerSizePercent,
+    firstCheckerOffsetPx: s.firstCheckerOffsetPx,
+    checkerReliefDepth: s.checkerReliefDepth,
+    triangleHeightPercent: s.triangleHeightPercent,
+    triangleCornerRadiusPx: s.triangleCornerRadiusPx,
+    showRailGroove: s.showRailGroove,
+    railGrooveHeightPx: s.railGrooveHeightPx,
+    frameWidthPx: s.frameWidthPx,
+    barWidthPx: s.barWidthPx,
+    boardBorderRadiusPx: s.boardBorderRadiusPx,
+    boardMaxHeightPercent: s.boardMaxHeightPercent,
+    showPointNumbers: s.showPointNumbers,
+    showMoveBadges: Boolean(s.showMoveBadges),
+    frameColor: s.frameColor,
+    barColor: s.barColor,
+    grooveColor: s.grooveColor,
+    fieldColor: s.fieldColor,
+    evenPointColor: s.evenPointColor,
+    oddPointColor: s.oddPointColor,
+    pointBorderColor: s.pointBorderColor,
+    whiteCheckerColor: s.whiteCheckerColor,
+    whiteCheckerInnerColor: s.whiteCheckerInnerColor,
+    blackCheckerColor: s.blackCheckerColor,
+    blackCheckerInnerColor: s.blackCheckerInnerColor,
+    appBgColor: s.appBgColor,
+    panelBgColor: s.panelBgColor,
+    accentColor: s.accentColor,
+    checkerStyle: s.checkerStyle,
+    diceStyle: s.diceStyle,
+    diceSizePercent: s.diceSizePercent,
+    checkerAnimationDurationMs: s.checkerAnimationDurationMs,
+    diceAnimationType: s.diceAnimationType,
+    diceAnimationDurationMs: s.diceAnimationDurationMs,
+  };
+}
+
+export function extractBoardThemeProfiles(
+  raw?: (Partial<BoardThemeConfig> & {
+    desktop?: Partial<BoardThemeConfig> | null;
+    mobile?: Partial<BoardThemeConfig> | null;
+  }) | null
+): BoardThemeProfiles {
+  const base = sanitizeBoardThemeConfig(raw ?? null);
+  const rawDesktop =
+    raw && typeof raw.desktop === 'object' && raw.desktop !== null
+      ? raw.desktop
+      : null;
+  const rawMobile =
+    raw && typeof raw.mobile === 'object' && raw.mobile !== null
+      ? raw.mobile
+      : null;
+
+  const desktop = rawDesktop
+    ? sanitizeBoardThemeConfig({
+        ...base,
+        ...rawDesktop,
+        diceSoundUrl:
+          typeof rawDesktop.diceSoundUrl === 'string'
+            ? rawDesktop.diceSoundUrl
+            : base.diceSoundUrl,
+        checkerSoundUrl:
+          typeof rawDesktop.checkerSoundUrl === 'string'
+            ? rawDesktop.checkerSoundUrl
+            : base.checkerSoundUrl,
+        updatedAt: base.updatedAt,
+        updatedAtMs: base.updatedAtMs,
+        updatedBy: base.updatedBy,
+        updatedByUid: base.updatedByUid,
+      })
+    : base;
+
+  const mobile = rawMobile
+    ? sanitizeBoardThemeConfig({
+        ...base,
+        ...rawMobile,
+        diceSoundUrl:
+          typeof rawMobile.diceSoundUrl === 'string'
+            ? rawMobile.diceSoundUrl
+            : base.diceSoundUrl,
+        checkerSoundUrl:
+          typeof rawMobile.checkerSoundUrl === 'string'
+            ? rawMobile.checkerSoundUrl
+            : base.checkerSoundUrl,
+        updatedAt: base.updatedAt,
+        updatedAtMs: base.updatedAtMs,
+        updatedBy: base.updatedBy,
+        updatedByUid: base.updatedByUid,
+      })
+    : base;
+
+  return { desktop, mobile };
+}
+
+export function areBoardThemeProfilesEqual(
+  a: BoardThemeProfiles,
+  b: BoardThemeProfiles
+): boolean {
+  return (
+    areBoardThemesEqual(a.desktop, b.desktop) &&
+    areBoardThemesEqual(a.mobile, b.mobile)
+  );
+}
+
+export function serializeBoardThemeProfilesForFirestore(
+  profiles: BoardThemeProfiles,
+  adminUid: string
+): Omit<BoardThemeConfig, 'updatedAt' | 'updatedAtMs'> & {
+  updatedBy: string;
+  updatedByUid: string;
+  desktop: SerializedBoardThemeProfilePatch;
+  mobile: SerializedBoardThemeProfilePatch;
+} {
+  const sanitizedDesktop = sanitizeBoardThemeConfig(profiles.desktop);
+  const sanitizedMobile = sanitizeBoardThemeConfig(profiles.mobile);
+  const top = serializeBoardThemeForFirestore(sanitizedDesktop, adminUid);
+  return {
+    ...top,
+    desktop: serializeBoardThemeProfilePatchForFirestore(sanitizedDesktop),
+    mobile: serializeBoardThemeProfilePatchForFirestore(sanitizedMobile),
+  };
+}
+
+export function detectBoardThemeDevice(
+  viewportWidth?: number,
+  isTelegram?: boolean
+): BoardThemeDevice {
+  if (isTelegram === true) return 'mobile';
+  if (typeof viewportWidth === 'number' && Number.isFinite(viewportWidth)) {
+    return viewportWidth < 768 ? 'mobile' : 'desktop';
+  }
+  return 'desktop';
+}
+
+export function resolveBoardThemeForDevice(
+  profiles: BoardThemeProfiles,
+  device: BoardThemeDevice
+): BoardThemeConfig {
+  return device === 'mobile' ? profiles.mobile : profiles.desktop;
 }
 
 export function adjustHexColor(hex: string, delta: number): string {

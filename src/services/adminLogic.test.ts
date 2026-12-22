@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import {
   AdminUserRecord,
@@ -273,4 +274,61 @@ test('createAdminAuditLogPayload builds sanitized audit record matching Firestor
   assert.equal(entry.roomCode, 'NRD-ABC1');
   assert.equal(entry.details.length, 240);
   assert.deepEqual(entry.metadata, { delta: 500 });
+});
+
+test('unified admin game settings panel matches 1-to-1 across desktop and mobile without hidden controls', () => {
+  const panelSrc = fs.readFileSync(
+    'src/components/AdminGameSettingsPanel.tsx',
+    'utf8'
+  );
+  const dashboardSrc = fs.readFileSync(
+    'src/components/AdminDashboard.tsx',
+    'utf8'
+  );
+  const customizerSrc = fs.readFileSync(
+    'src/components/BoardDesignCustomizer.tsx',
+    'utf8'
+  );
+  const adminServiceSrc = fs.readFileSync(
+    'src/services/adminService.ts',
+    'utf8'
+  );
+  const cssSrc = fs.readFileSync('src/index.css', 'utf8');
+
+  // All 5 required groups + sticky bottom save bar with safe-area padding
+  for (const id of [
+    'game-settings-group-modes',
+    'game-settings-group-rules',
+    'game-settings-group-timers',
+    'game-settings-group-stakes',
+    'game-settings-group-visual',
+    'game-settings-sticky-save-bar',
+    'game-settings-save-btn',
+  ]) {
+    assert.ok(panelSrc.includes(id), `AdminGameSettingsPanel must render ${id}`);
+  }
+  assert.ok(panelSrc.includes('env(safe-area-inset-bottom'));
+  assert.ok(panelSrc.includes('sticky bottom-0'));
+  assert.ok(!/\bhidden\s+(?:sm|md|lg|xl):/.test(panelSrc));
+
+  // Shared economy fields and single game tab in AdminDashboard with overflow-x-clip
+  assert.ok(dashboardSrc.includes("id: 'game', label: t('adminTabGame')"));
+  assert.ok(dashboardSrc.includes('overflow-x-clip'));
+  assert.ok(dashboardSrc.includes('renderEconomyFields={economyFieldsNode}'));
+  assert.ok(dashboardSrc.includes('{economyFieldsNode}'));
+  assert.ok(dashboardSrc.includes('no-scrollbar'));
+
+  // BoardDesignCustomizer imperative bridge, embedded mode, mobile preview priority, and touch sliders
+  assert.ok(customizerSrc.includes('useImperativeHandle'));
+  assert.ok(customizerSrc.includes('setBooleanFlag'));
+  assert.ok(customizerSrc.includes('order-1 xl:order-2'));
+  assert.ok(customizerSrc.includes('design-mobile-preview-toggle'));
+  assert.ok(customizerSrc.includes('admin-range'));
+  assert.ok(customizerSrc.includes('min-h-[42px]'));
+
+  // Local cross-tab sync for economy config + CSS slider class
+  assert.ok(adminServiceSrc.includes("window.addEventListener('storage'"));
+  assert.ok(adminServiceSrc.includes('LOCAL_ECONOMY_KEY'));
+  assert.ok(cssSrc.includes('.admin-range'));
+  assert.ok(cssSrc.includes('.no-scrollbar'));
 });

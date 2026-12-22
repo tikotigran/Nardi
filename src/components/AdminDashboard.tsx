@@ -81,6 +81,7 @@ import {
 } from '../services/cashierService';
 import { FirestoreRoomDoc } from '../services/onlineRoomService';
 import {
+  ActiveSkinAssets,
   SkinCatalogItem,
   formatCredits,
   formatShopCoins,
@@ -89,6 +90,7 @@ import {
 import { calculateMatchSettlement, formatCoins } from '../services/walletLogic';
 import { useI18n } from '../i18n/I18nContext';
 import { TranslationKey } from '../i18n/translations';
+import { AdminGameSettingsPanel } from './AdminGameSettingsPanel';
 import { AdminShopManager } from './AdminShopManager';
 import { AvatarDisplay } from './AvatarDisplay';
 import { BoardDesignCustomizer } from './BoardDesignCustomizer';
@@ -100,6 +102,8 @@ interface AdminDashboardProps {
   currentEmail?: string | null;
   economyConfig: EconomyConfigDoc;
   boardTheme: BoardThemeConfig;
+  boardThemeProfiles?: import('../game/types').BoardThemeProfiles;
+  skinAssets?: ActiveSkinAssets;
   shopCatalog: readonly SkinCatalogItem[];
   shopCloudDocsCount: number;
   shopCloudError: string | null;
@@ -107,6 +111,7 @@ interface AdminDashboardProps {
   onLanguageChange?: (lang: AppLanguage) => void;
   onEconomyConfigUpdated?: (config: EconomyConfigDoc) => void;
   onBoardThemeUpdated?: (theme: BoardThemeConfig) => void;
+  onBoardThemeProfilesUpdated?: (profiles: import('../game/types').BoardThemeProfiles) => void;
   onShopCatalogUpdated: (items: SkinCatalogItem[]) => void;
   onBackToLobby: () => void;
 }
@@ -116,6 +121,7 @@ type AdminTab =
   | 'cashier'
   | 'players'
   | 'tables'
+  | 'game'
   | 'design'
   | 'shop'
   | 'economy'
@@ -240,6 +246,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   currentEmail,
   economyConfig,
   boardTheme,
+  boardThemeProfiles,
+  skinAssets,
   shopCatalog,
   shopCloudDocsCount,
   shopCloudError,
@@ -247,6 +255,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onLanguageChange,
   onEconomyConfigUpdated,
   onBoardThemeUpdated,
+  onBoardThemeProfilesUpdated,
   onShopCatalogUpdated,
   onBackToLobby,
 }) => {
@@ -657,8 +666,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleSaveEconomy = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const persistEconomyConfig = async (): Promise<boolean> => {
     setEconBusy(true);
     setEconError(null);
     setEconNotice(null);
@@ -681,14 +689,60 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       onEconomyConfigUpdated?.(saved);
       setEconNotice('Настройки экономики, пакеты обмена и реклама сохранены.');
       window.setTimeout(() => setEconNotice(null), 3500);
+      return true;
     } catch (err) {
       setEconError(
         err instanceof Error ? err.message : 'Не удалось сохранить настройки экономики.'
       );
+      return false;
     } finally {
       setEconBusy(false);
     }
   };
+
+  const handleSaveEconomy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await persistEconomyConfig();
+  };
+
+  const isEconomyDirty = useMemo(() => {
+    const basePkgs = sanitizeCoinToCreditPackages(economyConfig.coinToCreditPackages);
+    const samePkgs =
+      basePkgs.length === econPackages.length &&
+      basePkgs.every((b, idx) => {
+        const cur = econPackages[idx];
+        return (
+          cur &&
+          cur.id === b.id &&
+          cur.coinsCost === b.coinsCost &&
+          cur.creditsReward === b.creditsReward &&
+          (cur.badge ?? null) === (b.badge ?? null)
+        );
+      });
+    return (
+      Number(econRake) !== economyConfig.rakePercent ||
+      Number(econInitBal) !== economyConfig.initialBalance ||
+      Number(econThreshold) !== economyConfig.faucetThreshold ||
+      Number(econFaucetAmount) !== economyConfig.faucetAmount ||
+      Number(econAdReward) !==
+        (economyConfig.adRewardCredits ?? DEFAULT_AD_REWARD_CREDITS) ||
+      Number(econAdCooldownSec) !==
+        (economyConfig.adRewardCooldownSec ?? DEFAULT_AD_REWARD_COOLDOWN_SEC) ||
+      Number(econAdDailyLimit) !==
+        (economyConfig.adRewardDailyLimit ?? DEFAULT_AD_REWARD_DAILY_LIMIT) ||
+      !samePkgs
+    );
+  }, [
+    econAdCooldownSec,
+    econAdDailyLimit,
+    econAdReward,
+    econFaucetAmount,
+    econInitBal,
+    econPackages,
+    econRake,
+    econThreshold,
+    economyConfig,
+  ]);
 
   const handleAdminPayoutAction = async (
     requestId: string,
@@ -743,46 +797,336 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const previewRakePct = sanitizeEconomyConfig({ rakePercent: Number(econRake) }).rakePercent;
   const previewSample = calculateMatchSettlement(200, previewRakePct);
 
+  const economyFieldsNode = (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label
+            htmlFor="econ-rake-input"
+            className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5"
+          >
+            Комиссия (рейк), % (0–30)
+          </label>
+          <input
+            id="econ-rake-input"
+            type="number"
+            min={0}
+            max={30}
+            step={1}
+            value={econRake}
+            onChange={(e) => setEconRake(e.target.value)}
+            data-testid="admin-econ-rake"
+            className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="econ-initial-balance-input"
+            className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5"
+          >
+            Стартовый баланс в Демо-режиме
+          </label>
+          <input
+            id="econ-initial-balance-input"
+            type="number"
+            min={0}
+            max={100000}
+            step={50}
+            value={econInitBal}
+            onChange={(e) => setEconInitBal(e.target.value)}
+            data-testid="admin-econ-initial-balance"
+            className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="econ-threshold-input"
+            className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5"
+          >
+            Порог демо-пополнения (&lt; монет)
+          </label>
+          <input
+            id="econ-threshold-input"
+            type="number"
+            min={0}
+            max={10000}
+            step={10}
+            value={econThreshold}
+            onChange={(e) => setEconThreshold(e.target.value)}
+            data-testid="admin-econ-threshold"
+            className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="econ-faucet-amount-input"
+            className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5"
+          >
+            Сумма демо-пополнения (монет)
+          </label>
+          <input
+            id="econ-faucet-amount-input"
+            type="number"
+            min={0}
+            max={50000}
+            step={50}
+            value={econFaucetAmount}
+            onChange={(e) => setEconFaucetAmount(e.target.value)}
+            data-testid="admin-econ-faucet-amount"
+            className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
+          />
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-3.5 text-xs space-y-1">
+        <div className="font-semibold text-[var(--color-accent)]">
+          Пример расчёта для стола со ставкой 100 (банк 200):
+        </div>
+        <div className="text-[var(--color-text-muted)] font-mono-tabular">
+          Комиссия ({previewRakePct}%): {formatCredits(previewSample.rake)} · Выплата
+          победителю: {formatCredits(previewSample.winAmount)}
+        </div>
+      </div>
+
+      {/* Coins -> Credits Exchange Packages Grid Editor */}
+      <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-3.5 sm:p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-[var(--color-text)]">
+              Сетка обмена: монеты (coins) → кредиты (credits)
+            </h3>
+            <p className="text-[11px] text-[var(--color-text-dim)]">
+              Хранится в config/economy и проверяется правилами Firestore в атомарной транзакции.
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setEconPackages(cloneDefaultPackages())}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 min-h-[38px] text-[11px] font-semibold text-[var(--color-text-secondary)] hover:border-[var(--color-accent)] hover:text-white cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Сбросить</span>
+            </button>
+            <button
+              type="button"
+              disabled={econPackages.length >= MAX_COIN_TO_CREDIT_PACKAGES}
+              onClick={() => {
+                const nextIdx = econPackages.length + 1;
+                setEconPackages((prev) => [
+                  ...prev,
+                  {
+                    id: `pkg_custom_${Date.now().toString(36).slice(-4)}_${nextIdx}`,
+                    coinsCost: 50,
+                    creditsReward: 17000,
+                    badge: null,
+                    order: prev.length,
+                  },
+                ]);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/45 bg-emerald-950/35 px-3 min-h-[38px] text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/50 disabled:opacity-40 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Добавить</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-2" data-testid="admin-econ-packages-list">
+          {econPackages.map((pkg, idx) => (
+            <div
+              key={pkg.id}
+              className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface)] p-2.5"
+            >
+              <div className="col-span-5 sm:col-span-3">
+                <label className="block text-[10px] text-[var(--color-text-dim)]">Монеты</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={1000000}
+                  value={pkg.coinsCost}
+                  onChange={(e) => {
+                    const val = Math.max(1, Math.round(Number(e.target.value) || 0));
+                    setEconPackages((prev) =>
+                      prev.map((p, i) => (i === idx ? { ...p, coinsCost: val } : p))
+                    );
+                  }}
+                  className="w-full min-h-[38px] rounded border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 py-1.5 font-mono text-xs text-amber-200 focus:border-[var(--color-accent)] focus:outline-none"
+                />
+              </div>
+
+              <div className="col-span-7 sm:col-span-4">
+                <label className="block text-[10px] text-[var(--color-text-dim)]">Кредиты</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100000000}
+                  value={pkg.creditsReward}
+                  onChange={(e) => {
+                    const val = Math.max(1, Math.round(Number(e.target.value) || 0));
+                    setEconPackages((prev) =>
+                      prev.map((p, i) => (i === idx ? { ...p, creditsReward: val } : p))
+                    );
+                  }}
+                  className="w-full min-h-[38px] rounded border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 py-1.5 font-mono text-xs text-emerald-200 focus:border-[var(--color-accent)] focus:outline-none"
+                />
+              </div>
+
+              <div className="col-span-9 sm:col-span-3">
+                <label className="block text-[10px] text-[var(--color-text-dim)]">Метка</label>
+                <select
+                  value={pkg.badge ?? ''}
+                  onChange={(e) => {
+                    const badgeVal = (e.target.value || null) as CoinToCreditPackageBadge;
+                    setEconPackages((prev) =>
+                      prev.map((p, i) => (i === idx ? { ...p, badge: badgeVal } : p))
+                    );
+                  }}
+                  className="w-full min-h-[38px] rounded border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--color-text)] focus:border-[var(--color-accent)] focus:outline-none"
+                >
+                  <option value="">Без метки</option>
+                  <option value="popular">Хит</option>
+                  <option value="best">Выгодно</option>
+                </select>
+              </div>
+
+              <div className="col-span-3 sm:col-span-2 flex justify-end pt-3 sm:pt-3.5">
+                <button
+                  type="button"
+                  disabled={econPackages.length <= 1}
+                  aria-label={`Удалить пакет ${pkg.id}`}
+                  onClick={() =>
+                    setEconPackages((prev) => prev.filter((_, i) => i !== idx))
+                  }
+                  className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-lg border border-rose-500/35 bg-rose-950/30 p-2 text-rose-300 hover:bg-rose-900/50 disabled:opacity-30 cursor-pointer"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Rewarded Ad Credits Settings */}
+      <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-3.5 sm:p-4 space-y-3">
+        <div>
+          <h3 className="text-sm font-bold text-[var(--color-text)]">
+            Награда за просмотр рекламы (credits)
+          </h3>
+          <p className="text-[11px] text-[var(--color-text-dim)]">
+            Кулдаун и дневной лимит синхронизируются с проверками Firestore Rules.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label
+              htmlFor="econ-ad-reward-input"
+              className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1"
+            >
+              Награда (credits)
+            </label>
+            <input
+              id="econ-ad-reward-input"
+              type="number"
+              min={100}
+              max={50000}
+              step={50}
+              value={econAdReward}
+              onChange={(e) => setEconAdReward(e.target.value)}
+              data-testid="admin-econ-ad-reward"
+              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] font-mono-tabular text-sm text-emerald-200 focus:outline-none focus:border-[var(--color-accent)]"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="econ-ad-cooldown-input"
+              className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1"
+            >
+              Кулдаун (сек, 60–86400)
+            </label>
+            <input
+              id="econ-ad-cooldown-input"
+              type="number"
+              min={60}
+              max={86400}
+              step={60}
+              value={econAdCooldownSec}
+              onChange={(e) => setEconAdCooldownSec(e.target.value)}
+              data-testid="admin-econ-ad-cooldown"
+              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="econ-ad-daily-limit-input"
+              className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1"
+            >
+              Лимит в день (1–50)
+            </label>
+            <input
+              id="econ-ad-daily-limit-input"
+              type="number"
+              min={1}
+              max={50}
+              step={1}
+              value={econAdDailyLimit}
+              onChange={(e) => setEconAdDailyLimit(e.target.value)}
+              data-testid="admin-econ-ad-daily-limit"
+              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <main
-      className="min-h-screen w-full wood-table-bg px-4 py-5 sm:px-8 sm:py-7"
+      className="min-h-screen w-full overflow-x-clip wood-table-bg px-3 py-3 sm:px-5 sm:py-4"
       data-testid="admin-dashboard"
     >
-      <div className="max-w-7xl mx-auto space-y-5">
+      <div className="max-w-[1360px] mx-auto space-y-3 sm:space-y-3.5">
         {/* Top Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 sm:px-5">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 sm:px-4">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={onBackToLobby}
               data-testid="admin-back-btn"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs sm:text-sm font-semibold text-[var(--color-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <ArrowLeft className="w-4 h-4 text-[var(--color-accent)]" />
+              <ArrowLeft className="w-3.5 h-3.5 text-[var(--color-accent)]" />
               <span>{t('backToLobby')}</span>
             </button>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-[var(--color-accent)] shrink-0" />
-                <h1 className="font-display text-xl sm:text-2xl font-bold text-[var(--color-text)] truncate">
+              <div className="flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
+                <h1 className="font-display text-base sm:text-lg font-bold text-[var(--color-text)] truncate">
                   {t('adminTitle')}
                 </h1>
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--color-text-muted)]">
+          <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-[var(--color-text-muted)]">
             <LanguageSwitcher
               compact
               testId="admin-language-switcher"
               onLanguageChange={onLanguageChange}
             />
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[#86efac]">
-              <CheckCircle2 className="w-4 h-4" />
+            <span className="inline-flex items-center gap-1 font-semibold text-[#86efac]">
+              <CheckCircle2 className="w-3.5 h-3.5" />
               <span>{t('adminVerified')}</span>
             </span>
             {currentEmail && (
-              <span className="hidden sm:inline font-mono-tabular text-[var(--color-text-secondary)]">
+              <span className="hidden md:inline font-mono-tabular text-[var(--color-text-secondary)]">
                 · {currentEmail}
               </span>
             )}
@@ -798,55 +1142,55 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         )}
 
-        {/* Executive KPI Summary Strip */}
+        {/* Compact Executive KPI Summary Strip */}
         <section
-          className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5"
+          className="grid grid-cols-2 xl:grid-cols-4 gap-2.5"
           aria-label={t('adminTitle')}
         >
-          <article className="rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-4 sm:p-5">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-              <span>{t('adminKpiRake')}</span>
-              <Percent className="w-4 h-4 text-[var(--color-accent)]" />
+          <article className="rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-3.5 py-2.5 sm:px-4 sm:py-3">
+            <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+              <span className="truncate">{t('adminKpiRake')}</span>
+              <Percent className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
             </div>
             <div
-              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[var(--color-text)]"
+              className="mt-1 font-mono-tabular text-lg sm:text-xl font-bold text-[var(--color-text)] leading-tight"
               data-testid="admin-kpi-total-rake"
             >
               {formatCredits(kpis.totalRake)}
             </div>
-            <div className="mt-1.5 text-xs text-[var(--color-text-muted)] font-mono-tabular">
+            <div className="mt-0.5 text-[11px] text-[var(--color-text-dim)] font-mono-tabular truncate">
               24h: {formatCredits(kpis.todayRake)} · 7d: {formatCredits(kpis.last7dRake)}
             </div>
           </article>
 
-          <article className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-              <span>{t('adminKpiTurnover')}</span>
-              <TrendingUp className="w-4 h-4 text-[#4ade80]" />
+          <article className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2.5 sm:px-4 sm:py-3">
+            <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+              <span className="truncate">{t('adminKpiTurnover')}</span>
+              <TrendingUp className="w-3.5 h-3.5 text-[#4ade80] shrink-0" />
             </div>
             <div
-              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[var(--color-text)]"
+              className="mt-1 font-mono-tabular text-lg sm:text-xl font-bold text-[var(--color-text)] leading-tight"
               data-testid="admin-kpi-turnover"
             >
               {formatCredits(kpis.totalTurnover)}
             </div>
-            <div className="mt-1.5 text-xs text-[var(--color-text-muted)] font-mono-tabular">
+            <div className="mt-0.5 text-[11px] text-[var(--color-text-dim)] font-mono-tabular truncate">
               {t('statMatches')}: {kpis.settledMatchesCount} · {economyConfig.rakePercent}%
             </div>
           </article>
 
-          <article className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-              <span>{t('adminKpiBalances')}</span>
-              <Wallet className="w-4 h-4 text-[#4ade80]" />
+          <article className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2.5 sm:px-4 sm:py-3">
+            <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+              <span className="truncate">{t('adminKpiBalances')}</span>
+              <Wallet className="w-3.5 h-3.5 text-[#4ade80] shrink-0" />
             </div>
             <div
-              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#86efac]"
+              className="mt-1 font-mono-tabular text-lg sm:text-xl font-bold text-[#86efac] leading-tight"
               data-testid="admin-kpi-system-coins"
             >
               {formatCredits(kpis.totalSystemCoins)}
             </div>
-            <div className="mt-1.5 text-xs text-[var(--color-text-muted)] font-mono-tabular flex flex-wrap gap-x-2 gap-y-0.5">
+            <div className="mt-0.5 text-[11px] text-[var(--color-text-dim)] font-mono-tabular flex flex-wrap gap-x-1.5 truncate">
               <span>{formatCredits(kpis.totalPlayerAvailable)}</span>
               <span>· {formatCredits(kpis.totalPlayerFrozen)}</span>
               <span className="text-amber-300">
@@ -855,18 +1199,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           </article>
 
-          <article className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-              <span>{t('adminKpiTables')}</span>
-              <Activity className="w-4 h-4 text-[#60a5fa]" />
+          <article className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2.5 sm:px-4 sm:py-3">
+            <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+              <span className="truncate">{t('adminKpiTables')}</span>
+              <Activity className="w-3.5 h-3.5 text-[#60a5fa] shrink-0" />
             </div>
             <div
-              className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[var(--color-text)]"
+              className="mt-1 font-mono-tabular text-lg sm:text-xl font-bold text-[var(--color-text)] leading-tight"
               data-testid="admin-kpi-tables"
             >
               {kpis.waitingTablesCount + kpis.activePlayingTablesCount}
             </div>
-            <div className="mt-1.5 text-xs text-[var(--color-text-muted)] font-mono-tabular">
+            <div className="mt-0.5 text-[11px] text-[var(--color-text-dim)] font-mono-tabular truncate">
               {kpis.waitingTablesCount} / {kpis.activePlayingTablesCount} ·{' '}
               {kpis.activePlayersCount}
               {kpis.staleTablesCount > 0 ? ` · !${kpis.staleTablesCount}` : ''}
@@ -874,9 +1218,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </article>
         </section>
 
-        {/* Navigation Tabs */}
+        {/* Navigation Tabs — clean single row with horizontal scroll when narrow */}
         <div
-          className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] w-fit max-w-full overflow-x-auto"
+          className="flex flex-nowrap items-center gap-1 p-1 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] w-full max-w-full overflow-x-auto no-scrollbar"
           role="tablist"
           aria-label={t('adminTitle')}
         >
@@ -891,6 +1235,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               },
               { id: 'players', label: t('adminTabPlayers'), Icon: Users },
               { id: 'tables', label: t('adminTabTables'), Icon: Layers },
+              { id: 'game', label: t('adminTabGame'), Icon: SlidersHorizontal },
               { id: 'design', label: t('adminTabDesign'), Icon: Palette },
               { id: 'shop', label: t('adminTabShop'), Icon: ShoppingBag },
               { id: 'economy', label: t('adminTabEconomy'), Icon: Settings },
@@ -912,16 +1257,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 aria-selected={selected}
                 onClick={() => setActiveTab(tab.id)}
                 data-testid={`admin-tab-${tab.id}`}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 min-h-[36px] py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   selected
                     ? 'bg-[var(--color-surface-active)] text-[var(--color-text)] border border-[var(--color-accent-border)]'
                     : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                 }`}
               >
-                <Icon className="w-4 h-4 text-[var(--color-accent)]" />
+                <Icon className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
                 <span>{tab.label}</span>
                 {tab.badge !== undefined && tab.badge > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-[var(--color-accent)] text-[var(--color-accent-text)] font-mono-tabular text-[10px] font-bold leading-none">
+                  <span className="px-1.5 py-0.5 rounded bg-[var(--color-accent)] text-[var(--color-accent-text)] font-mono-tabular text-[10px] font-bold leading-none">
                     {tab.badge}
                   </span>
                 )}
@@ -1804,9 +2149,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </section>
         )}
 
+        {activeTab === 'game' && (
+          <AdminGameSettingsPanel
+            currentUid={currentUid}
+            isFirebase={isFirebase}
+            boardTheme={boardTheme}
+            boardThemeProfiles={boardThemeProfiles}
+            skinAssets={skinAssets}
+            economyDirty={isEconomyDirty}
+            economyBusy={econBusy}
+            economyError={econError}
+            economyNotice={econNotice}
+            renderEconomyFields={economyFieldsNode}
+            onSaveEconomy={persistEconomyConfig}
+            onBoardThemeApplied={onBoardThemeUpdated}
+            onBoardThemeProfilesApplied={onBoardThemeProfilesUpdated}
+          />
+        )}
+
         {activeTab === 'economy' && (
           <section
-            className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 sm:p-6 max-w-2xl space-y-5"
+            className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-6 max-w-2xl space-y-5"
             data-testid="admin-economy-panel"
           >
             <div className="pb-3 border-b border-[var(--color-border-subtle)]">
@@ -1814,296 +2177,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 Настройки экономики платформы
               </h2>
               <p className="text-xs text-[var(--color-text-dim)] mt-1">
-                Рейк (%) применяется к новым платным столам. Стартовый баланс и пополнение работают только в локальном демо-режиме — реальные аккаунты Firebase стартуют с 0 🪙 без крана.
+                Рейк (%) применяется к новым платным столам. Стартовый баланс и пополнение работают только в локальном демо-режиме — реальные аккаунты Firebase стартуют с 0 без крана.
               </p>
             </div>
 
             <form onSubmit={(e) => void handleSaveEconomy(e)} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label
-                    htmlFor="econ-rake-input"
-                    className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5"
-                  >
-                    Комиссия (рейк), % (0–30)
-                  </label>
-                  <input
-                    id="econ-rake-input"
-                    type="number"
-                    min={0}
-                    max={30}
-                    step={1}
-                    value={econRake}
-                    onChange={(e) => setEconRake(e.target.value)}
-                    data-testid="admin-econ-rake"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="econ-initial-balance-input"
-                    className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5"
-                  >
-                    Стартовый баланс в Демо-режиме
-                  </label>
-                  <input
-                    id="econ-initial-balance-input"
-                    type="number"
-                    min={0}
-                    max={100000}
-                    step={50}
-                    value={econInitBal}
-                    onChange={(e) => setEconInitBal(e.target.value)}
-                    data-testid="admin-econ-initial-balance"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="econ-threshold-input"
-                    className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5"
-                  >
-                    Порог демо-пополнения (&lt; монет)
-                  </label>
-                  <input
-                    id="econ-threshold-input"
-                    type="number"
-                    min={0}
-                    max={10000}
-                    step={10}
-                    value={econThreshold}
-                    onChange={(e) => setEconThreshold(e.target.value)}
-                    data-testid="admin-econ-threshold"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="econ-faucet-amount-input"
-                    className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5"
-                  >
-                    Сумма демо-пополнения (монет)
-                  </label>
-                  <input
-                    id="econ-faucet-amount-input"
-                    type="number"
-                    min={0}
-                    max={50000}
-                    step={50}
-                    value={econFaucetAmount}
-                    onChange={(e) => setEconFaucetAmount(e.target.value)}
-                    data-testid="admin-econ-faucet-amount"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-mono-tabular text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
-                  />
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-3.5 text-xs space-y-1">
-                <div className="font-semibold text-[var(--color-accent)]">
-                  Пример расчёта для стола со ставкой 100 💵 (банк 200 💵):
-                </div>
-                <div className="text-[var(--color-text-muted)] font-mono-tabular">
-                  Комиссия ({previewRakePct}%): {formatCredits(previewSample.rake)} · Выплата
-                  победителю: {formatCredits(previewSample.winAmount)}
-                </div>
-              </div>
-
-              {/* Coins -> Credits Exchange Packages Grid Editor */}
-              <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-bold text-[var(--color-text)]">
-                      Сетка обмена: монеты (🪙 coins) → кредиты (💵 credits)
-                    </h3>
-                    <p className="text-[11px] text-[var(--color-text-dim)]">
-                      Хранится в config/economy и проверяется правилами Firestore в атомарной транзакции.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setEconPackages(cloneDefaultPackages())}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--color-text-secondary)] hover:border-[var(--color-accent)] hover:text-white cursor-pointer"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      <span>Сбросить</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={econPackages.length >= MAX_COIN_TO_CREDIT_PACKAGES}
-                      onClick={() => {
-                        const nextIdx = econPackages.length + 1;
-                        setEconPackages((prev) => [
-                          ...prev,
-                          {
-                            id: `pkg_custom_${Date.now().toString(36).slice(-4)}_${nextIdx}`,
-                            coinsCost: 50,
-                            creditsReward: 17000,
-                            badge: null,
-                            order: prev.length,
-                          },
-                        ]);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/45 bg-emerald-950/35 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/50 disabled:opacity-40 cursor-pointer"
-                    >
-                      <Plus className="h-3 w-3" />
-                      <span>Добавить</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-2" data-testid="admin-econ-packages-list">
-                  {econPackages.map((pkg, idx) => (
-                    <div
-                      key={pkg.id}
-                      className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface)] p-2"
-                    >
-                      <div className="col-span-4 sm:col-span-3">
-                        <label className="block text-[10px] text-[var(--color-text-dim)]">Монеты (🪙)</label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={1000000}
-                          value={pkg.coinsCost}
-                          onChange={(e) => {
-                            const val = Math.max(1, Math.round(Number(e.target.value) || 0));
-                            setEconPackages((prev) =>
-                              prev.map((p, i) => (i === idx ? { ...p, coinsCost: val } : p))
-                            );
-                          }}
-                          className="w-full rounded border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 py-1 font-mono text-xs text-amber-200 focus:border-[var(--color-accent)] focus:outline-none"
-                        />
-                      </div>
-
-                      <div className="col-span-5 sm:col-span-4">
-                        <label className="block text-[10px] text-[var(--color-text-dim)]">Кредиты (💵)</label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={100000000}
-                          value={pkg.creditsReward}
-                          onChange={(e) => {
-                            const val = Math.max(1, Math.round(Number(e.target.value) || 0));
-                            setEconPackages((prev) =>
-                              prev.map((p, i) => (i === idx ? { ...p, creditsReward: val } : p))
-                            );
-                          }}
-                          className="w-full rounded border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 py-1 font-mono text-xs text-emerald-200 focus:border-[var(--color-accent)] focus:outline-none"
-                        />
-                      </div>
-
-                      <div className="col-span-9 sm:col-span-3">
-                        <label className="block text-[10px] text-[var(--color-text-dim)]">Метка</label>
-                        <select
-                          value={pkg.badge ?? ''}
-                          onChange={(e) => {
-                            const badgeVal = (e.target.value || null) as CoinToCreditPackageBadge;
-                            setEconPackages((prev) =>
-                              prev.map((p, i) => (i === idx ? { ...p, badge: badgeVal } : p))
-                            );
-                          }}
-                          className="w-full rounded border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 py-1 text-xs text-[var(--color-text)] focus:border-[var(--color-accent)] focus:outline-none"
-                        >
-                          <option value="">Без метки</option>
-                          <option value="popular">Хит</option>
-                          <option value="best">Выгодно</option>
-                        </select>
-                      </div>
-
-                      <div className="col-span-3 sm:col-span-2 flex justify-end pt-3 sm:pt-3.5">
-                        <button
-                          type="button"
-                          disabled={econPackages.length <= 1}
-                          aria-label={`Удалить пакет ${pkg.id}`}
-                          onClick={() =>
-                            setEconPackages((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          className="rounded border border-rose-500/35 bg-rose-950/30 p-1.5 text-rose-300 hover:bg-rose-900/50 disabled:opacity-30 cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Rewarded Ad Credits Settings */}
-              <div className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4 space-y-3">
-                <div>
-                  <h3 className="text-sm font-bold text-[var(--color-text)]">
-                    Награда за просмотр рекламы (💵 credits)
-                  </h3>
-                  <p className="text-[11px] text-[var(--color-text-dim)]">
-                    Кулдаун и дневной лимит синхронизируются с проверками Firestore Rules.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label
-                      htmlFor="econ-ad-reward-input"
-                      className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1"
-                    >
-                      Награда (credits)
-                    </label>
-                    <input
-                      id="econ-ad-reward-input"
-                      type="number"
-                      min={100}
-                      max={50000}
-                      step={50}
-                      value={econAdReward}
-                      onChange={(e) => setEconAdReward(e.target.value)}
-                      data-testid="admin-econ-ad-reward"
-                      className="w-full px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] font-mono-tabular text-xs text-emerald-200 focus:outline-none focus:border-[var(--color-accent)]"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="econ-ad-cooldown-input"
-                      className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1"
-                    >
-                      Кулдаун (сек, 60–86400)
-                    </label>
-                    <input
-                      id="econ-ad-cooldown-input"
-                      type="number"
-                      min={60}
-                      max={86400}
-                      step={60}
-                      value={econAdCooldownSec}
-                      onChange={(e) => setEconAdCooldownSec(e.target.value)}
-                      data-testid="admin-econ-ad-cooldown"
-                      className="w-full px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] font-mono-tabular text-xs text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="econ-ad-daily-limit-input"
-                      className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1"
-                    >
-                      Лимит в день (1–50)
-                    </label>
-                    <input
-                      id="econ-ad-daily-limit-input"
-                      type="number"
-                      min={1}
-                      max={50}
-                      step={1}
-                      value={econAdDailyLimit}
-                      onChange={(e) => setEconAdDailyLimit(e.target.value)}
-                      data-testid="admin-econ-ad-daily-limit"
-                      className="w-full px-3 py-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] font-mono-tabular text-xs text-[var(--color-text)] focus:outline-none focus:border-[var(--color-accent)]"
-                    />
-                  </div>
-                </div>
-              </div>
+              {economyFieldsNode}
 
               {econError && (
                 <p className="text-xs font-semibold text-[#f87171]">{econError}</p>
@@ -2122,7 +2201,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   type="submit"
                   disabled={econBusy}
                   data-testid="admin-econ-save-btn"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--color-accent-text)] transition-colors whitespace-nowrap cursor-pointer"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 min-h-[46px] rounded-xl bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 text-xs sm:text-sm font-bold text-[var(--color-accent-text)] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <SlidersHorizontal className="w-4 h-4" />
                   <span>{econBusy ? 'Сохранение…' : 'Сохранить настройки'}</span>
@@ -2135,9 +2214,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {activeTab === 'design' && (
           <BoardDesignCustomizer
             currentTheme={boardTheme}
+            currentProfiles={boardThemeProfiles}
+            skinAssets={skinAssets}
             currentUid={currentUid}
             isFirebase={isFirebase}
             onThemeApplied={onBoardThemeUpdated}
+            onProfilesApplied={onBoardThemeProfilesUpdated}
           />
         )}
 

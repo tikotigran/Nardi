@@ -51,7 +51,10 @@ import {
   waitForAuthReadyWithToken,
 } from './firebase';
 import { chooseAITurnMoves } from './game/ai';
-import { deriveAppThemeCssVars } from './game/boardTheme';
+import {
+  DEFAULT_BOARD_THEME,
+  deriveAppThemeCssVars,
+} from './game/boardTheme';
 import {
   DEFAULT_EQUIPPED_SKINS,
   SkinCatalogItem,
@@ -193,8 +196,8 @@ import {
   subscribeToEconomyConfig,
 } from './services/adminService';
 import {
-  readLocalBoardTheme,
-  subscribeToBoardTheme,
+  readLocalBoardThemeProfiles,
+  subscribeToBoardThemeProfiles,
 } from './services/boardThemeService';
 import {
   CoinPack,
@@ -307,8 +310,34 @@ export default function App() {
   const [economyConfig, setEconomyConfig] = useState<EconomyConfigDoc>(
     DEFAULT_ECONOMY_CONFIG
   );
-  const [boardTheme, setBoardTheme] = useState<BoardThemeConfig>(() =>
-    readLocalBoardTheme()
+  const [boardThemeProfiles, setBoardThemeProfiles] = useState(() =>
+    readLocalBoardThemeProfiles()
+  );
+  const [activeBoardDevice, setActiveBoardDevice] = useState<'desktop' | 'mobile'>(() => {
+    const isTg = isTelegramMiniApp();
+    if (isTg) return 'mobile';
+    return typeof window !== 'undefined' && window.innerWidth < 768
+      ? 'mobile'
+      : 'desktop';
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleResize = () => {
+      const next: 'desktop' | 'mobile' =
+        isTelegramMiniApp() || window.innerWidth < 768 ? 'mobile' : 'desktop';
+      setActiveBoardDevice((prev) => (prev === next ? prev : next));
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  const boardTheme = useMemo(
+    () =>
+      activeBoardDevice === 'mobile'
+        ? boardThemeProfiles.mobile
+        : boardThemeProfiles.desktop,
+    [activeBoardDevice, boardThemeProfiles]
   );
 
   useEffect(() => {
@@ -1002,11 +1031,11 @@ export default function App() {
     });
   }, [authLoading, lobbyTransport]);
 
-  // Subscribe to global board design theme (config/boardTheme) once auth is ready
+  // Subscribe to global board design theme profiles (config/boardTheme) once auth is ready
   useEffect(() => {
     if (authLoading) return;
-    return subscribeToBoardTheme(lobbyTransport === 'firebase', (nextTheme) => {
-      setBoardTheme(nextTheme);
+    return subscribeToBoardThemeProfiles(lobbyTransport === 'firebase', (nextProfiles) => {
+      setBoardThemeProfiles(nextProfiles);
     });
   }, [authLoading, lobbyTransport]);
 
@@ -4979,13 +5008,18 @@ export default function App() {
           currentEmail={authUser?.email}
           economyConfig={economyConfig}
           boardTheme={boardTheme}
+          boardThemeProfiles={boardThemeProfiles}
+          skinAssets={activeSkinAssets}
           shopCatalog={shopCatalog}
           shopCloudDocsCount={shopCloudDocsCount}
           shopCloudError={shopCloudError}
           isFirebase={firebaseEnabled}
           onLanguageChange={handleLanguageChange}
           onEconomyConfigUpdated={setEconomyConfig}
-          onBoardThemeUpdated={setBoardTheme}
+          onBoardThemeUpdated={(next) =>
+            setBoardThemeProfiles((prev) => ({ ...prev, desktop: next }))
+          }
+          onBoardThemeProfilesUpdated={setBoardThemeProfiles}
           onShopCatalogUpdated={setShopCatalog}
           onBackToLobby={() => setScreen('lobby')}
         />
@@ -5131,6 +5165,11 @@ export default function App() {
               viewerSide={room.localSide ?? 'white'}
               theme={effectiveBoardTheme}
               skinAssets={activeSkinAssets}
+              preferThemeBarWidth={
+                boardThemeProfiles.desktop.barWidthPx !==
+                  boardThemeProfiles.mobile.barWidthPx ||
+                boardTheme.barWidthPx !== DEFAULT_BOARD_THEME.barWidthPx
+              }
               legalSteps={legalSteps}
               moveOptionsForSelected={moveOptionsForSelected}
               selectedSource={selectedSource}
