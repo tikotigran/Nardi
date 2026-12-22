@@ -340,6 +340,10 @@ export const TRANSLATIONS = {
     waitTimerRefundHint: 'Таймер 45с + 90с резерв · При отмене ставка вернётся на баланс',
     waitRoomCodeLabel: 'Номер стола (референс)',
     waitCancelExit: 'Отменить / Выйти в лобби',
+    waitSlotTitle: 'Ожидание соперника',
+    waitTableOpen: 'Стол открыт',
+    waitCloseTable: 'Закрыть стол',
+    waitRefundShort: 'Ставка вернётся при отмене',
 
     // Game Over Modal
     goAbandonedBadge: 'Онлайн-матч прерван',
@@ -833,6 +837,10 @@ export const TRANSLATIONS = {
     waitTimerRefundHint: '45վ + 90վ պահուստ · Չեղարկելիս խաղադրույքը վերադարձվում է',
     waitRoomCodeLabel: 'Սեղանի կոդ',
     waitCancelExit: 'Չեղարկել / Դուրս գալ սրահ',
+    waitSlotTitle: 'Սպասում ենք մրցակցին',
+    waitTableOpen: 'Սեղանը բաց է',
+    waitCloseTable: 'Փակել սեղանը',
+    waitRefundShort: 'Չեղարկելիս գումարը վերադարձվում է',
 
     // Game Over Modal
     goAbandonedBadge: 'Առցանց խաղն ընդհատվեց',
@@ -1326,6 +1334,10 @@ export const TRANSLATIONS = {
     waitTimerRefundHint: '45s + 90s réserve · Remboursement automatique en cas d’annulation',
     waitRoomCodeLabel: 'Code de la table',
     waitCancelExit: 'Annuler / Retour au salon',
+    waitSlotTitle: 'En attente d’un adversaire',
+    waitTableOpen: 'Table ouverte',
+    waitCloseTable: 'Fermer la table',
+    waitRefundShort: 'Mise remboursée à l’annulation',
 
     // Game Over Modal
     goAbandonedBadge: 'Match en ligne interrompu',
@@ -1820,6 +1832,10 @@ export const TRANSLATIONS = {
     waitTimerRefundHint: '45s + 90s reserve · Stake is refunded if cancelled',
     waitRoomCodeLabel: 'Table Code',
     waitCancelExit: 'Cancel / Back to Lobby',
+    waitSlotTitle: 'Waiting for opponent',
+    waitTableOpen: 'Table open',
+    waitCloseTable: 'Close table',
+    waitRefundShort: 'Stake refunded on cancel',
 
     // Game Over Modal
     goAbandonedBadge: 'Online match interrupted',

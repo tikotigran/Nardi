@@ -1353,24 +1353,31 @@ export function shouldIgnoreStaleRoomSnapshot(params: {
       isFromCache &&
         (protectJoinedRoom ||
           (samePrevRoom &&
-            (prevRoom.status === 'playing' || prevRoom.status === 'round_over')))
+            (prevRoom.status === 'lobby' ||
+              prevRoom.status === 'playing' ||
+              prevRoom.status === 'round_over')))
     );
   }
 
-  if (
-    docData.status === 'waiting' &&
-    docData.hostUid !== actorId &&
-    hasOpenGuestSlot(docData)
-  ) {
-    if (isFromCache || protectJoinedRoom) {
-      return true;
-    }
+  if (docData.status === 'waiting' && hasOpenGuestSlot(docData)) {
     if (
+      isFromCache &&
       samePrevRoom &&
-      (prevRoom.status === 'playing' || prevRoom.status === 'round_over') &&
-      prevRoom.guestUid === actorId
+      (prevRoom.status === 'playing' || prevRoom.status === 'round_over')
     ) {
       return true;
+    }
+    if (docData.hostUid !== actorId) {
+      if (isFromCache || protectJoinedRoom) {
+        return true;
+      }
+      if (
+        samePrevRoom &&
+        (prevRoom.status === 'playing' || prevRoom.status === 'round_over') &&
+        prevRoom.guestUid === actorId
+      ) {
+        return true;
+      }
     }
   }
 

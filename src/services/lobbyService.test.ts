@@ -663,6 +663,45 @@ test('shouldIgnoreStaleRoomSnapshot ignores stale cached waiting and null snapsh
     }),
     false
   );
+
+  // Host must NOT revert from playing back to waiting on a stale cached snapshot
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: { status: 'waiting', hostUid: 'host_1', guestUid: null },
+      prevRoom: joinedPrevRoom,
+      roomCode: 'NRD-JOIN',
+      actorId: 'host_1',
+      meta: { fromCache: true },
+      protectJoinedRoom: false,
+    }),
+    true
+  );
+
+  // Creator in waiting lobby must NOT be kicked out by a transient cached null snapshot
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: null,
+      prevRoom: { ...joinedPrevRoom, status: 'lobby', guestUid: null },
+      roomCode: 'NRD-JOIN',
+      actorId: 'host_1',
+      meta: { fromCache: true },
+      protectJoinedRoom: false,
+    }),
+    true
+  );
+
+  // Confirmed server deletion of waiting room IS processed
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: null,
+      prevRoom: { ...joinedPrevRoom, status: 'lobby', guestUid: null },
+      roomCode: 'NRD-JOIN',
+      actorId: 'host_1',
+      meta: { fromCache: false },
+      protectJoinedRoom: false,
+    }),
+    false
+  );
 });
 
 

@@ -2,7 +2,9 @@ import React from 'react';
 import {
   Banknote,
   Flag,
+  LogOut,
   Undo2,
+  UserRound,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -28,6 +30,8 @@ interface GameSidebarProps {
   onSurrender: () => void;
   onOpenProfile: () => void;
   onOpenOpponentProfile: () => void;
+  onCancelWaiting?: () => void;
+  waitingBusy?: boolean;
 }
 
 function formatSeconds(sec: number | null): string | null {
@@ -52,12 +56,15 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
   onSurrender,
   onOpenProfile,
   onOpenOpponentProfile,
+  onCancelWaiting,
+  waitingBusy = false,
 }) => {
   const { t } = useI18n();
   const { boardState, players, scores, targetScore, mode, scoringMode } = room;
   const localSide: Player = room.localSide ?? 'white';
   const activePlayer: Player = boardState.currentPlayer;
   const isOnline = room.opponent === 'online';
+  const isWaitingForOpponent = isOnline && room.status === 'lobby';
   const stake = room.stake ?? 0;
   const pot = room.pot ?? stake * 2;
   const isPaidMatch = isOnline && stake > 0;
@@ -124,6 +131,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     paidTimerDisplay ? paidTimerDisplay.activeSide === side : getSideIsTurn(side);
 
   const getSideTimerText = (side: Player): string | null => {
+    if (isWaitingForOpponent) return null;
     if (!getSideClockActive(side)) return null;
     if (paidTimerDisplay && paidTimerDisplay.turnSecondsLeft !== null) {
       if (paidTimerDisplay.inReserve) return t('sideReserve');
@@ -154,9 +162,58 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     const reserveSec = getReserveSec(side);
     const isLowClock = getSideLowClock(side);
 
+    if (isWaitingForOpponent && side !== localSide) {
+      return (
+        <section
+          className="waiting-opponent-slot rounded-2xl p-2.5"
+          data-testid="waiting-opponent-slot"
+          aria-live="polite"
+        >
+          <div className="flex items-center gap-2">
+            <div className="relative shrink-0 w-9 h-9 rounded-xl border border-dashed border-[var(--color-accent)]/45 bg-emerald-950/40 flex items-center justify-center">
+              <span
+                className="absolute inset-0 rounded-xl border border-[var(--color-accent)]/35 animate-waiting-ring pointer-events-none"
+                aria-hidden="true"
+              />
+              <UserRound
+                className="w-4 h-4 text-[var(--color-accent)]/85"
+                aria-hidden="true"
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline gap-1 text-[13px] font-semibold text-[var(--color-accent-bright)] leading-snug">
+                <span className="truncate">{t('waitSlotTitle')}</span>
+                <span className="inline-flex items-center gap-[2px] shrink-0" aria-hidden="true">
+                  <span className="w-1 h-1 rounded-full bg-[var(--color-accent-bright)] animate-waiting-dot" />
+                  <span
+                    className="w-1 h-1 rounded-full bg-[var(--color-accent-bright)] animate-waiting-dot"
+                    style={{ animationDelay: '0.18s' }}
+                  />
+                  <span
+                    className="w-1 h-1 rounded-full bg-[var(--color-accent-bright)] animate-waiting-dot"
+                    style={{ animationDelay: '0.36s' }}
+                  />
+                </span>
+              </div>
+              <div className="mt-1 flex items-center gap-1.5 text-[11px] font-medium tracking-[0.01em] text-emerald-300/90">
+                <span
+                  className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)] animate-pulse shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="truncate">{t('waitTableOpen')}</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      );
+    }
+
     return (
       <section
+        key={isOnline && side !== localSide ? `opp-${player.id}` : `side-${side}`}
         className={`rounded-2xl border p-2.5 transition-colors ${
+          isOnline && side !== localSide ? 'animate-opponent-reveal ' : ''
+        }${
           isTurn
             ? 'border-[var(--color-accent-border)] bg-emerald-950/45 shadow-[0_0_20px_rgba(31,111,84,0.22)]'
             : 'border-white/[0.06] bg-white/[0.02]'
@@ -232,7 +289,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
           </div>
         </div>
 
-        {isPaidMatch && (
+        {isPaidMatch && !isWaitingForOpponent && (
           <div className="mt-1.5 pt-1 border-t border-[var(--color-border-subtle)] flex items-center justify-between text-[11px]">
             <span className="text-[var(--color-text-dim)]">{t('sideReserveBank')}</span>
             <span
@@ -253,8 +310,14 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
 
   const topTimerText = getSideTimerText(topSide);
   const bottomTimerText = getSideTimerText(bottomSide);
-  const topReserveText = isPaidMatch ? formatSeconds(getReserveSec(topSide)) : null;
-  const bottomReserveText = isPaidMatch ? formatSeconds(getReserveSec(bottomSide)) : null;
+  const topReserveText =
+    isPaidMatch && !isWaitingForOpponent
+      ? formatSeconds(getReserveSec(topSide))
+      : null;
+  const bottomReserveText =
+    isPaidMatch && !isWaitingForOpponent
+      ? formatSeconds(getReserveSec(bottomSide))
+      : null;
 
   return (
     <>
@@ -361,28 +424,50 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
           </div>
 
           <div className="space-y-1.5">
-            {!isOpeningRoll && (
-              <button
-                type="button"
-                onClick={onUndo}
-                disabled={!canUndo}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] disabled:opacity-40 text-[var(--color-text)] font-semibold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
-              >
-                <Undo2 className="w-3.5 h-3.5 text-[var(--color-accent)]" />
-                <span>{t('sideUndo')}</span>
-              </button>
-            )}
+            {isWaitingForOpponent ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onCancelWaiting}
+                  disabled={waitingBusy || !onCancelWaiting}
+                  data-testid="cancel-waiting-table-btn"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border border-[#6b342e]/85 bg-[#2a1513]/85 hover:bg-[#3a1c19] disabled:opacity-50 text-[#fca5a5] font-semibold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <LogOut className="w-3.5 h-3.5 text-[#f87171] shrink-0" />
+                  <span>{t('waitCloseTable')}</span>
+                </button>
+                {stake > 0 && (
+                  <p className="text-center text-[10.5px] leading-snug text-[var(--color-text-muted)]">
+                    {t('waitRefundShort')}
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                {!isOpeningRoll && (
+                  <button
+                    type="button"
+                    onClick={onUndo}
+                    disabled={!canUndo}
+                    className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] disabled:opacity-40 text-[var(--color-text)] font-semibold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <Undo2 className="w-3.5 h-3.5 text-[var(--color-accent)]" />
+                    <span>{t('sideUndo')}</span>
+                  </button>
+                )}
 
-            <button
-              type="button"
-              onClick={onSurrender}
-              disabled={!canSurrender}
-              data-testid="surrender-btn"
-              className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#562925] bg-[#2a1513] hover:bg-[#3a1c19] disabled:opacity-40 text-[#f3cbc6] font-semibold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
-            >
-              <Flag className="w-3.5 h-3.5 text-[#f87171]" />
-              <span>{t('sideSurrender')}</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={onSurrender}
+                  disabled={!canSurrender}
+                  data-testid="surrender-btn"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#562925] bg-[#2a1513] hover:bg-[#3a1c19] disabled:opacity-40 text-[#f3cbc6] font-semibold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <Flag className="w-3.5 h-3.5 text-[#f87171]" />
+                  <span>{t('sideSurrender')}</span>
+                </button>
+              </>
+            )}
           </div>
         </section>
 
@@ -394,65 +479,103 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         className="lg:hidden flex items-center justify-between gap-1.5 px-2 py-1 rounded-xl emerald-panel shrink-0"
         data-testid="mobile-top-hud"
       >
-        <button
-          type="button"
-          onClick={localSide === topSide ? onOpenProfile : onOpenOpponentProfile}
-          aria-label={
-            localSide === topSide
-              ? `Открыть свой профиль: ${players[topSide].name}`
-              : `Открыть профиль соперника: ${players[topSide].name}`
-          }
-          className="flex items-center gap-1.5 min-w-0 flex-1 text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] cursor-pointer"
-        >
-          <AvatarDisplay
-            avatar={players[topSide].avatar}
-            name={players[topSide].name}
-            size="sm"
-            activeRing={getSideIsTurn(topSide)}
-          />
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-bold text-[var(--color-text)] truncate leading-tight">
-              {players[topSide].name}
-              {isOnline && localSide === topSide ? t('sideYouTag') : ''}
+        {isWaitingForOpponent && topSide !== localSide ? (
+          <div
+            className="waiting-opponent-slot flex items-center gap-2 min-w-0 flex-1 rounded-lg px-2 py-1"
+            data-testid="mobile-waiting-opponent-slot"
+            aria-live="polite"
+          >
+            <div className="relative w-7 h-7 rounded-lg border border-dashed border-[var(--color-accent)]/45 bg-emerald-950/40 flex items-center justify-center shrink-0">
+              <UserRound className="w-3.5 h-3.5 text-[var(--color-accent)]/85 animate-pulse" aria-hidden="true" />
             </div>
-            <div className="flex items-center gap-1.5 text-[11px] leading-tight min-w-0">
-              <span
-                className={`truncate ${
-                  isOnline &&
-                  (room.status === 'playing' || room.status === 'round_over') &&
-                  topSide !== localSide &&
-                  Boolean(room.disconnectedAt?.[topSide])
-                    ? 'text-amber-400 font-semibold'
-                    : getSideIsTurn(topSide)
-                    ? 'text-[var(--color-accent)] font-semibold'
-                    : 'text-[var(--color-text-muted)]'
-                }`}
-              >
-                {getSideStatusText(topSide)}
-              </span>
-              {topTimerText && (
-                <span
-                  className={`font-mono-tabular font-semibold shrink-0 px-1 rounded bg-[var(--color-surface-elevated)] ${
-                    getSideLowClock(topSide)
-                      ? 'text-[#f87171]'
-                      : 'text-[var(--color-accent)]'
-                  }`}
-                  data-testid={`turn-timer-${topSide}`}
-                >
-                  {topTimerText}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline gap-0.5 text-xs font-semibold text-[var(--color-accent-bright)] leading-tight">
+                <span className="truncate">{t('waitSlotTitle')}</span>
+                <span className="inline-flex items-center gap-[1.5px] shrink-0" aria-hidden="true">
+                  <span className="w-[3px] h-[3px] rounded-full bg-[var(--color-accent-bright)] animate-waiting-dot" />
+                  <span
+                    className="w-[3px] h-[3px] rounded-full bg-[var(--color-accent-bright)] animate-waiting-dot"
+                    style={{ animationDelay: '0.18s' }}
+                  />
+                  <span
+                    className="w-[3px] h-[3px] rounded-full bg-[var(--color-accent-bright)] animate-waiting-dot"
+                    style={{ animationDelay: '0.36s' }}
+                  />
                 </span>
-              )}
-              {topReserveText && (
+              </div>
+              <div className="flex items-center gap-1 text-[10px] font-medium text-emerald-300/90 leading-tight">
                 <span
-                  className="font-mono-tabular text-[10px] text-[var(--color-text-secondary)] shrink-0"
-                  data-testid={`reserve-timer-${topSide}`}
-                >
-                  {t('sideReserveShort', { time: topReserveText })}
-                </span>
-              )}
+                  className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="truncate">{t('waitTableOpen')}</span>
+              </div>
             </div>
           </div>
-        </button>
+        ) : (
+          <button
+            type="button"
+            key={isOnline && topSide !== localSide ? `m-opp-${players[topSide].id}` : `m-side-${topSide}`}
+            onClick={localSide === topSide ? onOpenProfile : onOpenOpponentProfile}
+            aria-label={
+              localSide === topSide
+                ? `Открыть свой профиль: ${players[topSide].name}`
+                : `Открыть профиль соперника: ${players[topSide].name}`
+            }
+            className={`flex items-center gap-1.5 min-w-0 flex-1 text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] cursor-pointer ${
+              isOnline && topSide !== localSide ? 'animate-opponent-reveal' : ''
+            }`}
+          >
+            <AvatarDisplay
+              avatar={players[topSide].avatar}
+              name={players[topSide].name}
+              size="sm"
+              activeRing={getSideIsTurn(topSide)}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-bold text-[var(--color-text)] truncate leading-tight">
+                {players[topSide].name}
+                {isOnline && localSide === topSide ? t('sideYouTag') : ''}
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px] leading-tight min-w-0">
+                <span
+                  className={`truncate ${
+                    isOnline &&
+                    (room.status === 'playing' || room.status === 'round_over') &&
+                    topSide !== localSide &&
+                    Boolean(room.disconnectedAt?.[topSide])
+                      ? 'text-amber-400 font-semibold'
+                      : getSideIsTurn(topSide)
+                      ? 'text-[var(--color-accent)] font-semibold'
+                      : 'text-[var(--color-text-muted)]'
+                  }`}
+                >
+                  {getSideStatusText(topSide)}
+                </span>
+                {topTimerText && (
+                  <span
+                    className={`font-mono-tabular font-semibold shrink-0 px-1 rounded bg-[var(--color-surface-elevated)] ${
+                      getSideLowClock(topSide)
+                        ? 'text-[#f87171]'
+                        : 'text-[var(--color-accent)]'
+                    }`}
+                    data-testid={`turn-timer-${topSide}`}
+                  >
+                    {topTimerText}
+                  </span>
+                )}
+                {topReserveText && (
+                  <span
+                    className="font-mono-tabular text-[10px] text-[var(--color-text-secondary)] shrink-0"
+                    data-testid={`reserve-timer-${topSide}`}
+                  >
+                    {t('sideReserveShort', { time: topReserveText })}
+                  </span>
+                )}
+              </div>
+            </div>
+          </button>
+        )}
 
         <div className="flex items-center gap-1 shrink-0">
           {isPaidMatch && (
@@ -557,28 +680,43 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         </button>
 
         <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={autoRoll}
-            onClick={onToggleAutoRoll}
-            className={`px-2 py-1 rounded-md border text-[11px] font-semibold whitespace-nowrap ${
-              autoRoll
-                ? 'border-[var(--color-accent)] bg-[var(--color-surface-active)] text-[var(--color-text)]'
-                : 'border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text-muted)]'
-            }`}
-          >
-            {autoRoll ? t('sideAutoMobileOn') : t('sideAutoMobileOff')}
-          </button>
-          <button
-            type="button"
-            onClick={onSurrender}
-            disabled={!canSurrender}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#562925] bg-[#2a1513] disabled:opacity-40 text-[#f3cbc6] text-[11px] font-semibold"
-          >
-            <Flag className="w-3 h-3 text-[#f87171]" />
-            <span>{t('sideSurrender')}</span>
-          </button>
+          {isWaitingForOpponent ? (
+            <button
+              type="button"
+              onClick={onCancelWaiting}
+              disabled={waitingBusy || !onCancelWaiting}
+              data-testid="mobile-cancel-waiting-table-btn"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#6b342e]/85 bg-[#2a1513]/85 disabled:opacity-50 text-[#fca5a5] text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+            >
+              <LogOut className="w-3 h-3 text-[#f87171]" />
+              <span>{t('waitCloseTable')}</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoRoll}
+                onClick={onToggleAutoRoll}
+                className={`px-2 py-1 rounded-md border text-[11px] font-semibold whitespace-nowrap ${
+                  autoRoll
+                    ? 'border-[var(--color-accent)] bg-[var(--color-surface-active)] text-[var(--color-text)]'
+                    : 'border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text-muted)]'
+                }`}
+              >
+                {autoRoll ? t('sideAutoMobileOn') : t('sideAutoMobileOff')}
+              </button>
+              <button
+                type="button"
+                onClick={onSurrender}
+                disabled={!canSurrender}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#562925] bg-[#2a1513] disabled:opacity-40 text-[#f3cbc6] text-[11px] font-semibold"
+              >
+                <Flag className="w-3 h-3 text-[#f87171]" />
+                <span>{t('sideSurrender')}</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
     </>

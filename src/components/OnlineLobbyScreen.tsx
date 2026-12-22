@@ -720,72 +720,70 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             </button>
           </div>
 
-          <div
-            data-testid="lobby-debug-panel"
-            className={`shrink-0 rounded-xl border px-3 py-1.5 text-[11px] leading-snug font-mono ${
-              debugInfo?.queryError || debugInfo?.joinError
-                ? 'border-[#7f332c] bg-[#241211] text-[#fecaca]'
-                : 'border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] text-[var(--color-text-muted)]'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => setDebugOpen((prev) => !prev)}
-              className="w-full flex flex-wrap items-center justify-between gap-2 text-left cursor-pointer"
+          {hasDebugAlert && (
+            <div
+              data-testid="lobby-debug-panel"
+              className="shrink-0 rounded-xl border border-[#7f332c]/80 bg-[#241211]/90 px-3 py-1.5 text-[11px] leading-snug font-mono text-[#fecaca]"
             >
-              <span>
-                DEBUG rooms: raw={tables.length} · visible={visibleTables.length}{' '}
-                · {transport}
-                {debugInfo?.lastSource ? ` (${debugInfo.lastSource})` : ''}
-              </span>
-              <span className="text-[10px] opacity-80">
-                uid={currentActorId.slice(0, 10)}…{' '}
-                {showDebugBody ? '▾' : '▸'}
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setDebugOpen((prev) => !prev)}
+                className="w-full flex flex-wrap items-center justify-between gap-2 text-left cursor-pointer"
+              >
+                <span>
+                  DEBUG rooms: raw={tables.length} · visible={visibleTables.length}{' '}
+                  · {transport}
+                  {debugInfo?.lastSource ? ` (${debugInfo.lastSource})` : ''}
+                </span>
+                <span className="text-[10px] opacity-80">
+                  uid={currentActorId.slice(0, 10)}…{' '}
+                  {showDebugBody ? '▾' : '▸'}
+                </span>
+              </button>
 
-            {showDebugBody && (
-              <div className="mt-1.5 pt-1.5 border-t border-white/10 space-y-1.5 max-h-40 overflow-y-auto">
-                {debugInfo?.queryError && (
-                  <div className="text-[#fca5a5] break-all">
-                    QUERY ERROR [{debugInfo.queryError.code ?? 'unknown'}]:{' '}
-                    {debugInfo.queryError.message}
-                  </div>
-                )}
-                {debugInfo?.joinError && (
-                  <div className="text-[#fca5a5] break-all">
-                    JOIN ERROR ({debugInfo.joinError.tableId}) [
-                    {debugInfo.joinError.code ?? 'unknown'}]:{' '}
-                    {debugInfo.joinError.message}
-                  </div>
-                )}
-                {tableDiagnostics.length === 0 ? (
-                  <div className="opacity-75">
-                    0 документов в ответе rooms (isPublic==true, status==waiting)
-                  </div>
-                ) : (
-                  tableDiagnostics.map((d) => (
-                    <div
-                      key={d.id}
-                      className={`rounded px-2 py-1 break-all ${
-                        d.visible
-                          ? 'bg-emerald-950/40 text-emerald-200'
-                          : 'bg-amber-950/40 text-amber-200'
-                      }`}
-                    >
-                      <strong>{d.id}</strong> | status={d.status} | isPrivate=
-                      {String(d.isPrivate)} | opp={d.opponent} | mode={d.mode} |
-                      slots={d.playersCount}/{d.maxPlayers} | host=
-                      {d.creatorUid.slice(0, 8)}… | upd={formatDiagTs(d.updatedAtMs)}{' '}
-                      | hb={formatDiagTs(d.heartbeatMs)} | exp=
-                      {formatDiagTs(d.expiresAtMs)} |{' '}
-                      {d.visible ? 'VISIBLE' : `HIDDEN: ${d.reasons.join(', ')}`}
+              {showDebugBody && (
+                <div className="mt-1.5 pt-1.5 border-t border-white/10 space-y-1.5 max-h-40 overflow-y-auto">
+                  {debugInfo?.queryError && (
+                    <div className="text-[#fca5a5] break-all">
+                      QUERY ERROR [{debugInfo.queryError.code ?? 'unknown'}]:{' '}
+                      {debugInfo.queryError.message}
                     </div>
-                  ))
-                )}
-              </div>
-            )}
-          </div>
+                  )}
+                  {debugInfo?.joinError && (
+                    <div className="text-[#fca5a5] break-all">
+                      JOIN ERROR ({debugInfo.joinError.tableId}) [
+                      {debugInfo.joinError.code ?? 'unknown'}]:{' '}
+                      {debugInfo.joinError.message}
+                    </div>
+                  )}
+                  {tableDiagnostics.length === 0 ? (
+                    <div className="opacity-75">
+                      0 документов в ответе rooms (isPublic==true, status==waiting)
+                    </div>
+                  ) : (
+                    tableDiagnostics.map((d) => (
+                      <div
+                        key={d.id}
+                        className={`rounded px-2 py-1 break-all ${
+                          d.visible
+                            ? 'bg-emerald-950/40 text-emerald-200'
+                            : 'bg-amber-950/40 text-amber-200'
+                        }`}
+                      >
+                        <strong>{d.id}</strong> | status={d.status} | isPrivate=
+                        {String(d.isPrivate)} | opp={d.opponent} | mode={d.mode} |
+                        slots={d.playersCount}/{d.maxPlayers} | host=
+                        {d.creatorUid.slice(0, 8)}… | upd={formatDiagTs(d.updatedAtMs)}{' '}
+                        | hb={formatDiagTs(d.heartbeatMs)} | exp=
+                        {formatDiagTs(d.expiresAtMs)} |{' '}
+                        {d.visible ? 'VISIBLE' : `HIDDEN: ${d.reasons.join(', ')}`}
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {isBanned && (
             <div

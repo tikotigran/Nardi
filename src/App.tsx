@@ -32,7 +32,6 @@ import { ReconnectMatchModal } from './components/ReconnectMatchModal';
 import { RegistrationModal } from './components/RegistrationModal';
 import { RulesModal } from './components/RulesModal';
 import { SkinShopModal } from './components/SkinShopModal';
-import { WaitingOpponentOverlay } from './components/WaitingOpponentOverlay';
 import {
   cancelCoinPurchaseOrder,
   createCoinPurchaseOrder,
@@ -3715,9 +3714,13 @@ export default function App() {
 
   const handleCancelWaitingTable = useCallback(async () => {
     const currentRoom = roomRef.current;
+    if (currentRoom.opponent === 'online' && currentRoom.status !== 'lobby') {
+      return;
+    }
     const code = currentRoom.roomCode;
     detachOnlineRoom();
     setOnlineError(null);
+    screenRef.current = 'lobby';
     setScreen('lobby');
     if (code) {
       await cancelWaitingTable(lobbyTransport, code, {
@@ -5100,6 +5103,8 @@ export default function App() {
             onSurrender={handleSurrender}
             onOpenProfile={() => setPlayerProfileModalOpen(true)}
             onOpenOpponentProfile={() => setOpponentProfileModalOpen(true)}
+            onCancelWaiting={() => void handleCancelWaitingTable()}
+            waitingBusy={onlineBusy}
           />
 
           {/* Right Main Zone: Adaptive Board + Status Row + Compact Action Bar */}
@@ -5166,20 +5171,15 @@ export default function App() {
                 >
                   <Dices className="w-4 h-4" />
                   <span>
-                    {gameState.turnPhase === 'opening_roll'
+                    {room.opponent === 'online' && room.status === 'lobby'
+                      ? `${t('waitSlotTitle')}…`
+                      : gameState.turnPhase === 'opening_roll'
                       ? t('boardRollBtnOpening')
                       : t('boardRollBtnNormal')}
                   </span>
                 </button>
               </div>
             </div>
-
-            {room.opponent === 'online' && room.status === 'lobby' && (
-              <WaitingOpponentOverlay
-                room={room}
-                onCancelWaiting={() => void handleCancelWaitingTable()}
-              />
-            )}
           </div>
         </main>
       )}

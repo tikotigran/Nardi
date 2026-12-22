@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Banknote,
   Check,
   Clock,
   Gift,
@@ -7,7 +8,7 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
-import { formatCredits } from '../game/skinShop';
+import { formatCreditsAmount } from '../game/skinShop';
 import {
   DAILY_BONUS_REWARDS,
   DailyBonusStatus,
@@ -44,7 +45,7 @@ export const DailyBonusModal: React.FC<DailyBonusModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-lg rounded-2xl border border-[var(--color-border-strong)] bg-gradient-to-b from-[var(--color-surface-elevated)] via-[var(--color-surface)] to-[var(--color-bg-deep)] p-5 shadow-2xl sm:p-6"
+        className="emerald-modal-frameless relative w-full max-w-lg rounded-3xl p-5 sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -68,7 +69,7 @@ export const DailyBonusModal: React.FC<DailyBonusModalProps> = ({
               Ежедневный бонус
             </h2>
             <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-              Заходите 7 дней подряд — получайте до +200 💵 (купюры для ставок, не монеты магазина).
+              Заходите 7 дней подряд — получайте до +200 купюр для ставок (не монеты магазина).
             </p>
           </div>
         </div>
@@ -148,8 +149,9 @@ export const DailyBonusModal: React.FC<DailyBonusModalProps> = ({
               ? `Текущая награда: День ${status.nextStreakDay} из 7`
               : `Серия активна: День ${status.currentStreak} из 7`}
           </span>
-          <span className="font-mono font-semibold text-emerald-300">
-            +{formatCredits(status.nextReward)}
+          <span className="inline-flex items-center gap-1 font-mono font-semibold text-emerald-300">
+            <span>+{formatCreditsAmount(status.nextReward)}</span>
+            <Banknote className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           </span>
         </div>
 
@@ -171,12 +173,17 @@ export const DailyBonusModal: React.FC<DailyBonusModalProps> = ({
               type="button"
               disabled={busy}
               onClick={onClaim}
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--color-accent-border)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] px-4 py-3 text-sm font-bold text-[var(--color-accent-text)] shadow-lg transition disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+              className="gold-cta-btn flex flex-1 items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
             >
-              <Gift className="h-4 w-4" />
-              {busy
-                ? 'Начисляем...'
-                : `Забрать +${status.nextReward} 💵`}
+              <Gift className="h-4 w-4 shrink-0" />
+              {busy ? (
+                <span>Начисляем...</span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5">
+                  <span>Забрать +{status.nextReward}</span>
+                  <Banknote className="h-4 w-4 shrink-0" aria-hidden="true" />
+                </span>
+              )}
             </button>
           ) : (
             <div className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-4 py-3 text-xs font-medium text-[var(--color-text-secondary)]">

@@ -7,7 +7,6 @@ import {
   CoinPackPaymentMethod,
   MIN_TABLE_STAKE,
   RescueRefillStatus,
-  formatCoins,
 } from '../services/walletLogic';
 import {
   AdRewardCard,
@@ -106,8 +105,9 @@ export const BalanceModal: React.FC<BalanceModalProps> = ({
             >
               Баланс клуба
             </h2>
-            <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-              Минимальная ставка за столом: {MIN_TABLE_STAKE} 💵
+            <p className="mt-0.5 inline-flex items-center gap-1 text-xs text-[var(--color-text-muted)]">
+              <span>Минимальная ставка за столом: {MIN_TABLE_STAKE}</span>
+              <Banknote className="h-3.5 w-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
             </p>
           </div>
         </div>
@@ -159,7 +159,7 @@ export const BalanceModal: React.FC<BalanceModalProps> = ({
           <div className="flex items-start gap-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface)]/80 px-3 py-2 text-[11px] text-[var(--color-text-secondary)]">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
             <span>
-              Купюры (💵) — только для ставок в комнатах (мин. {MIN_TABLE_STAKE}). Скины покупаются только за жёлтые монеты (🪙).
+              Купюры — только для ставок в комнатах (мин. {MIN_TABLE_STAKE}). Скины покупаются только за жёлтые монеты (🪙).
             </span>
           </div>
         </div>
