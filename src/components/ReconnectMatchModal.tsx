@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Clock, Coins, Flag, RotateCcw, WifiOff } from 'lucide-react';
+import { Banknote, Clock, Flag, RotateCcw, WifiOff } from 'lucide-react';
 import { Player, RoomState } from '../game/types';
-import { formatCoins } from '../services/walletLogic';
+import { formatCredits } from '../game/skinShop';
 import { AvatarDisplay } from './AvatarDisplay';
 
 interface ReconnectMatchModalProps {
@@ -150,9 +150,9 @@ export const ReconnectMatchModal: React.FC<ReconnectMatchModalProps> = ({
                 {room.scores.white} : {room.scores.black}
               </div>
               {stake > 0 && (
-                <div className="inline-flex items-center gap-1 text-[11px] font-mono-tabular font-semibold text-[var(--color-accent-hover)] mt-0.5">
-                  <Coins className="w-3 h-3 text-[var(--color-accent)]" />
-                  <span>{formatCoins(stake)}</span>
+                <div className="inline-flex items-center gap-1 text-[11px] font-mono-tabular font-semibold text-emerald-200 mt-0.5">
+                  <Banknote className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                  <span>{formatCredits(stake)}</span>
                 </div>
               )}
             </div>

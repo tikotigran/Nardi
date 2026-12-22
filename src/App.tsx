@@ -25,6 +25,7 @@ import { DailyBonusModal } from './components/DailyBonusModal';
 import { GameOverModal } from './components/GameOverModal';
 import { GameSidebar } from './components/GameSidebar';
 import { OnlineLobbyScreen } from './components/OnlineLobbyScreen';
+import { OpponentProfileModal } from './components/OpponentProfileModal';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { ProfileModal } from './components/ProfileModal';
 import { ReconnectMatchModal } from './components/ReconnectMatchModal';
@@ -503,6 +504,7 @@ export default function App() {
   const [packError, setPackError] = useState<string | null>(null);
   const [packNotice, setPackNotice] = useState<string | null>(null);
   const [playerProfileModalOpen, setPlayerProfileModalOpen] = useState(false);
+  const [opponentProfileModalOpen, setOpponentProfileModalOpen] = useState(false);
   const [economyNowMs, setEconomyNowMs] = useState(() => Date.now());
   const didPromptDailyBonusForRef = useRef<string | null>(null);
 
@@ -5084,7 +5086,6 @@ export default function App() {
           {/* Left Desktop Sidebar + Mobile Top/Bottom Panels */}
           <GameSidebar
             room={room}
-            wallet={wallet}
             paidTimerDisplay={paidTimerDisplay}
             whitePip={whitePip}
             blackPip={blackPip}
@@ -5097,9 +5098,8 @@ export default function App() {
             onToggleMute={() => setMuted((m) => !m)}
             onUndo={handleUndo}
             onSurrender={handleSurrender}
-            onBackToMenu={handleBackToMenu}
-            onOpenProfile={() => setProfileOpen(true)}
-            onOpenRules={() => setRulesOpen(true)}
+            onOpenProfile={() => setPlayerProfileModalOpen(true)}
+            onOpenOpponentProfile={() => setOpponentProfileModalOpen(true)}
           />
 
           {/* Right Main Zone: Adaptive Board + Status Row + Compact Action Bar */}
@@ -5210,10 +5210,22 @@ export default function App() {
         cloudProfileError={cloudProfileError}
         onOpenBalance={() => handleOpenBalanceModal(null)}
         onEditProfile={() => {
+          if (screen === 'playing') {
+            setProfileOpen(true);
+            return;
+          }
           setAccountInitialTab('profile');
           setScreen('account');
         }}
         onClose={() => setPlayerProfileModalOpen(false)}
+      />
+
+      <OpponentProfileModal
+        isOpen={opponentProfileModalOpen && screen === 'playing'}
+        player={
+          room.players[(room.localSide ?? 'white') === 'white' ? 'black' : 'white']
+        }
+        onClose={() => setOpponentProfileModalOpen(false)}
       />
 
       <DailyBonusModal

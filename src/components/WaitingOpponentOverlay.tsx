@@ -1,8 +1,8 @@
 import React from 'react';
-import { Coins, Loader2, LogOut, UserRoundSearch } from 'lucide-react';
+import { Banknote, Loader2, LogOut, UserRoundSearch } from 'lucide-react';
 import { Player, RoomState } from '../game/types';
+import { formatCredits } from '../game/skinShop';
 import { useI18n } from '../i18n/I18nContext';
-import { formatCoins } from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
 
 interface WaitingOpponentOverlayProps {
@@ -46,17 +46,12 @@ export const WaitingOpponentOverlay: React.FC<WaitingOpponentOverlayProps> = ({
           </p>
           {(room.stake ?? 0) > 0 && (
             <div
-              className="mt-2 inline-flex flex-col items-center gap-1 rounded-xl border border-[var(--color-accent-border)] bg-[var(--color-surface-elevated)] px-3.5 py-2 text-xs"
+              className="mt-2 inline-flex flex-col items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-950/30 px-3.5 py-2 text-xs"
               data-testid="waiting-stake-info"
             >
-              <div className="inline-flex items-center gap-1.5 font-bold text-[var(--color-accent)]">
-                <Coins className="w-3.5 h-3.5" />
-                <span>
-                  {t('waitStakeAfterJoin', {
-                    stake: formatCoins(room.stake!),
-                    pot: formatCoins(room.stake! * 2),
-                  })}
-                </span>
+              <div className="inline-flex items-center gap-1.5 font-mono-tabular text-sm font-bold text-emerald-200">
+                <Banknote className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                <span>{formatCredits(room.stake! * 2)}</span>
               </div>
               <div className="text-[11px] text-[var(--color-text-muted)]">
                 {t('waitTimerRefundHint')}

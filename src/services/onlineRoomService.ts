@@ -1461,6 +1461,26 @@ const WALLET_ALLOWED_ACTIONS = new Set<string>([
   'coin_purchase',
 ]);
 
+function describeFirestoreFieldType(value: unknown): string {
+  if (value === undefined) return 'undefined';
+  if (value === null) return 'null';
+  if (typeof value === 'boolean') return 'bool';
+  if (typeof value === 'string') return 'string';
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return 'nan';
+    return Number.isInteger(value) ? 'int' : 'float';
+  }
+  if (Array.isArray(value)) return 'array';
+  if (typeof value === 'object') {
+    const maybe = value as { toMillis?: unknown; seconds?: unknown };
+    if (typeof maybe.toMillis === 'function' || typeof maybe.seconds === 'number') {
+      return 'timestamp';
+    }
+    return 'map';
+  }
+  return typeof value;
+}
+
 function summarizeWalletForDiag(
   w: Record<string, unknown>,
   expectedUid: string,
@@ -1480,7 +1500,9 @@ function summarizeWalletForDiag(
     (typeof w.shopCoinsBalance === 'number' &&
       Number.isInteger(w.shopCoinsBalance) &&
       w.shopCoinsBalance >= 0);
-  const createdAtOk = 'createdAt' in w && w.createdAt !== null && w.createdAt !== undefined;
+  const createdAtType = describeFirestoreFieldType(w.createdAt);
+  const updatedAtType = describeFirestoreFieldType(w.updatedAt);
+  const createdAtOk = createdAtType === 'timestamp';
   const lastActionOk =
     typeof w.lastAction === 'string' && WALLET_ALLOWED_ACTIONS.has(w.lastAction);
   const lastRoomCodeOk =
@@ -1506,7 +1528,7 @@ function summarizeWalletForDiag(
   if (!frozenOk) issues.push('badFrozen');
   if (stakeNum > 0 && !frozenEnough) issues.push(`frozen<stake(${String(w.frozen)}<${stakeNum})`);
   if (!shopOk) issues.push('badShopCoins');
-  if (!createdAtOk) issues.push('missingCreatedAt');
+  if (!createdAtOk) issues.push(`badCreatedAt:${createdAtType}`);
   if (!lastActionOk) issues.push(`badLastAction:${String(w.lastAction)}`);
   if (!lastRoomCodeOk) issues.push(`badLastRoomCode:${String(w.lastRoomCode)}`);
   if (!lastRequestIdOk) issues.push(`badLastRequestId:${String(w.lastRequestId)}`);
@@ -1518,6 +1540,9 @@ function summarizeWalletForDiag(
       frz: w.frozen ?? null,
       act: w.lastAction ?? null,
       room: w.lastRoomCode ?? null,
+      cAt: createdAtType,
+      uAt: updatedAtType,
+      ...(extraKeys.length > 0 ? { extra: extraKeys } : {}),
       issues,
     },
     issues,
@@ -1589,11 +1614,22 @@ async function logRoomPermissionDiagnostics(
         roomDiag.stake = d.stake ?? null;
         roomDiag.pot = d.pot ?? null;
         roomDiag.rakePct = d.rakePercent ?? null;
+        roomDiag.roomIdOk = typeof d.roomId === 'string' && d.roomId.length > 0;
+        roomDiag.isPublic = d.isPublic ?? null;
+        roomDiag.mode = d.mode ?? null;
+        roomDiag.cAt = describeFirestoreFieldType(d.createdAt);
+        roomDiag.uAt = describeFirestoreFieldType(d.updatedAt);
         roomDiag.hostUid = hostUid;
         roomDiag.guestUid = guestUid;
         roomDiag.isMeHost = Boolean(actorId && actorId === hostUid);
         roomDiag.isMeGuest = Boolean(actorId && actorId === guestUid);
         roomDiag.hasRematchKey = payloadKeys.includes('rematchOffer');
+        if (extraMeta && typeof extraMeta.winnerUsesInc === 'boolean') {
+          roomDiag.winInc = extraMeta.winnerUsesInc;
+        }
+        if (extraMeta && typeof extraMeta.loserUsesInc === 'boolean') {
+          roomDiag.loseInc = extraMeta.loserUsesInc;
+        }
         roomDiag.hNameLen =
           typeof hostPlayer?.name === 'string' ? hostPlayer.name.length : null;
         roomDiag.gNameLen =
@@ -1608,6 +1644,18 @@ async function logRoomPermissionDiagnostics(
         }
         if (!Number.isInteger(stakeNum) || !Number.isInteger(potNum)) {
           suspected.push('room_non_int_money');
+        }
+        if (typeof d.rakePercent !== 'number' || !Number.isInteger(d.rakePercent)) {
+          suspected.push(`room_bad_rakePct:${describeFirestoreFieldType(d.rakePercent)}`);
+        }
+        if (typeof d.roomId !== 'string' || d.roomId.length === 0) {
+          suspected.push('room_missing_roomId');
+        }
+        if (typeof d.isPublic !== 'boolean') {
+          suspected.push(`room_bad_isPublic:${describeFirestoreFieldType(d.isPublic)}`);
+        }
+        if (d.mode !== 'short' && d.mode !== 'long') {
+          suspected.push(`room_bad_mode:${String(d.mode)}`);
         }
         if (d.closedByAdmin === true) suspected.push('room_closed_by_admin');
         if (d.roomId === undefined || d.roomCode !== roomCode) {
@@ -2126,6 +2174,7 @@ export async function pushOnlineRoundResolution(
   let lastPayload: Record<string, unknown> = basePayload;
   let settlementMeta: Record<string, unknown> | undefined;
   let validationError: Error | null = null;
+  let shouldWriteRematchAfterSettle = false;
 
   try {
     await runTransaction(db, async (tx) => {
@@ -2137,17 +2186,22 @@ export async function pushOnlineRoundResolution(
       }
       if (existing.payoutSettled) return;
 
+      const stake = normalizeStake(existing.stake ?? 0);
+      const isPaidMatchOver = room.status === 'match_over' && stake > 0;
+      const includeRematchInTx =
+        !isPaidMatchOver &&
+        requestedRematchOffer !== undefined &&
+        (requestedRematchOffer !== null || existing.rematchOffer != null);
+
       const roomPayload: Record<string, unknown> = {
         ...basePayload,
-        ...(requestedRematchOffer !== undefined &&
-        (requestedRematchOffer !== null || existing.rematchOffer != null)
-          ? { rematchOffer: requestedRematchOffer }
-          : {}),
+        ...(includeRematchInTx ? { rematchOffer: requestedRematchOffer } : {}),
       };
       lastPayload = roomPayload;
+      shouldWriteRematchAfterSettle =
+        isPaidMatchOver && requestedRematchOffer != null;
 
-      const stake = normalizeStake(existing.stake ?? 0);
-      if (room.status !== 'match_over' || stake <= 0) {
+      if (!isPaidMatchOver) {
         tx.update(roomRef, roomPayload);
         return;
       }
@@ -2214,6 +2268,8 @@ export async function pushOnlineRoundResolution(
         winAmount,
         winReason: roomPayload.winReason ?? null,
         myUidIsWinner: myUid === winnerUid,
+        winnerUsesInc: !(myUid === winnerUid && myWallet),
+        loserUsesInc: !(myUid === loserUid && myWallet),
       };
 
       applySettlementWritesInTx({
@@ -2235,6 +2291,15 @@ export async function pushOnlineRoundResolution(
           myWallet && myUid === loserUid ? Math.round(myWallet.balance) : null,
       });
     });
+
+    if (shouldWriteRematchAfterSettle && requestedRematchOffer) {
+      await updateDoc(roomRef, {
+        rematchOffer: requestedRematchOffer,
+        updatedAt: serverTimestamp(),
+      }).catch((rematchErr) => {
+        console.warn('[pushOnlineRoundResolution] follow-up rematchOffer skipped:', rematchErr);
+      });
+    }
   } catch (error) {
     if (validationError && error === validationError) {
       throw validationError;

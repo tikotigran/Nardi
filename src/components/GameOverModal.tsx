@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, Coins, Home, RotateCcw, Trophy } from 'lucide-react';
+import { ArrowRight, Banknote, Home, RotateCcw, Trophy } from 'lucide-react';
 import { RoomState } from '../game/types';
 import { useI18n } from '../i18n/I18nContext';
 import {
@@ -242,8 +242,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             className="mt-4 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-subtle)] p-3.5 space-y-1.5 text-xs"
             data-testid="gameover-payout-breakdown"
           >
-            <div className="flex items-center gap-1.5 font-semibold text-[var(--color-accent)] pb-1 border-b border-[var(--color-border-subtle)]">
-              <Coins className="w-3.5 h-3.5" />
+            <div className="flex items-center gap-1.5 font-semibold text-emerald-300 pb-1 border-b border-[var(--color-border-subtle)]">
+              <Banknote className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
               <span>{t('goFinanceTitle')}</span>
             </div>
             <div className="flex items-center justify-between text-[var(--color-text-secondary)]">

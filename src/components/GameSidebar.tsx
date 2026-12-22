@@ -1,22 +1,19 @@
 import React from 'react';
 import {
-  BookOpen,
-  Coins,
+  Banknote,
   Flag,
-  Home,
   Undo2,
-  UserCog,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { Player, RoomState, WalletDoc } from '../game/types';
+import { Player, RoomState } from '../game/types';
+import { formatCredits } from '../game/skinShop';
 import { useI18n } from '../i18n/I18nContext';
-import { PaidTimerDisplay, formatCoins } from '../services/walletLogic';
+import { PaidTimerDisplay } from '../services/walletLogic';
 import { AvatarDisplay } from './AvatarDisplay';
 
 interface GameSidebarProps {
   room: RoomState;
-  wallet?: WalletDoc;
   paidTimerDisplay?: PaidTimerDisplay;
   whitePip: number;
   blackPip: number;
@@ -29,9 +26,8 @@ interface GameSidebarProps {
   onToggleMute: () => void;
   onUndo: () => void;
   onSurrender: () => void;
-  onBackToMenu: () => void;
   onOpenProfile: () => void;
-  onOpenRules: () => void;
+  onOpenOpponentProfile: () => void;
 }
 
 function formatSeconds(sec: number | null): string | null {
@@ -44,7 +40,6 @@ function formatSeconds(sec: number | null): string | null {
 
 export const GameSidebar: React.FC<GameSidebarProps> = ({
   room,
-  wallet,
   paidTimerDisplay,
   secondsLeft,
   autoRoll,
@@ -55,9 +50,8 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
   onToggleMute,
   onUndo,
   onSurrender,
-  onBackToMenu,
   onOpenProfile,
-  onOpenRules,
+  onOpenOpponentProfile,
 }) => {
   const { t } = useI18n();
   const { boardState, players, scores, targetScore, mode, scoringMode } = room;
@@ -170,12 +164,27 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         data-testid={testId}
       >
         <div className="flex items-center gap-2.5">
-          <AvatarDisplay
-            avatar={player.avatar}
-            name={player.name}
-            size="md"
-            activeRing={isTurn}
-          />
+          <button
+            type="button"
+            onClick={localSide === side ? onOpenProfile : onOpenOpponentProfile}
+            aria-label={
+              localSide === side
+                ? `Открыть свой профиль: ${player.name}`
+                : `Открыть профиль соперника: ${player.name}`
+            }
+            title={localSide === side ? 'Мой профиль' : 'Профиль соперника'}
+            data-testid={
+              localSide === side ? 'sidebar-player-avatar-btn' : 'sidebar-opponent-avatar-btn'
+            }
+            className="shrink-0 rounded-xl transition-transform hover:scale-[1.04] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] cursor-pointer"
+          >
+            <AvatarDisplay
+              avatar={player.avatar}
+              name={player.name}
+              size="md"
+              activeRing={isTurn}
+            />
+          </button>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <span
@@ -238,34 +247,6 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             </span>
           </div>
         )}
-
-        {localSide === side && (
-          <div className="mt-2 space-y-1.5">
-            {wallet && (
-              <div
-                className="flex items-center justify-between px-2.5 py-1 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] text-[11px]"
-                data-testid="sidebar-wallet-balance"
-              >
-                <span className="text-[var(--color-text-muted)] inline-flex items-center gap-1">
-                  <Coins className="w-3 h-3 text-[var(--color-accent)]" />
-                  <span>{t('sideBalance')}</span>
-                </span>
-                <span className="font-mono-tabular font-bold text-[var(--color-accent-hover)]">
-                  {formatCoins(wallet.balance)}
-                </span>
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={onOpenProfile}
-              data-testid="sidebar-profile-btn"
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-text)] transition-colors cursor-pointer"
-            >
-              <UserCog className="w-3.5 h-3.5 text-[var(--color-accent)]" />
-              <span>{t('sideProfileBtn')}</span>
-            </button>
-          </div>
-        )}
       </section>
     );
   };
@@ -300,16 +281,13 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             </div>
             {isPaidMatch && (
               <div
-                className="mt-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-md border border-[var(--color-accent-border)] bg-[var(--color-surface-elevated)] font-mono-tabular text-[11px] font-bold text-[var(--color-accent-hover)]"
+                className="mt-1.5 inline-flex items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-950/35 font-mono-tabular text-xs font-bold text-emerald-200"
                 data-testid="sidebar-stake-pot"
+                title={`На кону: ${formatCredits(pot)}`}
+                aria-label={`На кону: ${formatCredits(pot)}`}
               >
-                <Coins className="w-3 h-3 text-[var(--color-accent)]" />
-                <span>
-                  {t('sideStakePot', {
-                    stake: formatCoins(stake),
-                    pot: formatCoins(pot),
-                  })}
-                </span>
+                <Banknote className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                <span>{formatCredits(pot)}</span>
               </div>
             )}
           </div>
@@ -380,16 +358,6 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                 <Volume2 className="w-4 h-4 text-[var(--color-accent)]" />
               )}
             </button>
-
-            <button
-              type="button"
-              onClick={onOpenRules}
-              aria-label={t('rulesTitle')}
-              title={t('rulesTitle')}
-              className="p-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-[var(--color-text-secondary)] transition-colors cursor-pointer"
-            >
-              <BookOpen className="w-4 h-4 text-[var(--color-accent)]" />
-            </button>
           </div>
 
           <div className="space-y-1.5">
@@ -405,27 +373,16 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               </button>
             )}
 
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={onSurrender}
-                disabled={!canSurrender}
-                data-testid="surrender-btn"
-                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#562925] bg-[#2a1513] hover:bg-[#3a1c19] disabled:opacity-40 text-[#f3cbc6] font-semibold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
-              >
-                <Flag className="w-3.5 h-3.5 text-[#f87171]" />
-                <span>{t('sideSurrender')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onBackToMenu}
-                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] text-[var(--color-text-secondary)] font-semibold text-xs transition-colors cursor-pointer"
-              >
-                <Home className="w-3.5 h-3.5 text-[var(--color-text-muted)]" />
-                <span>{t('lobby')}</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={onSurrender}
+              disabled={!canSurrender}
+              data-testid="surrender-btn"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#562925] bg-[#2a1513] hover:bg-[#3a1c19] disabled:opacity-40 text-[#f3cbc6] font-semibold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
+            >
+              <Flag className="w-3.5 h-3.5 text-[#f87171]" />
+              <span>{t('sideSurrender')}</span>
+            </button>
           </div>
         </section>
 
@@ -437,7 +394,16 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         className="lg:hidden flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-[var(--color-surface)]/95 border border-[var(--color-border)] shadow-md shrink-0"
         data-testid="mobile-top-hud"
       >
-        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+        <button
+          type="button"
+          onClick={localSide === topSide ? onOpenProfile : onOpenOpponentProfile}
+          aria-label={
+            localSide === topSide
+              ? `Открыть свой профиль: ${players[topSide].name}`
+              : `Открыть профиль соперника: ${players[topSide].name}`
+          }
+          className="flex items-center gap-1.5 min-w-0 flex-1 text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] cursor-pointer"
+        >
           <AvatarDisplay
             avatar={players[topSide].avatar}
             name={players[topSide].name}
@@ -486,50 +452,46 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               )}
             </div>
           </div>
-        </div>
-
-        <div
-          className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--color-surface-elevated)] border border-[var(--color-border)] font-mono-tabular text-xs font-bold text-[var(--color-text)] shrink-0"
-          data-testid="mobile-match-score"
-        >
-          <span>{scores.white}</span>
-          <span className="text-[var(--color-text-dim)]">:</span>
-          <span>{scores.black}</span>
-          {targetScore > 1 && (
-            <span className="text-[10px] font-normal text-[var(--color-text-muted)]">
-              / {targetScore}
-            </span>
-          )}
-        </div>
+        </button>
 
         <div className="flex items-center gap-1 shrink-0">
+          {isPaidMatch && (
+            <div
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-950/35 font-mono-tabular text-[11px] font-bold text-emerald-200 shrink-0"
+              data-testid="mobile-stake-pot"
+              title={`На кону: ${formatCredits(pot)}`}
+              aria-label={`На кону: ${formatCredits(pot)}`}
+            >
+              <Banknote className="w-3 h-3 text-emerald-400 shrink-0" aria-hidden="true" />
+              <span>{formatCredits(pot)}</span>
+            </div>
+          )}
+
+          <div
+            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--color-surface-elevated)] border border-[var(--color-border)] font-mono-tabular text-xs font-bold text-[var(--color-text)] shrink-0"
+            data-testid="mobile-match-score"
+          >
+            <span>{scores.white}</span>
+            <span className="text-[var(--color-text-dim)]">:</span>
+            <span>{scores.black}</span>
+            {targetScore > 1 && (
+              <span className="text-[10px] font-normal text-[var(--color-text-muted)]">
+                / {targetScore}
+              </span>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={onToggleMute}
             aria-label={muted ? t('sideMuteOn') : t('sideMuteOff')}
-            className="p-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text-secondary)]"
+            className="p-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text-secondary)] cursor-pointer"
           >
             {muted ? (
               <VolumeX className="w-3.5 h-3.5 text-[var(--color-text-dim)]" />
             ) : (
               <Volume2 className="w-3.5 h-3.5 text-[var(--color-accent)]" />
             )}
-          </button>
-          <button
-            type="button"
-            onClick={onOpenRules}
-            aria-label={t('lobbyRules')}
-            className="p-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text-secondary)]"
-          >
-            <BookOpen className="w-3.5 h-3.5 text-[var(--color-accent)]" />
-          </button>
-          <button
-            type="button"
-            onClick={onBackToMenu}
-            aria-label={t('goReturnLobby')}
-            className="p-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text-secondary)]"
-          >
-            <Home className="w-3.5 h-3.5 text-[var(--color-text-muted)]" />
           </button>
         </div>
       </div>
@@ -541,8 +503,13 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
       >
         <button
           type="button"
-          onClick={onOpenProfile}
-          className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
+          onClick={localSide === bottomSide ? onOpenProfile : onOpenOpponentProfile}
+          aria-label={
+            localSide === bottomSide
+              ? `Открыть свой профиль: ${players[bottomSide].name}`
+              : `Открыть профиль соперника: ${players[bottomSide].name}`
+          }
+          className="flex items-center gap-1.5 min-w-0 flex-1 text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] cursor-pointer"
         >
           <AvatarDisplay
             avatar={players[bottomSide].avatar}
