@@ -21,6 +21,7 @@ import {
   isRoomExpired,
   isRoomHostOnline,
   isRoomStale,
+  shouldIgnoreStaleRoomSnapshot,
 } from './onlineRoomService';
 import { isAdminRoomStale } from './adminLogic';
 
@@ -562,4 +563,106 @@ test('extractFirestoreFailureDetails extracts code and message from raw and JSON
     message: 'plain error',
   });
 });
+
+test('shouldIgnoreStaleRoomSnapshot ignores stale cached waiting and null snapshots after guest join', () => {
+  const joinedPrevRoom = {
+    roomCode: 'NRD-JOIN',
+    status: 'playing' as const,
+    hostUid: 'host_1',
+    guestUid: 'guest_2',
+    opponent: 'online' as const,
+  };
+
+  // Classic Firestore runTransaction race: local cache still holds waiting/guestUid=null
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: { status: 'waiting', hostUid: 'host_1', guestUid: null },
+      prevRoom: joinedPrevRoom,
+      roomCode: 'NRD-JOIN',
+      actorId: 'guest_2',
+      meta: { fromCache: true, hasPendingWrites: false },
+      protectJoinedRoom: true,
+    }),
+    true
+  );
+
+  // Even without fromCache flag, protectJoinedRoom blocks stale waiting doc
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: { status: 'waiting', hostUid: 'host_1', guestUid: null },
+      prevRoom: { ...joinedPrevRoom, status: 'lobby', guestUid: null },
+      roomCode: 'nrd-join',
+      actorId: 'guest_2',
+      meta: { fromCache: false },
+      protectJoinedRoom: true,
+    }),
+    true
+  );
+
+  // Stale waiting doc when prevRoom already has this guest actively playing
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: { status: 'waiting', hostUid: 'host_1', guestUid: null },
+      prevRoom: joinedPrevRoom,
+      roomCode: 'NRD-JOIN',
+      actorId: 'guest_2',
+      meta: { fromCache: false },
+      protectJoinedRoom: false,
+    }),
+    true
+  );
+
+  // Cached null snapshot right after join must not drop the room
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: null,
+      prevRoom: joinedPrevRoom,
+      roomCode: 'NRD-JOIN',
+      actorId: 'guest_2',
+      meta: { fromCache: true },
+      protectJoinedRoom: true,
+    }),
+    true
+  );
+
+  // Confirmed server deletion (not cached) is NOT ignored
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: null,
+      prevRoom: joinedPrevRoom,
+      roomCode: 'NRD-JOIN',
+      actorId: 'guest_2',
+      meta: { fromCache: false },
+      protectJoinedRoom: true,
+    }),
+    false
+  );
+
+  // Confirmed server reopen after match_over IS allowed so guest returns to lobby cleanly
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: { status: 'waiting', hostUid: 'host_1', guestUid: null },
+      prevRoom: { ...joinedPrevRoom, status: 'match_over' },
+      roomCode: 'NRD-JOIN',
+      actorId: 'guest_2',
+      meta: { fromCache: false },
+      protectJoinedRoom: false,
+    }),
+    false
+  );
+
+  // Normal server playing snapshot is NOT ignored
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: { status: 'playing', hostUid: 'host_1', guestUid: 'guest_2' },
+      prevRoom: joinedPrevRoom,
+      roomCode: 'NRD-JOIN',
+      actorId: 'guest_2',
+      meta: { fromCache: false },
+      protectJoinedRoom: true,
+    }),
+    false
+  );
+});
+
 

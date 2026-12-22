@@ -1328,9 +1328,58 @@ export async function joinOnlineRoomByCode(params: {
   }
 }
 
+export interface RoomSnapshotMeta {
+  fromCache?: boolean;
+  hasPendingWrites?: boolean;
+}
+
+export function shouldIgnoreStaleRoomSnapshot(params: {
+  docData: Pick<FirestoreRoomDoc, 'status' | 'hostUid' | 'guestUid'> | null;
+  prevRoom: Pick<RoomState, 'roomCode' | 'status' | 'guestUid' | 'hostUid' | 'opponent'>;
+  roomCode: string;
+  actorId: string;
+  meta?: RoomSnapshotMeta;
+  protectJoinedRoom?: boolean;
+}): boolean {
+  const { docData, prevRoom, roomCode, actorId, meta, protectJoinedRoom } = params;
+  const normalizedTarget = normalizeRoomCode(roomCode);
+  const samePrevRoom =
+    Boolean(prevRoom.roomCode) &&
+    normalizeRoomCode(prevRoom.roomCode ?? '') === normalizedTarget;
+  const isFromCache = meta?.fromCache === true;
+
+  if (!docData) {
+    return Boolean(
+      isFromCache &&
+        (protectJoinedRoom ||
+          (samePrevRoom &&
+            (prevRoom.status === 'playing' || prevRoom.status === 'round_over')))
+    );
+  }
+
+  if (
+    docData.status === 'waiting' &&
+    docData.hostUid !== actorId &&
+    hasOpenGuestSlot(docData)
+  ) {
+    if (isFromCache || protectJoinedRoom) {
+      return true;
+    }
+    if (
+      samePrevRoom &&
+      (prevRoom.status === 'playing' || prevRoom.status === 'round_over') &&
+      prevRoom.guestUid === actorId
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function subscribeToOnlineRoom(
   roomCode: string,
-  onRoomUpdate: (room: FirestoreRoomDoc | null) => void,
+  onRoomUpdate: (room: FirestoreRoomDoc | null, meta?: RoomSnapshotMeta) => void,
   onError?: (err: Error) => void
 ): () => void {
   const cleanCode = normalizeRoomCode(roomCode);
@@ -1340,11 +1389,15 @@ export function subscribeToOnlineRoom(
   return onSnapshot(
     roomRef,
     (snapshot) => {
+      const meta: RoomSnapshotMeta = {
+        fromCache: snapshot.metadata?.fromCache === true,
+        hasPendingWrites: snapshot.metadata?.hasPendingWrites === true,
+      };
       if (!snapshot.exists()) {
-        onRoomUpdate(null);
+        onRoomUpdate(null, meta);
         return;
       }
-      onRoomUpdate(snapshot.data() as FirestoreRoomDoc);
+      onRoomUpdate(snapshot.data() as FirestoreRoomDoc, meta);
     },
     (error) => {
       try {

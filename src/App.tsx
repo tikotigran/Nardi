@@ -163,6 +163,7 @@ import {
   isRoomExpired,
   isRoomHostOnline,
   normalizeRoomCode,
+  shouldIgnoreStaleRoomSnapshot,
 } from './services/onlineRoomService';
 import {
   clearPlayerProfile,
@@ -523,6 +524,7 @@ export default function App() {
   const transportRef = useRef<LobbyTransportKind>(lobbyTransport);
   const onlineUnsubRef = useRef<(() => void) | null>(null);
   const activeOnlineCodeRef = useRef<string | null>(null);
+  const joiningOrJoinedRoomCodeRef = useRef<string | null>(null);
   const didAutoJoinUrlRef = useRef(false);
   const isSigningInRef = useRef(false);
   const manualTelegramSignOutRef = useRef(false);
@@ -639,6 +641,7 @@ export default function App() {
     onlineUnsubRef.current?.();
     onlineUnsubRef.current = null;
     activeOnlineCodeRef.current = null;
+    joiningOrJoinedRoomCodeRef.current = null;
   }, []);
 
   const inMiniApp = useMemo(() => isTelegramMiniApp(), []);
@@ -1310,6 +1313,17 @@ export default function App() {
     if (screen !== 'lobby' || lobbyTables.length === 0) return;
     const OTHER_HOST_CLEANUP_GRACE_MS = 30_000;
     for (const table of lobbyTables) {
+      const normalizedCode = normalizeRoomCode(table.roomCode);
+      if (
+        (activeOnlineCodeRef.current &&
+          normalizeRoomCode(activeOnlineCodeRef.current) === normalizedCode) ||
+        (joiningOrJoinedRoomCodeRef.current &&
+          normalizeRoomCode(joiningOrJoinedRoomCodeRef.current) === normalizedCode) ||
+        (roomRef.current.roomCode &&
+          normalizeRoomCode(roomRef.current.roomCode) === normalizedCode)
+      ) {
+        continue;
+      }
       const checkNowMs =
         table.hostUid === currentActorId
           ? nowMs
@@ -1715,16 +1729,42 @@ export default function App() {
   ]);
 
   const attachOnlineRoom = useCallback(
-    (code: string, actorId: string, transport: LobbyTransportKind) => {
+    (
+      code: string,
+      actorId: string,
+      transport: LobbyTransportKind,
+      options?: { protectJoined?: boolean }
+    ) => {
+      const normalizedCode = normalizeRoomCode(code);
       detachOnlineRoom();
       activeOnlineCodeRef.current = code;
+      if (options?.protectJoined) {
+        joiningOrJoinedRoomCodeRef.current = normalizedCode;
+      }
       lastOpeningRollKeyRef.current = null;
       lastDiceRollKeyRef.current = null;
 
       onlineUnsubRef.current = subscribeToTable(
         transport,
         code,
-        (docData) => {
+        (docData, meta) => {
+          const prevRoom = roomRef.current;
+          const isProtectedJoin =
+            joiningOrJoinedRoomCodeRef.current === normalizedCode;
+
+          if (
+            shouldIgnoreStaleRoomSnapshot({
+              docData,
+              prevRoom,
+              roomCode: code,
+              actorId,
+              meta,
+              protectJoinedRoom: isProtectedJoin,
+            })
+          ) {
+            return;
+          }
+
           if (!docData) {
             detachOnlineRoom();
             if (
@@ -1732,6 +1772,7 @@ export default function App() {
               roomRef.current.opponent === 'online'
             ) {
               if (roomRef.current.status === 'lobby') {
+                screenRef.current = 'lobby';
                 setScreen('lobby');
               } else {
                 const abandonedRoom: RoomState = {
@@ -1747,13 +1788,27 @@ export default function App() {
             return;
           }
 
+          if (
+            meta?.fromCache !== true &&
+            docData.status !== 'waiting' &&
+            (docData.guestUid === actorId || docData.hostUid === actorId) &&
+            joiningOrJoinedRoomCodeRef.current === normalizedCode
+          ) {
+            joiningOrJoinedRoomCodeRef.current = null;
+          }
+
           const nextRoom = firestoreDocToRoomState(docData, actorId);
-          const prevRoom = roomRef.current;
 
           if (docData.status === 'waiting') {
-            if (docData.hostUid !== actorId && docData.guestUid === null) {
+            if (
+              docData.hostUid !== actorId &&
+              hasOpenGuestSlot(docData) &&
+              meta?.fromCache !== true &&
+              joiningOrJoinedRoomCodeRef.current !== normalizedCode
+            ) {
               detachOnlineRoom();
               setMatchRatingFeedback(null);
+              screenRef.current = 'lobby';
               setScreen('lobby');
               return;
             }
@@ -1766,6 +1821,7 @@ export default function App() {
             roomRef.current = nextRoom;
             setRoom(nextRoom);
             if (screenRef.current !== 'playing') {
+              screenRef.current = 'playing';
               setScreen('playing');
             }
             return;
@@ -1861,6 +1917,7 @@ export default function App() {
           roomRef.current = nextRoom;
           setRoom(nextRoom);
           if (screenRef.current !== 'playing') {
+            screenRef.current = 'playing';
             setNowMs(Date.now());
             setScreen('playing');
           }
@@ -2341,6 +2398,7 @@ export default function App() {
               profile: profileRef.current,
               guestUid: currentActorId,
             });
+            const joinedCode = res.room.roomCode;
             const nextRoom = firestoreDocToRoomState(res.room, currentActorId);
             clearScheduledTimers();
             resetDiceRollVisuals();
@@ -2348,11 +2406,16 @@ export default function App() {
             setMatchRatingFeedback(null);
             recordedMatchIdRef.current = null;
             timeoutClaimedKeyRef.current = null;
+            joiningOrJoinedRoomCodeRef.current = normalizeRoomCode(joinedCode);
             roomRef.current = nextRoom;
+            screenRef.current = 'playing';
             setRoom(nextRoom);
             setNowMs(Date.now());
             setScreen('playing');
-            attachOnlineRoom(res.room.roomCode, currentActorId, lobbyTransport);
+            persistActiveMatchId(joinedCode);
+            attachOnlineRoom(joinedCode, currentActorId, lobbyTransport, {
+              protectJoined: true,
+            });
           } catch (err) {
             setOnlineError(
               err instanceof Error
@@ -2360,6 +2423,7 @@ export default function App() {
                 : 'Не удалось подключиться к реваншу.'
             );
             detachOnlineRoom();
+            screenRef.current = 'lobby';
             setScreen('lobby');
           }
         })();
@@ -2374,6 +2438,7 @@ export default function App() {
     lobbyTransport,
     matchRatingFeedback?.status,
     nowMs,
+    persistActiveMatchId,
     resetDiceRollVisuals,
     room.hostUid,
     room.opponent,
@@ -3538,6 +3603,7 @@ export default function App() {
         });
         const nextRoom = firestoreDocToRoomState(created, currentActorId);
         roomRef.current = nextRoom;
+        screenRef.current = 'playing';
         setRoom(nextRoom);
         setNowMs(Date.now());
         setScreen('playing');
@@ -3575,20 +3641,14 @@ export default function App() {
       resetDiceRollVisuals();
       setSelectedSource(null);
 
+      let joinedResult: Awaited<ReturnType<typeof joinLobbyTable>>;
       try {
-        const res = await joinLobbyTable({
+        joinedResult = await joinLobbyTable({
           transport: lobbyTransport,
           tableId,
           profile,
           guestUid: currentActorId,
         });
-        const nextRoom = firestoreDocToRoomState(res.room, currentActorId);
-        roomRef.current = nextRoom;
-        setRoom(nextRoom);
-        setLobbyJoinError(null);
-        setNowMs(Date.now());
-        setScreen('playing');
-        attachOnlineRoom(res.room.roomCode, currentActorId, lobbyTransport);
       } catch (err) {
         const details = extractFirestoreFailureDetails(err);
         setLobbyJoinError({
@@ -3609,6 +3669,7 @@ export default function App() {
             ? `Ошибка входа${codeSuffix}: ${details.message}`
             : 'Не удалось подключиться к столу'
         );
+        screenRef.current = 'lobby';
         setScreen('lobby');
         void listRawOpenTables(lobbyTransport)
           .then((rows) => {
@@ -3616,6 +3677,25 @@ export default function App() {
             setNowMs(Date.now());
           })
           .catch(() => {});
+        setOnlineBusy(false);
+        return;
+      }
+
+      try {
+        const joinedCode = joinedResult.room.roomCode;
+        const nextRoom = firestoreDocToRoomState(joinedResult.room, currentActorId);
+        joiningOrJoinedRoomCodeRef.current = normalizeRoomCode(joinedCode);
+        activeOnlineCodeRef.current = joinedCode;
+        roomRef.current = nextRoom;
+        screenRef.current = 'playing';
+        setRoom(nextRoom);
+        setLobbyJoinError(null);
+        setNowMs(Date.now());
+        setScreen('playing');
+        persistActiveMatchId(joinedCode);
+        attachOnlineRoom(joinedCode, currentActorId, lobbyTransport, {
+          protectJoined: true,
+        });
       } finally {
         setOnlineBusy(false);
       }
@@ -3625,6 +3705,7 @@ export default function App() {
       clearScheduledTimers,
       currentActorId,
       lobbyTransport,
+      persistActiveMatchId,
       profile,
       resetDiceRollVisuals,
     ]

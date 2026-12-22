@@ -24,6 +24,7 @@ import {
   OnlineMovePushResult,
   REMATCH_OFFER_TIMEOUT_MS,
   ReconnectCleanupCandidate,
+  RoomSnapshotMeta,
   WAITING_ROOM_TTL_MS,
   abandonOnlineRoom,
   buildNewOnlineRoomPayload,
@@ -725,7 +726,7 @@ export async function joinLobbyTable(params: {
 export function subscribeToTable(
   transport: LobbyTransportKind,
   tableId: string,
-  onUpdate: (table: OnlineTableDoc | null) => void,
+  onUpdate: (table: OnlineTableDoc | null, meta?: RoomSnapshotMeta) => void,
   onError?: (err: Error) => void
 ): () => void {
   if (transport === 'firebase') {
@@ -734,7 +735,7 @@ export function subscribeToTable(
 
   const emit = () => {
     const map = readLocalTableMap();
-    onUpdate(map[tableId] ?? null);
+    onUpdate(map[tableId] ?? null, { fromCache: false, hasPendingWrites: false });
   };
   emit();
   return subscribeLocalBus(emit);
