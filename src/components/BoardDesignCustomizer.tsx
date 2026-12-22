@@ -62,6 +62,7 @@ import { BackgammonBoard } from './BackgammonBoard';
 import { CheckerPiece } from './CheckerPiece';
 import { DieFace } from './DiceTray';
 import { useI18n } from '../i18n/I18nContext';
+import firebaseConfig from '../../firebase-applet-config.json';
 
 export type BoardRuleFlagKey =
   | 'showMoveBadges'
@@ -302,8 +303,9 @@ const DICE_ANIMATION_OPTIONS: {
 const PREVIEW_CHECKER_ROUTE: readonly number[] = [24, 21, 15, 8];
 
 function formatFirestoreSaveError(err: unknown): string {
+  const rulesUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/rules`;
   const rulesHint =
-    ' Убедитесь, что актуальные правила из firestore.rules (включая профили desktop и mobile для config/boardTheme) опубликованы в Firebase Console (Firestore Database → Rules) и вы вошли как администратор.';
+    ` Актуальные правила из firestore.rules (включая профили desktop и mobile для config/boardTheme) ещё не опубликованы в проекте ${firebaseConfig.projectId}. Откройте ${rulesUrl}, вставьте содержимое firestore.rules и нажмите Publish.`;
   if (err instanceof Error) {
     const msg = err.message.trim();
     if (msg.startsWith('{')) {
