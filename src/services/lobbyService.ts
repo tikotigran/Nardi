@@ -36,15 +36,19 @@ import {
   closeStaleWaitingRoom,
   createOnlineRoom,
   deleteWaitingOnlineRoom,
+  extractTimestampMs,
   fetchOnlineRoomDoc,
   findActiveOnlineRoomForUser,
   firestoreDocToRoomState,
   getOppositeSide,
+  getRoomHostLastSeenMs,
+  hasOpenGuestSlot,
   isRoomExpired,
   isRoomHostOnline,
   isRoomStale,
   joinOnlineRoomByCode,
   listOpenOnlineRooms,
+  listRawOpenOnlineRooms,
   markOnlinePlayerDisconnected,
   markOnlineRematchTimeout,
   pickMostRecentActiveRoom,
@@ -162,21 +166,118 @@ export function getSessionActorId(authUser: User | null): string {
   }
 }
 
+export function isTableOpenInLobby(
+  table: OnlineTableDoc,
+  nowMs: number = Date.now()
+): boolean {
+  return (
+    table.status === 'waiting' &&
+    table.isPublic !== false &&
+    hasOpenGuestSlot(table) &&
+    !isRoomExpired(table, nowMs) &&
+    !isRoomStale(table, nowMs) &&
+    isRoomHostOnline(table, nowMs)
+  );
+}
+
+function getTableOrderTimestampMs(table: OnlineTableDoc): number {
+  return (
+    extractTimestampMs(table.createdAt) ??
+    extractTimestampMs(table.createdAtMs) ??
+    extractTimestampMs(table.updatedAt) ??
+    getRoomHostLastSeenMs(table) ??
+    0
+  );
+}
+
+export interface LobbyTableDiagnostic {
+  id: string;
+  status: string;
+  isPrivate: boolean;
+  isPublic: boolean;
+  opponent: string;
+  mode: string;
+  playersCount: number;
+  maxPlayers: number;
+  creatorUid: string;
+  guestUid: string | null;
+  updatedAtMs: number | null;
+  heartbeatMs: number | null;
+  expiresAtMs: number | null;
+  visible: boolean;
+  reasons: string[];
+}
+
+export function inspectLobbyTableVisibility(
+  table: OnlineTableDoc,
+  filter: LobbyModeFilter,
+  nowMs: number = Date.now()
+): LobbyTableDiagnostic {
+  const reasons: string[] = [];
+  if (table.status !== 'waiting') {
+    reasons.push(`status=${table.status}`);
+  }
+  if (table.isPublic === false) {
+    reasons.push('isPrivate=true');
+  }
+  if (!hasOpenGuestSlot(table)) {
+    reasons.push(`guest_occupied(${table.guestUid})`);
+  }
+  const expiresAtMs =
+    extractTimestampMs(table.expiresAt) ??
+    extractTimestampMs(table.expiresAtMs);
+  if (isRoomExpired(table, nowMs)) {
+    const pastSec =
+      expiresAtMs !== null ? Math.round((nowMs - expiresAtMs) / 1000) : null;
+    reasons.push(pastSec !== null ? `expired(${pastSec}s ago)` : 'expired');
+  }
+  const heartbeatMs = getRoomHostLastSeenMs(table);
+  const updatedAtMs =
+    extractTimestampMs(table.updatedAt) ??
+    extractTimestampMs(table.updatedAtMs);
+  if (isRoomStale(table, nowMs)) {
+    const ageSec =
+      heartbeatMs !== null ? Math.round((nowMs - heartbeatMs) / 1000) : null;
+    reasons.push(ageSec !== null ? `stale(${ageSec}s)` : 'stale');
+  } else if (!isRoomHostOnline(table, nowMs)) {
+    const ageSec =
+      heartbeatMs !== null ? Math.round((nowMs - heartbeatMs) / 1000) : null;
+    reasons.push(
+      ageSec !== null ? `host_offline(${ageSec}s)` : 'host_offline(no_ts)'
+    );
+  }
+  if (filter !== 'all' && table.mode !== filter) {
+    reasons.push(`mode=${table.mode}!=${filter}`);
+  }
+  const hostPresent = table.hostUid ? 1 : 0;
+  const guestPresent = hasOpenGuestSlot(table) ? 0 : 1;
+  return {
+    id: table.roomCode || table.roomId || 'unknown',
+    status: String(table.status ?? 'unknown'),
+    isPrivate: table.isPublic === false,
+    isPublic: table.isPublic !== false,
+    opponent: String(table.boardState?.config?.opponent ?? 'online'),
+    mode: String(table.mode ?? 'unknown'),
+    playersCount: hostPresent + guestPresent,
+    maxPlayers: 2,
+    creatorUid: String(table.hostUid ?? ''),
+    guestUid: table.guestUid ?? null,
+    updatedAtMs,
+    heartbeatMs,
+    expiresAtMs,
+    visible: reasons.length === 0,
+    reasons,
+  };
+}
+
 export function filterOpenTablesByMode(
   tables: OnlineTableDoc[],
   filter: LobbyModeFilter,
   nowMs: number = Date.now()
 ): OnlineTableDoc[] {
-  const open = tables.filter(
-    (t) =>
-      t.status === 'waiting' &&
-      t.guestUid === null &&
-      !isRoomExpired(t, nowMs) &&
-      !isRoomStale(t, nowMs) &&
-      isRoomHostOnline(t, nowMs)
-  );
+  const open = tables.filter((t) => isTableOpenInLobby(t, nowMs));
   const sorted = [...open].sort(
-    (a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0)
+    (a, b) => getTableOrderTimestampMs(b) - getTableOrderTimestampMs(a)
   );
   if (filter === 'all') return sorted;
   return sorted.filter((t) => t.mode === filter);
@@ -308,7 +409,7 @@ export function joinLocalTableInMap(
       result: { kind: 'reconnected', room: existing },
     };
   }
-  if (existing.status !== 'waiting' || existing.guestUid !== null) {
+  if (existing.status !== 'waiting' || !hasOpenGuestSlot(existing)) {
     throw new Error('За этим столом уже играют два игрока.');
   }
 
@@ -468,6 +569,16 @@ function subscribeLocalBus(listener: () => void): () => void {
 
 // --- Unified Lobby & Table API ---
 
+export async function listRawOpenTables(
+  transport: LobbyTransportKind
+): Promise<OnlineTableDoc[]> {
+  if (transport === 'firebase') {
+    return listRawOpenOnlineRooms();
+  }
+  const map = readLocalTableMap();
+  return Object.values(map);
+}
+
 export async function listOpenTables(
   transport: LobbyTransportKind
 ): Promise<OnlineTableDoc[]> {
@@ -476,7 +587,10 @@ export async function listOpenTables(
   }
   const map = readLocalTableMap();
   return Object.values(map).filter(
-    (t) => t.status === 'waiting' && t.guestUid === null
+    (t) =>
+      t.status === 'waiting' &&
+      t.isPublic !== false &&
+      hasOpenGuestSlot(t)
   );
 }
 
@@ -492,7 +606,10 @@ export function subscribeToOpenTables(
   const emit = () => {
     const map = readLocalTableMap();
     const open = Object.values(map).filter(
-      (t) => t.status === 'waiting' && t.guestUid === null
+      (t) =>
+        t.status === 'waiting' &&
+        t.isPublic !== false &&
+        hasOpenGuestSlot(t)
     );
     onUpdate(open);
   };

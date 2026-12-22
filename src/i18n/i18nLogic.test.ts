@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  LANGUAGE_STORAGE_KEY,
   SUPPORTED_LANGUAGES,
+  hasSavedLanguagePreference,
   normalizeLanguage,
   resolveTranslation,
 } from './i18nLogic.ts';
@@ -37,3 +39,30 @@ test('resolveTranslation falls back to Russian then English then key, and interp
   );
   assert.equal(resolveTranslation(dict, 'hy', 'missingKey' as TestKey), 'missingKey');
 });
+
+test('hasSavedLanguagePreference reflects whether a supported language is stored locally', () => {
+  const originalWindow = (globalThis as { window?: unknown }).window;
+  const store = new Map<string, string>();
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    },
+  };
+  try {
+    assert.equal(hasSavedLanguagePreference(), false);
+    store.set(LANGUAGE_STORAGE_KEY, 'xx');
+    assert.equal(hasSavedLanguagePreference(), false);
+    store.set(LANGUAGE_STORAGE_KEY, 'en');
+    assert.equal(hasSavedLanguagePreference(), true);
+  } finally {
+    if (originalWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = originalWindow;
+    }
+  }
+});
+

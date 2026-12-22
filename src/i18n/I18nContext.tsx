@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import {
   AppLanguage,
   getIntlLocale,
+  hasSavedLanguagePreference,
   isSupportedLanguage,
   loadSavedLanguage,
   resolveTranslation,
@@ -34,7 +35,7 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const syncProfileLanguage = useCallback((preferredLanguage: unknown) => {
-    if (isSupportedLanguage(preferredLanguage)) {
+    if (isSupportedLanguage(preferredLanguage) && !hasSavedLanguagePreference()) {
       setLanguageState(preferredLanguage);
       saveLanguagePreference(preferredLanguage);
     }

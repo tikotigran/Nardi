@@ -87,20 +87,54 @@ export interface LocalRoomStateSnapshot {
   hostSide?: string;
 }
 
+export interface FirestoreFailureDetails {
+  code: string | null;
+  message: string;
+}
+
+export function extractFirestoreFailureDetails(
+  error: unknown
+): FirestoreFailureDetails {
+  if (error && typeof error === 'object') {
+    const rawCode =
+      'code' in error && (error as { code?: unknown }).code != null
+        ? String((error as { code?: unknown }).code)
+        : null;
+    if (error instanceof Error) {
+      const trimmed = error.message.trim();
+      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        try {
+          const parsed = JSON.parse(trimmed) as {
+            code?: unknown;
+            error?: unknown;
+          };
+          const parsedCode =
+            typeof parsed.code === 'string' && parsed.code.trim()
+              ? parsed.code.trim()
+              : rawCode;
+          const parsedMsg =
+            typeof parsed.error === 'string' && parsed.error.trim()
+              ? parsed.error.trim()
+              : error.message;
+          return { code: parsedCode, message: parsedMsg };
+        } catch {
+          // Fall through to raw Error message
+        }
+      }
+      return { code: rawCode, message: error.message };
+    }
+    return { code: rawCode, message: String(error) };
+  }
+  return { code: null, message: String(error) };
+}
+
 function logRoomWrite(
-  operation: 'setDoc' | 'updateDoc' | 'deleteDoc',
-  path: string,
-  payload: unknown,
-  localRoomState?: LocalRoomStateSnapshot
+  _operation: 'setDoc' | 'updateDoc' | 'deleteDoc',
+  _path: string,
+  _payload: unknown,
+  _localRoomState?: LocalRoomStateSnapshot
 ): void {
-  const diagnostic = {
-    uid: auth.currentUser?.uid ?? null,
-    path,
-    operation,
-    payload,
-    localRoomState: localRoomState ?? null,
-  };
-  console.log('[Firestore rooms diagnostic]', diagnostic);
+  // Structured error diagnostics are logged on actual failures via logFirestoreError.
 }
 
 export interface FirestoreRoomDoc {
@@ -271,6 +305,12 @@ export function isRoomStale(
   return nowMs - lastActivityMs > thresholdMs;
 }
 
+export function hasOpenGuestSlot(docData: {
+  guestUid?: string | null;
+}): boolean {
+  return docData.guestUid == null || docData.guestUid.trim().length === 0;
+}
+
 export function getRoomHostLastSeenMs(
   docData: Pick<
     FirestoreRoomDoc,
@@ -284,15 +324,17 @@ export function getRoomHostLastSeenMs(
     updatedAtMs?: number;
   }
 ): number | null {
-  return (
-    extractTimestampMs(docData.updatedAt) ??
-    extractTimestampMs(docData.lastHeartbeatAt) ??
-    extractTimestampMs(docData.lastHeartbeatAtMs) ??
-    extractTimestampMs(docData.hostLastSeenMs) ??
-    extractTimestampMs(docData.updatedAtMs) ??
-    extractTimestampMs(docData.createdAt) ??
-    extractTimestampMs(docData.createdAtMs)
-  );
+  const candidates = [
+    extractTimestampMs(docData.updatedAt),
+    extractTimestampMs(docData.lastHeartbeatAt),
+    extractTimestampMs(docData.lastHeartbeatAtMs),
+    extractTimestampMs(docData.hostLastSeenMs),
+    extractTimestampMs(docData.updatedAtMs),
+    extractTimestampMs(docData.createdAt),
+    extractTimestampMs(docData.createdAtMs),
+  ].filter((v): v is number => v !== null && v > 0);
+  if (candidates.length === 0) return null;
+  return Math.max(...candidates);
 }
 
 export function isRoomHostOnline(
@@ -978,30 +1020,54 @@ export async function createOnlineRoom(params: {
   }
 }
 
-export async function listOpenOnlineRooms(): Promise<FirestoreRoomDoc[]> {
+export async function listRawOpenOnlineRooms(): Promise<FirestoreRoomDoc[]> {
   const roomsPath = 'rooms';
   const q = query(
     collection(db, roomsPath),
     where('isPublic', '==', true),
     where('status', '==', 'waiting'),
-    limit(30)
+    limit(100)
   );
 
   try {
     const snap = await getDocs(q);
-    const nowMs = Date.now();
-    return snap.docs
-      .map((d) => d.data() as FirestoreRoomDoc)
-      .filter(
-        (r) =>
-          r.guestUid === null &&
-          !isRoomExpired(r, nowMs) &&
-          !isRoomStale(r, nowMs) &&
-          isRoomHostOnline(r, nowMs)
-      );
+    return snap.docs.map((d) => ({
+      ...(d.data() as FirestoreRoomDoc),
+      roomCode: (d.data() as FirestoreRoomDoc).roomCode || d.id,
+    }));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, roomsPath);
   }
+}
+
+export async function listOpenOnlineRooms(): Promise<FirestoreRoomDoc[]> {
+  const raw = await listRawOpenOnlineRooms();
+  const nowMs = Date.now();
+  return raw
+    .filter(
+      (r) =>
+        r.isPublic !== false &&
+        r.status === 'waiting' &&
+        hasOpenGuestSlot(r) &&
+        !isRoomExpired(r, nowMs) &&
+        !isRoomStale(r, nowMs) &&
+        isRoomHostOnline(r, nowMs)
+    )
+    .sort((a, b) => {
+      const aTime =
+        extractTimestampMs(a.createdAt) ??
+        extractTimestampMs(a.createdAtMs) ??
+        extractTimestampMs(a.updatedAt) ??
+        getRoomHostLastSeenMs(a) ??
+        0;
+      const bTime =
+        extractTimestampMs(b.createdAt) ??
+        extractTimestampMs(b.createdAtMs) ??
+        extractTimestampMs(b.updatedAt) ??
+        getRoomHostLastSeenMs(b) ??
+        0;
+      return bTime - aTime;
+    });
 }
 
 export function subscribeToOpenOnlineRooms(
@@ -1013,7 +1079,7 @@ export function subscribeToOpenOnlineRooms(
     collection(db, roomsPath),
     where('isPublic', '==', true),
     where('status', '==', 'waiting'),
-    limit(30)
+    limit(100)
   );
 
   return onSnapshot(
@@ -1114,7 +1180,7 @@ export async function joinOnlineRoomByCode(params: {
       if (existing.guestUid === params.guestUid) {
         return { kind: 'reconnected' as const, room: existing };
       }
-      if (existing.status !== 'waiting' || existing.guestUid !== null) {
+      if (existing.status !== 'waiting' || !hasOpenGuestSlot(existing)) {
         throw new Error('За этим столом уже играют два игрока.');
       }
 
@@ -1241,6 +1307,13 @@ export async function joinOnlineRoomByCode(params: {
       };
     });
   } catch (error) {
+    const details = extractFirestoreFailureDetails(error);
+    console.error('[joinOnlineRoomByCode] failed:', {
+      roomCode: code,
+      guestUid: params.guestUid,
+      code: details.code,
+      message: details.message,
+    });
     if (
       error instanceof Error &&
       (error.message.includes('Недостаточно монет') ||
@@ -2421,12 +2494,48 @@ export async function deleteWaitingOnlineRoom(
   await deleteWaitingRoomWithOptionalRefund(cleanCode, false);
 }
 
+export function canClientAbandonRoom(
+  existing: Pick<
+    FirestoreRoomDoc,
+    'status' | 'stake' | 'expiresAt' | 'lastHeartbeatAtMs' | 'updatedAt'
+  >,
+  nowMs: number = Date.now()
+): boolean {
+  if (
+    existing.status === 'abandoned' ||
+    existing.status === 'cancelled' ||
+    existing.status === 'match_over'
+  ) {
+    return false;
+  }
+  const stake = normalizeStake(existing.stake ?? 0);
+  if (stake <= 0 || existing.status === 'waiting') {
+    return true;
+  }
+  // Mirror firestore.rules isRoomInactiveExpired() with a small clock-skew margin
+  const safetyBufferMs = 5_000;
+  const expiresAtMs = extractTimestampMs(existing.expiresAt);
+  if (expiresAtMs !== null && nowMs >= expiresAtMs + safetyBufferMs) {
+    return true;
+  }
+  const hbMs = extractTimestampMs(existing.lastHeartbeatAtMs);
+  if (hbMs !== null && hbMs > 0 && nowMs >= hbMs + 180_000 + safetyBufferMs) {
+    return true;
+  }
+  const updatedMs = extractTimestampMs(existing.updatedAt);
+  if (updatedMs !== null && nowMs >= updatedMs + 180_000 + safetyBufferMs) {
+    return true;
+  }
+  return false;
+}
+
 export async function abandonOnlineRoom(
   roomCode: string,
   localRoomState?: LocalRoomStateSnapshot
 ): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
   const nowMs = Date.now();
   const payload = {
     status: 'abandoned' as const,
@@ -2439,8 +2548,25 @@ export async function abandonOnlineRoom(
   logRoomWrite('updateDoc', roomPath, payload, localRoomState);
 
   try {
-    await updateDoc(doc(db, 'rooms', cleanCode), payload);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const existing = snap.data() as FirestoreRoomDoc;
+      if (!canClientAbandonRoom(existing, nowMs)) {
+        return;
+      }
+      tx.update(roomRef, payload);
+    });
   } catch (error) {
+    const details = extractFirestoreFailureDetails(error);
+    if (details.code === 'permission-denied') {
+      console.warn('[abandonOnlineRoom] skipped by rules:', {
+        roomCode: cleanCode,
+        code: details.code,
+        message: details.message,
+      });
+      return;
+    }
     logFirestoreError(error, OperationType.UPDATE, roomPath, payload);
   }
 }

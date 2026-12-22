@@ -5,6 +5,8 @@ import {
   LocalTableMap,
   createLocalTableInMap,
   filterOpenTablesByMode,
+  inspectLobbyTableVisibility,
+  isTableOpenInLobby,
   joinLocalTableInMap,
   pruneStaleLocalTables,
   touchLocalTableHeartbeatInMap,
@@ -13,6 +15,9 @@ import {
   HOST_ONLINE_TIMEOUT_MS,
   STALE_ROOM_INACTIVITY_MS,
   WAITING_ROOM_TTL_MS,
+  extractFirestoreFailureDetails,
+  getRoomHostLastSeenMs,
+  hasOpenGuestSlot,
   isRoomExpired,
   isRoomHostOnline,
   isRoomStale,
@@ -362,5 +367,199 @@ test('room TTL expiresAtMs and lastHeartbeatAtMs govern waiting visibility, prun
     nowMs
   );
   assert.equal(pruned[table.roomCode], undefined);
+});
+
+test('getRoomHostLastSeenMs picks newest timestamp instead of short-circuiting on older updatedAt', () => {
+  const t0 = 1_700_200_000_000;
+  assert.equal(
+    getRoomHostLastSeenMs({
+      updatedAt: { toMillis: () => t0 - 60_000 },
+      lastHeartbeatAt: null,
+      lastHeartbeatAtMs: t0 - 15_000,
+      hostLastSeenMs: t0,
+      createdAt: { toMillis: () => t0 - 90_000 },
+      createdAtMs: t0 - 90_000,
+    }),
+    t0
+  );
+  assert.equal(
+    isRoomHostOnline(
+      {
+        status: 'waiting',
+        updatedAt: { toMillis: () => t0 - HOST_ONLINE_TIMEOUT_MS - 10_000 },
+        hostLastSeenMs: t0,
+      },
+      t0 + 5_000
+    ),
+    true
+  );
+});
+
+test('filterOpenTablesByMode separates waiting open tables from playing/joined/private and sorts newest first', () => {
+  const nowMs = 1_700_300_000_000;
+  assert.equal(hasOpenGuestSlot({ guestUid: null }), true);
+  assert.equal(hasOpenGuestSlot({ guestUid: undefined }), true);
+  assert.equal(hasOpenGuestSlot({ guestUid: '' }), true);
+  assert.equal(hasOpenGuestSlot({ guestUid: '   ' }), true);
+  assert.equal(hasOpenGuestSlot({ guestUid: 'guest_1' }), false);
+
+  const olderWaiting = {
+    roomCode: 'NRD-OLD',
+    status: 'waiting' as const,
+    mode: 'short' as const,
+    isPublic: true,
+    guestUid: null,
+    hostLastSeenMs: nowMs - 5_000,
+    createdAt: { toMillis: () => nowMs - 40_000 },
+  };
+  const missingGuestWaiting = {
+    roomCode: 'NRD-NEW',
+    status: 'waiting' as const,
+    mode: 'long' as const,
+    isPublic: true,
+    guestUid: undefined,
+    hostLastSeenMs: nowMs - 2_000,
+    createdAt: { toMillis: () => nowMs - 5_000 },
+  };
+  const emptyGuestWaiting = {
+    roomCode: 'NRD-MID',
+    status: 'waiting' as const,
+    mode: 'short' as const,
+    isPublic: true,
+    guestUid: '',
+    hostLastSeenMs: nowMs - 3_000,
+    createdAtMs: nowMs - 20_000,
+  };
+  const playingJoined = {
+    roomCode: 'NRD-PLAY',
+    status: 'playing' as const,
+    mode: 'short' as const,
+    isPublic: true,
+    guestUid: 'black_prod',
+    hostLastSeenMs: nowMs - 1_000,
+    createdAtMs: nowMs - 1_000,
+  };
+  const waitingButJoined = {
+    roomCode: 'NRD-OCCUPIED',
+    status: 'waiting' as const,
+    mode: 'short' as const,
+    isPublic: true,
+    guestUid: 'black_prod',
+    hostLastSeenMs: nowMs - 1_000,
+    createdAtMs: nowMs - 1_000,
+  };
+  const privateWaiting = {
+    roomCode: 'NRD-PRIV',
+    status: 'waiting' as const,
+    mode: 'short' as const,
+    isPublic: false,
+    guestUid: null,
+    hostLastSeenMs: nowMs - 1_000,
+    createdAtMs: nowMs - 1_000,
+  };
+
+  assert.equal(isTableOpenInLobby(playingJoined as never, nowMs), false);
+  assert.equal(isTableOpenInLobby(waitingButJoined as never, nowMs), false);
+  assert.equal(isTableOpenInLobby(privateWaiting as never, nowMs), false);
+
+  const visible = filterOpenTablesByMode(
+    [
+      olderWaiting as never,
+      playingJoined as never,
+      emptyGuestWaiting as never,
+      waitingButJoined as never,
+      privateWaiting as never,
+      missingGuestWaiting as never,
+    ],
+    'all',
+    nowMs
+  );
+  assert.deepEqual(
+    visible.map((t) => t.roomCode),
+    ['NRD-NEW', 'NRD-MID', 'NRD-OLD']
+  );
+
+  const shortOnly = filterOpenTablesByMode(
+    [olderWaiting as never, emptyGuestWaiting as never, missingGuestWaiting as never],
+    'short',
+    nowMs
+  );
+  assert.deepEqual(
+    shortOnly.map((t) => t.roomCode),
+    ['NRD-MID', 'NRD-OLD']
+  );
+});
+
+test('inspectLobbyTableVisibility reports exact reasons why a table is hidden or visible', () => {
+  const nowMs = 1_700_400_000_000;
+  const openDiag = inspectLobbyTableVisibility(
+    {
+      roomCode: 'NRD-OPEN',
+      status: 'waiting',
+      mode: 'short',
+      isPublic: true,
+      hostUid: 'host_1',
+      guestUid: null,
+      hostLastSeenMs: nowMs - 5_000,
+      expiresAtMs: nowMs + 60_000,
+      boardState: { config: { opponent: 'online' } },
+    } as never,
+    'all',
+    nowMs
+  );
+  assert.equal(openDiag.visible, true);
+  assert.equal(openDiag.playersCount, 1);
+  assert.equal(openDiag.isPrivate, false);
+  assert.deepEqual(openDiag.reasons, []);
+
+  const hiddenDiag = inspectLobbyTableVisibility(
+    {
+      roomCode: 'NRD-HIDE',
+      status: 'playing',
+      mode: 'long',
+      isPublic: false,
+      hostUid: 'host_1',
+      guestUid: 'guest_2',
+      hostLastSeenMs: nowMs - 5_000,
+      expiresAtMs: nowMs - 10_000,
+      boardState: { config: { opponent: 'online' } },
+    } as never,
+    'short',
+    nowMs
+  );
+  assert.equal(hiddenDiag.visible, false);
+  assert.equal(hiddenDiag.playersCount, 2);
+  assert.equal(hiddenDiag.isPrivate, true);
+  assert.ok(hiddenDiag.reasons.includes('status=playing'));
+  assert.ok(hiddenDiag.reasons.includes('isPrivate=true'));
+  assert.ok(hiddenDiag.reasons.includes('guest_occupied(guest_2)'));
+  assert.ok(hiddenDiag.reasons.some((r) => r.startsWith('expired(')));
+  assert.ok(hiddenDiag.reasons.includes('mode=long!=short'));
+});
+
+test('extractFirestoreFailureDetails extracts code and message from raw and JSON-wrapped errors', () => {
+  const raw = Object.assign(new Error('Missing or insufficient permissions.'), {
+    code: 'permission-denied',
+  });
+  assert.deepEqual(extractFirestoreFailureDetails(raw), {
+    code: 'permission-denied',
+    message: 'Missing or insufficient permissions.',
+  });
+
+  const wrapped = new Error(
+    JSON.stringify({
+      code: 'failed-precondition',
+      error: '[failed-precondition] The query requires an index.',
+    })
+  );
+  assert.deepEqual(extractFirestoreFailureDetails(wrapped), {
+    code: 'failed-precondition',
+    message: '[failed-precondition] The query requires an index.',
+  });
+
+  assert.deepEqual(extractFirestoreFailureDetails(new Error('plain error')), {
+    code: null,
+    message: 'plain error',
+  });
 });
 

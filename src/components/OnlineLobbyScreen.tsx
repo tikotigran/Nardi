@@ -36,7 +36,11 @@ import {
 } from '../game/types';
 import { useI18n } from '../i18n/I18nContext';
 import { SUPPORTED_LANGUAGES } from '../i18n/i18nLogic';
-import { OnlineTableDoc, filterOpenTablesByMode } from '../services/lobbyService';
+import {
+  OnlineTableDoc,
+  filterOpenTablesByMode,
+  inspectLobbyTableVisibility,
+} from '../services/lobbyService';
 import {
   DEFAULT_RAKE_PERCENT,
   MIN_TABLE_STAKE,
@@ -51,6 +55,18 @@ import {
   getShopCoinsBalance,
 } from '../game/skinShop';
 import { AvatarDisplay } from './AvatarDisplay';
+
+export interface LobbyDebugInfo {
+  lastSyncMs: number | null;
+  lastSource: 'snapshot' | 'refresh' | null;
+  queryError: { code: string | null; message: string } | null;
+  joinError: {
+    tableId: string;
+    code: string | null;
+    message: string;
+    atMs: number;
+  } | null;
+}
 
 interface OnlineLobbyScreenProps {
   profile: PlayerProfile;
@@ -67,6 +83,7 @@ interface OnlineLobbyScreenProps {
   error: string | null;
   nowMs?: number;
   defaultConfig: GameConfig;
+  debugInfo?: LobbyDebugInfo;
   onLanguageChange?: (lang: AppLanguage) => void;
   onOpenAccount: () => void;
   onOpenProfileModal?: () => void;
@@ -114,6 +131,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   error,
   nowMs,
   defaultConfig,
+  debugInfo,
   onLanguageChange,
   onOpenAccount,
   onOpenProfileModal,
@@ -135,6 +153,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
 }) => {
   const { t, language, setLanguage } = useI18n();
   const [filter, setFilter] = useState<LobbyModeFilter>('all');
+  const [debugOpen, setDebugOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const [setupTargetKind, setSetupTargetKind] = useState<'online' | 'ai' | null>(
@@ -203,10 +222,33 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
       ? t('lobbyFormat1Game')
       : t('lobbyFormatToN', { n: targetScore });
 
+  const effectiveNowMs = nowMs ?? Date.now();
   const visibleTables = useMemo(
-    () => filterOpenTablesByMode(tables, filter, nowMs ?? Date.now()),
-    [tables, filter, nowMs]
+    () => filterOpenTablesByMode(tables, filter, effectiveNowMs),
+    [tables, filter, effectiveNowMs]
   );
+
+  const tableDiagnostics = useMemo(
+    () =>
+      tables.map((row) =>
+        inspectLobbyTableVisibility(row, filter, effectiveNowMs)
+      ),
+    [tables, filter, effectiveNowMs]
+  );
+
+  const hasDebugAlert = Boolean(
+    debugInfo?.queryError ||
+      debugInfo?.joinError ||
+      (tables.length > 0 && visibleTables.length === 0)
+  );
+  const showDebugBody = debugOpen || hasDebugAlert;
+
+  const formatDiagTs = (ms: number | null): string => {
+    if (!ms) return '—';
+    const deltaSec = Math.round((effectiveNowMs - ms) / 1000);
+    const iso = new Date(ms).toISOString().slice(11, 19);
+    return `${iso} (${deltaSec >= 0 ? `${deltaSec}s ago` : `in ${-deltaSec}s`})`;
+  };
 
   const activeRakePercent = PLATFORM_FEE_ENABLED
     ? economyConfig?.rakePercent ?? DEFAULT_RAKE_PERCENT
@@ -682,6 +724,73 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               />
               <span className="hidden sm:inline">{t('lobbyRefresh')}</span>
             </button>
+          </div>
+
+          <div
+            data-testid="lobby-debug-panel"
+            className={`shrink-0 rounded-xl border px-3 py-1.5 text-[11px] leading-snug font-mono ${
+              debugInfo?.queryError || debugInfo?.joinError
+                ? 'border-[#7f332c] bg-[#241211] text-[#fecaca]'
+                : 'border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] text-[var(--color-text-muted)]'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setDebugOpen((prev) => !prev)}
+              className="w-full flex flex-wrap items-center justify-between gap-2 text-left cursor-pointer"
+            >
+              <span>
+                DEBUG rooms: raw={tables.length} · visible={visibleTables.length}{' '}
+                · {transport}
+                {debugInfo?.lastSource ? ` (${debugInfo.lastSource})` : ''}
+              </span>
+              <span className="text-[10px] opacity-80">
+                uid={currentActorId.slice(0, 10)}…{' '}
+                {showDebugBody ? '▾' : '▸'}
+              </span>
+            </button>
+
+            {showDebugBody && (
+              <div className="mt-1.5 pt-1.5 border-t border-white/10 space-y-1.5 max-h-40 overflow-y-auto">
+                {debugInfo?.queryError && (
+                  <div className="text-[#fca5a5] break-all">
+                    QUERY ERROR [{debugInfo.queryError.code ?? 'unknown'}]:{' '}
+                    {debugInfo.queryError.message}
+                  </div>
+                )}
+                {debugInfo?.joinError && (
+                  <div className="text-[#fca5a5] break-all">
+                    JOIN ERROR ({debugInfo.joinError.tableId}) [
+                    {debugInfo.joinError.code ?? 'unknown'}]:{' '}
+                    {debugInfo.joinError.message}
+                  </div>
+                )}
+                {tableDiagnostics.length === 0 ? (
+                  <div className="opacity-75">
+                    0 документов в ответе rooms (isPublic==true, status==waiting)
+                  </div>
+                ) : (
+                  tableDiagnostics.map((d) => (
+                    <div
+                      key={d.id}
+                      className={`rounded px-2 py-1 break-all ${
+                        d.visible
+                          ? 'bg-emerald-950/40 text-emerald-200'
+                          : 'bg-amber-950/40 text-amber-200'
+                      }`}
+                    >
+                      <strong>{d.id}</strong> | status={d.status} | isPrivate=
+                      {String(d.isPrivate)} | opp={d.opponent} | mode={d.mode} |
+                      slots={d.playersCount}/{d.maxPlayers} | host=
+                      {d.creatorUid.slice(0, 8)}… | upd={formatDiagTs(d.updatedAtMs)}{' '}
+                      | hb={formatDiagTs(d.heartbeatMs)} | exp=
+                      {formatDiagTs(d.expiresAtMs)} |{' '}
+                      {d.visible ? 'VISIBLE' : `HIDDEN: ${d.reasons.join(', ')}`}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </div>
 
           {isBanned && (

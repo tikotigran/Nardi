@@ -11,6 +11,7 @@ import {
   REMATCH_OFFER_TIMEOUT_MS,
   buildNewOnlineRoomPayload,
   buildReopenedWaitingRoomPatch,
+  canClientAbandonRoom,
   classifyActiveRoomForReconnect,
   firestoreDocToRoomState,
   isRoomReconnectable,
@@ -416,5 +417,57 @@ test('firestore.rules validates playerLastSeenMs and guards paid room abandonmen
     /!\(incoming\(\)\.status in \['abandoned', 'cancelled'\]\)\s*\|\|\s*existing\(\)\.status == 'waiting'\s*\|\|\s*isRoomInactiveExpired\(\)/
   );
 });
+
+test('canClientAbandonRoom mirrors firestore.rules and skips non-expired active paid rooms', () => {
+  const now = 1_700_500_000_000;
+  // Active paid room with fresh server heartbeat/expiresAt -> blocked
+  assert.equal(
+    canClientAbandonRoom(
+      {
+        status: 'playing',
+        stake: 100,
+        expiresAt: { toMillis: () => now + 60_000 },
+        lastHeartbeatAtMs: now - 30_000,
+        updatedAt: { toMillis: () => now - 30_000 },
+      },
+      now
+    ),
+    false
+  );
+  // Active paid room just expired with 5s buffer -> allowed
+  assert.equal(
+    canClientAbandonRoom(
+      {
+        status: 'playing',
+        stake: 100,
+        expiresAt: { toMillis: () => now - 6_000 },
+        lastHeartbeatAtMs: now - 30_000,
+        updatedAt: { toMillis: () => now - 30_000 },
+      },
+      now
+    ),
+    true
+  );
+  // Active paid room with stale heartbeat (>180s + 5s) -> allowed
+  assert.equal(
+    canClientAbandonRoom(
+      {
+        status: 'round_over',
+        stake: 100,
+        expiresAt: { toMillis: () => now + 60_000 },
+        lastHeartbeatAtMs: now - 190_000,
+        updatedAt: { toMillis: () => now - 190_000 },
+      },
+      now
+    ),
+    true
+  );
+  // Free room or waiting paid room -> allowed; already closed -> skipped
+  assert.equal(canClientAbandonRoom({ status: 'playing', stake: 0 }, now), true);
+  assert.equal(canClientAbandonRoom({ status: 'waiting', stake: 100 }, now), true);
+  assert.equal(canClientAbandonRoom({ status: 'abandoned', stake: 0 }, now), false);
+  assert.equal(canClientAbandonRoom({ status: 'match_over', stake: 100 }, now), false);
+});
+
 
 

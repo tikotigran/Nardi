@@ -124,9 +124,10 @@ import {
   findActiveTableForUser,
   getLobbyTransportKind,
   getSessionActorId,
+  inspectLobbyTableVisibility,
   isFirebaseConfigured,
   joinLobbyTable,
-  listOpenTables,
+  listRawOpenTables,
   markPlayerDisconnected,
   markTableRematchTimeout,
   pushActiveTableHeartbeat,
@@ -156,7 +157,9 @@ import {
   REMATCH_OFFER_TIMEOUT_MS,
   ReconnectCleanupCandidate,
   classifyActiveRoomForReconnect,
+  extractFirestoreFailureDetails,
   firestoreDocToRoomState,
+  hasOpenGuestSlot,
   isRoomExpired,
   isRoomHostOnline,
   normalizeRoomCode,
@@ -337,6 +340,20 @@ export default function App() {
   const [splashDismissed, setSplashDismissed] = useState(false);
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [lobbyLastSyncMs, setLobbyLastSyncMs] = useState<number | null>(null);
+  const [lobbyLastSource, setLobbyLastSource] = useState<
+    'snapshot' | 'refresh' | null
+  >(null);
+  const [lobbyQueryError, setLobbyQueryError] = useState<{
+    code: string | null;
+    message: string;
+  } | null>(null);
+  const [lobbyJoinError, setLobbyJoinError] = useState<{
+    tableId: string;
+    code: string | null;
+    message: string;
+    atMs: number;
+  } | null>(null);
   const [matchRatingFeedback, setMatchRatingFeedback] = useState<{
     matchKey: string;
     status: 'saving' | 'saved' | 'already_recorded' | 'error';
@@ -1237,19 +1254,45 @@ export default function App() {
     const unsub = subscribeToOpenTables(
       lobbyTransport,
       (tables) => {
+        const syncedAt = Date.now();
         setLobbyTables(tables);
-        setNowMs(Date.now());
+        setNowMs(syncedAt);
+        setLobbyLastSyncMs(syncedAt);
+        setLobbyLastSource('snapshot');
+        setLobbyQueryError(null);
         setLobbyLoading(false);
         setInitialLobbySettled(true);
+        console.info('[lobby rooms snapshot]', {
+          transport: lobbyTransport,
+          actor: currentActorId,
+          rawCount: tables.length,
+          tables: tables.map((row) =>
+            inspectLobbyTableVisibility(row, 'all', syncedAt)
+          ),
+        });
+        setOnlineError((prev) =>
+          prev &&
+          (prev.startsWith('Нет доступа к облачному лобби') ||
+            prev.startsWith('Не удалось загрузить список открытых столов'))
+            ? null
+            : prev
+        );
       },
       (err) => {
+        const details = extractFirestoreFailureDetails(err);
+        console.error('[lobby rooms snapshot error]', details);
+        setLobbyQueryError(details);
+        setLobbyLastSource('snapshot');
+        setLobbyLastSyncMs(Date.now());
         setLobbyLoading(false);
         setInitialLobbySettled(true);
+        const codeSuffix = details.code ? ` [${details.code}]` : '';
         setOnlineError(
-          err.message.includes('permission') ||
-            err.message.includes('PERMISSION_DENIED')
-            ? 'Нет доступа к облачному лобби. Проверьте авторизацию Google.'
-            : 'Не удалось загрузить список открытых столов.'
+          details.code === 'permission-denied' ||
+            details.message.includes('permission') ||
+            details.message.includes('PERMISSION_DENIED')
+            ? `Нет доступа к облачному лобби${codeSuffix}: ${details.message}`
+            : `Не удалось загрузить список открытых столов${codeSuffix}: ${details.message}`
         );
       }
     );
@@ -1260,16 +1303,21 @@ export default function App() {
       unsub();
       window.clearInterval(tickId);
     };
-  }, [screen, lobbyTransport]);
+  }, [screen, lobbyTransport, currentActorId]);
 
   // Auto-close stale/expired waiting tables whose creator went offline
   useEffect(() => {
     if (screen !== 'lobby' || lobbyTables.length === 0) return;
+    const OTHER_HOST_CLEANUP_GRACE_MS = 30_000;
     for (const table of lobbyTables) {
+      const checkNowMs =
+        table.hostUid === currentActorId
+          ? nowMs
+          : nowMs - OTHER_HOST_CLEANUP_GRACE_MS;
       if (
         table.status === 'waiting' &&
-        table.guestUid === null &&
-        (!isRoomHostOnline(table, nowMs) || isRoomExpired(table, nowMs)) &&
+        hasOpenGuestSlot(table) &&
+        (!isRoomHostOnline(table, checkNowMs) || isRoomExpired(table, checkNowMs)) &&
         !closedStaleTablesRef.current.has(table.roomCode)
       ) {
         closedStaleTablesRef.current.add(table.roomCode);
@@ -1280,7 +1328,7 @@ export default function App() {
         }).catch(() => {});
       }
     }
-  }, [lobbyTables, lobbyTransport, nowMs, screen]);
+  }, [currentActorId, lobbyTables, lobbyTransport, nowMs, screen]);
 
   // Host presence heartbeat & tab-close cleanup while waiting for opponent
   useEffect(() => {
@@ -1310,6 +1358,7 @@ export default function App() {
       ).catch(() => {});
     };
 
+    sendHeartbeat();
     const intervalId = window.setInterval(sendHeartbeat, 12_000);
 
     const onVisibilityOrFocus = () => {
@@ -1318,7 +1367,14 @@ export default function App() {
       }
     };
 
-    const onPageLeave = () => {
+    const onPageLeave = (event?: Event) => {
+      if (
+        event &&
+        event.type === 'pagehide' &&
+        (event as PageTransitionEvent).persisted
+      ) {
+        return;
+      }
       void cancelWaitingTable(transportRef.current, code, roomSnapshot).catch(
         () => {}
       );
@@ -1605,7 +1661,10 @@ export default function App() {
           reason: candidate.reason,
           error: err instanceof Error ? err.message : String(err),
         });
-        if (candidate.kind === 'expired_timeout') {
+        if (
+          candidate.kind === 'expired_timeout' &&
+          (candidate.room.stake ?? 0) === 0
+        ) {
           await abandonTable(lobbyTransport, targetCode, snapshot).catch(() => {});
         }
       }
@@ -1807,11 +1866,15 @@ export default function App() {
           }
         },
         (err) => {
+          const details = extractFirestoreFailureDetails(err);
+          console.error('[active room subscription error]', details);
+          const codeSuffix = details.code ? ` [${details.code}]` : '';
           setOnlineError(
-            err.message.includes('permission') ||
-              err.message.includes('PERMISSION_DENIED')
-              ? 'Нет доступа к комнате. Проверьте авторизацию Google.'
-              : 'Ошибка синхронизации онлайн-комнаты.'
+            details.code === 'permission-denied' ||
+              details.message.includes('permission') ||
+              details.message.includes('PERMISSION_DENIED')
+              ? `Нет доступа к комнате${codeSuffix}: ${details.message}`
+              : `Ошибка синхронизации онлайн-комнаты${codeSuffix}: ${details.message}`
           );
         }
       );
@@ -2806,18 +2869,35 @@ export default function App() {
     setLobbyLoading(true);
     setOnlineError(null);
     try {
-      const rows = await listOpenTables(lobbyTransport);
+      const rows = await listRawOpenTables(lobbyTransport);
+      const syncedAt = Date.now();
       setLobbyTables(rows);
+      setNowMs(syncedAt);
+      setLobbyLastSyncMs(syncedAt);
+      setLobbyLastSource('refresh');
+      setLobbyQueryError(null);
+      console.info('[lobby rooms refresh]', {
+        transport: lobbyTransport,
+        actor: currentActorId,
+        rawCount: rows.length,
+        tables: rows.map((row) =>
+          inspectLobbyTableVisibility(row, 'all', syncedAt)
+        ),
+      });
     } catch (err) {
+      const details = extractFirestoreFailureDetails(err);
+      console.error('[lobby rooms refresh error]', details);
+      setLobbyQueryError(details);
+      setLobbyLastSource('refresh');
+      setLobbyLastSyncMs(Date.now());
+      const codeSuffix = details.code ? ` [${details.code}]` : '';
       setOnlineError(
-        err instanceof Error
-          ? err.message
-          : 'Не удалось обновить список столов'
+        `Не удалось обновить список столов${codeSuffix}: ${details.message}`
       );
     } finally {
       setLobbyLoading(false);
     }
-  }, [lobbyTransport]);
+  }, [currentActorId, lobbyTransport]);
 
   const dailyBonusStatus = useMemo(
     () =>
@@ -3505,17 +3585,32 @@ export default function App() {
         const nextRoom = firestoreDocToRoomState(res.room, currentActorId);
         roomRef.current = nextRoom;
         setRoom(nextRoom);
+        setLobbyJoinError(null);
         setNowMs(Date.now());
         setScreen('playing');
         attachOnlineRoom(res.room.roomCode, currentActorId, lobbyTransport);
       } catch (err) {
+        const details = extractFirestoreFailureDetails(err);
+        setLobbyJoinError({
+          tableId,
+          code: details.code,
+          message: details.message,
+          atMs: Date.now(),
+        });
+        console.error('[handleJoinLobbyTable] failed:', {
+          tableId,
+          actor: currentActorId,
+          code: details.code,
+          message: details.message,
+        });
+        const codeSuffix = details.code ? ` [${details.code}]` : '';
         setOnlineError(
-          err instanceof Error
-            ? err.message
+          details.message
+            ? `Ошибка входа${codeSuffix}: ${details.message}`
             : 'Не удалось подключиться к столу'
         );
         setScreen('lobby');
-        void listOpenTables(lobbyTransport)
+        void listRawOpenTables(lobbyTransport)
           .then((rows) => {
             setLobbyTables(rows);
             setNowMs(Date.now());
@@ -4859,6 +4954,12 @@ export default function App() {
           error={onlineError}
           nowMs={nowMs}
           defaultConfig={lobbyConfig}
+          debugInfo={{
+            lastSyncMs: lobbyLastSyncMs,
+            lastSource: lobbyLastSource,
+            queryError: lobbyQueryError,
+            joinError: lobbyJoinError,
+          }}
           onLanguageChange={handleLanguageChange}
           onOpenAccount={() => {
             setAccountInitialTab('profile');

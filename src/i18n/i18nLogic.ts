@@ -85,6 +85,17 @@ export function loadSavedLanguage(preferredFromProfile?: unknown): AppLanguage {
   return DEFAULT_LANGUAGE;
 }
 
+export function hasSavedLanguagePreference(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return false;
+  }
+  try {
+    return isSupportedLanguage(window.localStorage.getItem(LANGUAGE_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
 export function saveLanguagePreference(lang: AppLanguage): void {
   if (typeof window === 'undefined') return;
   if (window.localStorage) {
