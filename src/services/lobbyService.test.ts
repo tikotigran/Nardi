@@ -704,4 +704,45 @@ test('shouldIgnoreStaleRoomSnapshot ignores stale cached waiting and null snapsh
   );
 });
 
+test('createLocalTableInMap writes real Telegram player name and only falls back to TG #id when empty', () => {
+  const hostProfile: PlayerProfile = {
+    ...makeProfile('tg_778899', 'Arman Grigoryan'),
+    telegramId: 778899,
+    firstName: 'Arman',
+    lastName: 'Grigoryan',
+    username: 'arman_g',
+    provider: 'telegram',
+  };
+  const { table } = createLocalTableInMap({}, {
+    mode: 'short',
+    targetScore: 1,
+    scoringMode: 'wins',
+    colorChoice: 'white',
+    stake: 1000,
+    profile: hostProfile,
+    hostUid: 'tg_778899',
+  });
+  assert.equal(table.players.white.name, 'Arman Grigoryan');
+
+  const emptyNameProfile: PlayerProfile = {
+    ...makeProfile('tg_112233', ''),
+    telegramId: 112233,
+    firstName: '',
+    lastName: '',
+    username: '',
+    provider: 'telegram',
+  };
+  const { table: fallbackTable } = createLocalTableInMap({}, {
+    mode: 'short',
+    targetScore: 1,
+    scoringMode: 'wins',
+    colorChoice: 'white',
+    stake: 500,
+    profile: emptyNameProfile,
+    hostUid: 'tg_112233',
+  });
+  assert.equal(fallbackTable.players.white.name, 'TG #112233');
+});
+
+
 

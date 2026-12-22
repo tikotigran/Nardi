@@ -6,11 +6,13 @@ import {
   getTelegramActorId,
   getTelegramUserContext,
   initializeTelegramWebApp,
+  isPlaceholderPlayerName,
   isTelegramActorId,
   loadTelegramLocalProfile,
   normalizeTelegramHexColor,
   parseTelegramUserFromInitData,
   resolveCanonicalPlayerId,
+  resolvePlayerDisplayName,
   saveTelegramLocalProfile,
   type TelegramWebAppLike,
 } from './telegramAuth';
@@ -270,4 +272,140 @@ test('isTelegramActorId and resolveCanonicalPlayerId keep stable tg_ key for Tel
     'browser_uid_xyz'
   );
 });
+
+test('resolvePlayerDisplayName prioritizes real name fields over TG #id and uses TG #id only when empty', () => {
+  assert.equal(isPlaceholderPlayerName(''), true);
+  assert.equal(isPlaceholderPlayerName('Игрок'), true);
+  assert.equal(isPlaceholderPlayerName('TG #123456'), true);
+  assert.equal(isPlaceholderPlayerName('Arman'), false);
+  assert.equal(isPlaceholderPlayerName('@arman_narde'), false);
+
+  // Explicit displayName wins
+  assert.equal(
+    resolvePlayerDisplayName({
+      profile: {
+        name: 'Arman Grigoryan',
+        firstName: 'Arman',
+        username: 'arman_narde',
+        telegramId: 123456,
+        provider: 'telegram',
+      },
+      uid: 'tg_123456',
+    }),
+    'Arman Grigoryan'
+  );
+
+  // Stale TG #id in profile.name is overridden by firstName + lastName
+  assert.equal(
+    resolvePlayerDisplayName({
+      profile: {
+        name: 'TG #123456',
+        firstName: 'Tigran',
+        lastName: 'Petrosyan',
+        username: 'tigran_p',
+        telegramId: 123456,
+        provider: 'telegram',
+      },
+      uid: 'tg_123456',
+    }),
+    'Tigran Petrosyan'
+  );
+
+  // Stale 'Игрок' overridden by firstName only
+  assert.equal(
+    resolvePlayerDisplayName({
+      profile: {
+        name: 'Игрок',
+        firstName: 'Suren',
+        telegramId: 555,
+        provider: 'telegram',
+      },
+      uid: 'tg_555',
+    }),
+    'Suren'
+  );
+
+  // Username used when no displayName/firstName/lastName
+  assert.equal(
+    resolvePlayerDisplayName({
+      profile: {
+        name: 'TG #777',
+        username: '@hayk_narde',
+        telegramId: 777,
+        provider: 'telegram',
+      },
+      uid: 'tg_777',
+    }),
+    '@hayk_narde'
+  );
+
+  // Live Telegram WebApp context overrides stale placeholder profile
+  assert.equal(
+    resolvePlayerDisplayName({
+      profile: {
+        name: 'TG #888',
+        telegramId: 888,
+        provider: 'telegram',
+      },
+      uid: 'tg_888',
+      liveTgUser: {
+        id: 888,
+        displayName: 'Davit Sargsyan',
+        firstName: 'Davit',
+        lastName: 'Sargsyan',
+      },
+    }),
+    'Davit Sargsyan'
+  );
+
+  // Fallback to TG #<id> ONLY when all name sources are completely empty
+  assert.equal(
+    resolvePlayerDisplayName({
+      profile: {
+        name: '',
+        telegramId: 999111,
+        provider: 'telegram',
+      },
+      uid: 'tg_999111',
+    }),
+    'TG #999111'
+  );
+});
+
+test('loadTelegramLocalProfile upgrades stale cached TG #id name when Telegram provides a real name', () => {
+  const store = new Map<string, string>();
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, val: string) => {
+        store.set(key, val);
+      },
+    },
+  };
+  try {
+    const tgUser = {
+      id: 444555,
+      displayName: 'Mariam Hakobyan',
+      firstName: 'Mariam',
+      lastName: 'Hakobyan',
+      username: 'mariam_h',
+    };
+    const seeded = buildTelegramProfileSeed(tgUser);
+    saveTelegramLocalProfile(tgUser.id, {
+      ...seeded,
+      name: 'TG #444555',
+    });
+
+    const loaded = loadTelegramLocalProfile(tgUser);
+    assert.equal(loaded.name, 'Mariam Hakobyan');
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
+});
+
 

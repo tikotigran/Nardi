@@ -507,6 +507,92 @@ export function resolveCurrentCanonicalActorId(
   });
 }
 
+export function isPlaceholderPlayerName(name?: string | null): boolean {
+  if (typeof name !== 'string') return true;
+  const trimmed = name.trim();
+  if (!trimmed) return true;
+  if (/^(игрок|player|гость|guest)$/i.test(trimmed)) return true;
+  if (/^tg\s*#\s*\d+$/i.test(trimmed)) return true;
+  if (/^id\s+[a-z0-9_-]{1,16}$/i.test(trimmed)) return true;
+  return false;
+}
+
+export function resolvePlayerDisplayName(params: {
+  profile?: Partial<PlayerProfile> | null;
+  uid?: string | null;
+  liveTgUser?: TelegramUserContext | null;
+  maxLength?: number;
+}): string {
+  const { profile, uid, liveTgUser, maxLength = 32 } = params;
+  const clamp = (value: string) => value.trim().slice(0, maxLength);
+
+  // 1. Explicit non-placeholder profile.name (e.g. displayName or user-edited name)
+  if (profile?.name && !isPlaceholderPlayerName(profile.name)) {
+    return clamp(profile.name);
+  }
+
+  // 2. profile firstName + lastName
+  const profileFullName = [profile?.firstName, profile?.lastName]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map((v) => v.trim())
+    .join(' ');
+  if (profileFullName) {
+    return clamp(profileFullName);
+  }
+
+  // 3. profile username
+  const profileUsername =
+    typeof profile?.username === 'string'
+      ? profile.username.trim().replace(/^@+/, '')
+      : '';
+  if (profileUsername) {
+    return clamp(`@${profileUsername}`);
+  }
+
+  // 4. Live Telegram WebApp context (caller ensures it matches the target player)
+  if (liveTgUser) {
+    const tgFullName = [liveTgUser.firstName, liveTgUser.lastName]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim())
+      .join(' ');
+    if (tgFullName) {
+      return clamp(tgFullName);
+    }
+    const tgUsername =
+      typeof liveTgUser.username === 'string'
+        ? liveTgUser.username.trim().replace(/^@+/, '')
+        : '';
+    if (tgUsername) {
+      return clamp(`@${tgUsername}`);
+    }
+    if (
+      liveTgUser.displayName &&
+      !isPlaceholderPlayerName(liveTgUser.displayName)
+    ) {
+      return clamp(liveTgUser.displayName);
+    }
+  }
+
+  // 5. Fallback to TG #<id> ONLY if all real name fields are completely missing
+  if (isTelegramActorId(uid)) {
+    return clamp(`TG #${uid!.slice(3)}`);
+  }
+  if (
+    profile?.telegramId !== undefined &&
+    profile?.telegramId !== null &&
+    String(profile.telegramId).trim()
+  ) {
+    return clamp(`TG #${String(profile.telegramId).trim()}`);
+  }
+  if (liveTgUser?.id) {
+    return clamp(`TG #${liveTgUser.id}`);
+  }
+  if (profile?.provider === 'telegram' && uid) {
+    return clamp(`ID ${uid.slice(0, 8)}`);
+  }
+  return 'Игрок';
+}
+
 export function buildTelegramProfileSeed(
   tgUser: TelegramUserContext | null,
   fallback?: PlayerProfile
@@ -514,9 +600,22 @@ export function buildTelegramProfileSeed(
   const base = fallback ?? createDefaultProfile();
   if (!tgUser) return base;
 
-  const resolvedName =
-    tgUser.displayName.slice(0, 24) ||
-    (base.name && base.name !== 'Игрок' ? base.name : `TG #${tgUser.id}`);
+  const resolvedName = resolvePlayerDisplayName({
+    profile: {
+      ...base,
+      name: isPlaceholderPlayerName(tgUser.displayName)
+        ? base.name
+        : tgUser.displayName,
+      firstName: tgUser.firstName ?? base.firstName ?? '',
+      lastName: tgUser.lastName ?? base.lastName ?? '',
+      username: tgUser.username ?? base.username ?? '',
+      telegramId: tgUser.id,
+      provider: 'telegram',
+    },
+    uid: getTelegramActorId(tgUser.id),
+    liveTgUser: tgUser,
+    maxLength: 24,
+  });
 
   const resolvedAvatar: PlayerAvatar = tgUser.photoUrl
     ? { type: 'custom', dataUrl: tgUser.photoUrl }
@@ -554,12 +653,19 @@ export function loadTelegramLocalProfile(
       return seeded;
     }
     const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
+    const parsedName =
+      typeof parsed.name === 'string' && parsed.name.trim()
+        ? parsed.name.trim().slice(0, 24)
+        : '';
+    const effectiveName =
+      parsedName &&
+      (!isPlaceholderPlayerName(parsedName) ||
+        isPlaceholderPlayerName(seeded.name))
+        ? parsedName
+        : seeded.name;
     return {
       ...seeded,
-      name:
-        typeof parsed.name === 'string' && parsed.name.trim()
-          ? parsed.name.trim().slice(0, 24)
-          : seeded.name,
+      name: effectiveName,
       country:
         typeof parsed.country === 'string'
           ? parsed.country.trim().slice(0, 24)

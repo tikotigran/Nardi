@@ -56,6 +56,12 @@ import {
   getShopCoinsBalance,
 } from '../game/skinShop';
 import { AvatarDisplay } from './AvatarDisplay';
+import {
+  getTelegramActorId,
+  getTelegramUserContext,
+  isPlaceholderPlayerName,
+  resolvePlayerDisplayName,
+} from '../services/telegramAuth';
 
 export interface LobbyDebugInfo {
   lastSyncMs: number | null;
@@ -442,7 +448,23 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     className="!w-7 !h-7 sm:!w-8 sm:!h-8"
                   />
                   <span className="max-w-[60px] sm:max-w-[140px] truncate text-xs sm:text-sm font-semibold">
-                    {profile.name}
+                    {resolvePlayerDisplayName({
+                      profile,
+                      uid: currentActorId,
+                      liveTgUser: (() => {
+                        const tg =
+                          typeof window !== 'undefined'
+                            ? getTelegramUserContext()
+                            : null;
+                        if (!tg) return null;
+                        const matches =
+                          getTelegramActorId(tg.id) === currentActorId ||
+                          profile.telegramId == null ||
+                          Number(profile.telegramId) === tg.id;
+                        return matches ? tg : null;
+                      })(),
+                      maxLength: 24,
+                    })}
                   </span>
                 </button>
                 <button
@@ -848,7 +870,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             </div>
           ) : (
             <div
-              className="grid grid-cols-1 md:grid-cols-2 gap-3 pb-1"
+              className="flex flex-col divide-y divide-white/[0.07] border-t border-white/[0.07] pb-1"
               data-testid="open-tables-list"
             >
               {visibleTables.map((table) => {
@@ -858,6 +880,26 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 const tableStake = normalizeStake(table.stake ?? 0);
                 const insufficientJoinBalance =
                   !isOwnTable && tableStake > wallet.balance;
+                const displayCreatorName =
+                  isOwnTable && isPlaceholderPlayerName(creator.name)
+                    ? resolvePlayerDisplayName({
+                        profile,
+                        uid: currentActorId,
+                        liveTgUser: (() => {
+                          const tg =
+                            typeof window !== 'undefined'
+                              ? getTelegramUserContext()
+                              : null;
+                          if (!tg) return null;
+                          const matches =
+                            getTelegramActorId(tg.id) === currentActorId ||
+                            profile.telegramId == null ||
+                            Number(profile.telegramId) === tg.id;
+                          return matches ? tg : null;
+                        })(),
+                        maxLength: 32,
+                      })
+                    : creator.name || 'Игрок';
 
                 return (
                   <article
@@ -865,141 +907,94 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                     data-testid="open-table-card"
                     data-table-mode={table.mode}
                     data-table-stake={tableStake}
-                    className="rounded-2xl border border-[var(--color-border)] bg-white/[0.03] p-4 flex flex-col justify-between gap-3.5 hover:border-[var(--color-border-strong)] hover:bg-emerald-950/35 transition-colors"
+                    className="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_auto_104px_168px] sm:items-center gap-x-3 gap-y-1.5 sm:gap-x-5 py-3.5 px-1 sm:px-2 hover:bg-emerald-950/25 transition-colors"
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <AvatarDisplay
-                          avatar={creator.avatar}
-                          name={creator.name}
-                          size="lg"
-                          activeRing
-                        />
-                        <div className="min-w-0">
-                          <h3 className="text-base font-bold text-[var(--color-text)] truncate">
-                            {creator.name}
-                          </h3>
-                          <div className="text-xs text-[var(--color-text-muted)] tabular-nums truncate mt-0.5">
-                            {t('lobbyRating', { rating: creator.rating })}
-                            {creator.country ? ` · ${creator.country}` : ''}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="text-right shrink-0 whitespace-nowrap">
-                        <div className="text-xs text-[var(--color-accent)] font-semibold">
-                          {hostSide === 'white'
-                            ? t('lobbyPlaysWhite')
-                            : t('lobbyPlaysBlack')}
-                        </div>
-                      </div>
+                    <div className="order-1 flex items-baseline gap-2 min-w-0">
+                      <h3 className="text-sm sm:text-[15px] font-semibold text-[var(--color-text)] truncate">
+                        {displayCreatorName}
+                      </h3>
+                      <span className="text-[11px] sm:text-xs text-[var(--color-text-dim)] tabular-nums shrink-0">
+                        {creator.rating}
+                      </span>
                     </div>
 
-                    {/* Stake & Pot Highlight Row (minimal hairline, single Banknote icon) */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[var(--color-border-subtle)] text-xs">
-                      <div
-                        className="inline-flex items-center gap-1.5 font-semibold"
-                        data-testid="table-stake-badge"
-                        title="Ставки в комнатах списываются только в зелёных купюрах (credits)"
-                      >
-                        <Banknote
-                          className={`w-4 h-4 shrink-0 ${
-                            tableStake > 0 ? 'text-emerald-400' : 'text-[var(--color-text-dim)]'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span
-                          className={
-                            tableStake > 0
-                              ? 'text-emerald-200 font-mono-tabular'
-                              : 'text-[var(--color-text-muted)]'
-                          }
-                        >
-                          {tableStake > 0
-                            ? t('lobbyStakeValue', { stake: formatCreditsAmount(tableStake) })
-                            : t('lobbyFreeTable')}
-                        </span>
-                      </div>
-                      {tableStake > 0 ? (
-                        <div className="inline-flex items-center gap-1 text-[11px] text-[var(--color-accent)] font-mono-tabular">
-                          <span>{t('lobbyPotTimer', { pot: formatCreditsAmount(tableStake * 2) })}</span>
-                        </div>
-                      ) : (
-                        <div className="text-[11px] text-[var(--color-text-dim)]">
-                          {t('lobbyNoCoinDeduction')}
-                        </div>
-                      )}
+                    <div className="order-3 sm:order-2 flex items-center gap-1.5 text-xs text-[var(--color-text-muted)] min-w-0 truncate sm:whitespace-nowrap sm:justify-end">
+                      <span className="truncate">
+                        {table.mode === 'short'
+                          ? t('backgammonShort')
+                          : t('backgammonLong')}
+                      </span>
+                      <span aria-hidden="true" className="text-[var(--color-text-dim)] shrink-0">
+                        ·
+                      </span>
+                      <span className="tabular-nums shrink-0">
+                        {getFormatLabel(table.targetScore)}
+                      </span>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[var(--color-border-subtle)]">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-secondary)]">
-                        <span className="font-semibold text-[var(--color-text)]">
-                          {table.mode === 'short'
-                            ? t('backgammonShort')
-                            : t('backgammonLong')}
-                        </span>
-                        <span aria-hidden="true" className="text-[var(--color-text-dim)]">
-                          ·
-                        </span>
-                        <span className="tabular-nums">
-                          {getFormatLabel(table.targetScore)}
-                        </span>
-                        {table.targetScore > 1 && (
-                          <>
-                            <span aria-hidden="true" className="text-[var(--color-text-dim)]">
-                              ·
-                            </span>
-                            <span className="text-[var(--color-text-muted)]">
-                              {table.scoringMode === 'wins'
-                                ? t('lobbyScoringWins')
-                                : t('lobbyScoringPoints')}
-                            </span>
-                          </>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={
-                          busy ||
-                          isBanned ||
-                          isOwnTable ||
-                          (insufficientJoinBalance && !onOpenBalanceModal)
-                        }
-                        onClick={() => {
-                          if (insufficientJoinBalance && onOpenBalanceModal) {
-                            onOpenBalanceModal(tableStake);
-                            return;
-                          }
-                          void onJoinTable(table.roomCode);
-                        }}
-                        data-testid="join-table-btn"
-                        className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed ${
-                          insufficientJoinBalance && onOpenBalanceModal
-                            ? 'border border-amber-400/50 bg-amber-950/50 text-amber-100 hover:bg-amber-900/60'
-                            : 'gold-cta-btn disabled:opacity-45 disabled:shadow-none'
+                    <div
+                      className="order-2 sm:order-3 inline-flex items-center justify-end gap-1.5 text-xs sm:text-sm font-semibold shrink-0"
+                      data-testid="table-stake-badge"
+                      title="Ставки в комнатах списываются только в зелёных купюрах (credits)"
+                    >
+                      <Banknote
+                        className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${
+                          tableStake > 0
+                            ? 'text-emerald-400'
+                            : 'text-[var(--color-text-dim)]'
                         }`}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className={
+                          tableStake > 0
+                            ? 'text-emerald-200 font-mono-tabular'
+                            : 'text-[var(--color-text-muted)]'
+                        }
                       >
-                        {insufficientJoinBalance && onOpenBalanceModal ? (
-                          <LifeBuoy className="w-3.5 h-3.5 text-amber-300" />
-                        ) : tableStake > 0 ? (
-                          <Banknote className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <Globe className="w-3.5 h-3.5" />
-                        )}
-                        <span>
-                          {isOwnTable
-                            ? t('lobbyYourTable')
-                            : insufficientJoinBalance
-                            ? onOpenBalanceModal
-                              ? `Пополнить (${formatCreditsAmount(tableStake)})`
-                              : t('lobbyNeedCoins', { stake: formatCreditsAmount(tableStake) })
-                            : tableStake > 0
-                            ? t('lobbyJoinFor', { stake: formatCreditsAmount(tableStake) })
-                            : t('lobbyJoinTable')}
-                        </span>
-                      </button>
+                        {tableStake > 0
+                          ? formatCreditsAmount(tableStake)
+                          : t('lobbyFreeTable')}
+                      </span>
                     </div>
+
+                    <button
+                      type="button"
+                      disabled={
+                        busy ||
+                        isBanned ||
+                        isOwnTable ||
+                        (insufficientJoinBalance && !onOpenBalanceModal)
+                      }
+                      onClick={() => {
+                        if (insufficientJoinBalance && onOpenBalanceModal) {
+                          onOpenBalanceModal(tableStake);
+                          return;
+                        }
+                        void onJoinTable(table.roomCode);
+                      }}
+                      data-testid="join-table-btn"
+                      className={`order-4 justify-self-end sm:w-full inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-full text-xs sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed ${
+                        insufficientJoinBalance && onOpenBalanceModal
+                          ? 'border border-amber-400/50 bg-amber-950/50 text-amber-100 hover:bg-amber-900/60'
+                          : 'gold-cta-btn disabled:opacity-45 disabled:shadow-none'
+                      }`}
+                    >
+                      {insufficientJoinBalance && onOpenBalanceModal ? (
+                        <LifeBuoy className="w-3.5 h-3.5 text-amber-300" />
+                      ) : null}
+                      <span>
+                        {isOwnTable
+                          ? t('lobbyYourTable')
+                          : insufficientJoinBalance
+                          ? onOpenBalanceModal
+                            ? `Пополнить (${formatCreditsAmount(tableStake)})`
+                            : t('lobbyNeedCoins', { stake: formatCreditsAmount(tableStake) })
+                          : tableStake > 0
+                          ? t('lobbyJoinFor', { stake: formatCreditsAmount(tableStake) })
+                          : t('lobbyJoinTable')}
+                      </span>
+                    </button>
                   </article>
                 );
               })}

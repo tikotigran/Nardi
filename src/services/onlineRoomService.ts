@@ -61,8 +61,11 @@ import {
   validateTableStake,
 } from './walletLogic';
 import {
+  getTelegramActorId,
+  getTelegramUserContext,
   isTelegramActorId,
   resolveCurrentCanonicalActorId,
+  resolvePlayerDisplayName,
 } from './telegramAuth';
 import {
   normalizeSeriesNumber,
@@ -416,18 +419,18 @@ export function buildSanitizedPlayer(
   side: Player,
   uid: string
 ): MatchPlayer {
-  const isTelegramPlayer =
-    isTelegramActorId(uid) || profile.provider === 'telegram';
-  const cleanName = isTelegramPlayer
-    ? (isTelegramActorId(uid)
-        ? `TG #${uid.slice(3)}`
-        : profile.telegramId !== undefined &&
-          profile.telegramId !== null &&
-          String(profile.telegramId).trim()
-        ? `TG #${String(profile.telegramId).trim()}`
-        : `ID ${uid.slice(0, 8)}`
-      ).slice(0, 32)
-    : (profile.name || 'Игрок').trim().slice(0, 32) || 'Игрок';
+  const liveTg = typeof window !== 'undefined' ? getTelegramUserContext() : null;
+  const liveTgMatchesPlayer = Boolean(
+    liveTg &&
+      (!isTelegramActorId(uid) || getTelegramActorId(liveTg.id) === uid) &&
+      (profile.telegramId == null || Number(profile.telegramId) === liveTg.id)
+  );
+  const cleanName = resolvePlayerDisplayName({
+    profile,
+    uid,
+    liveTgUser: liveTgMatchesPlayer ? liveTg : null,
+    maxLength: 32,
+  });
   const entry: MatchPlayer = {
     id: uid,
     side,

@@ -45,8 +45,10 @@ import {
   buildTelegramProfileSeed,
   detectTelegramEnvironment,
   getTelegramActorId,
+  isPlaceholderPlayerName,
   isTelegramActorId,
   isTelegramMiniApp,
+  resolvePlayerDisplayName,
 } from './telegramAuth';
 import { REAL_INITIAL_WALLET_BALANCE } from './walletLogic';
 
@@ -207,10 +209,17 @@ export function buildDefaultProfileFromTelegramUser(
 ): PlayerProfile {
   const seeded = buildTelegramProfileSeed(tgUser, fallback);
   const stableId = tgUser ? getTelegramActorId(tgUser.id) : user.uid;
-  const fallbackName =
-    seeded.name && seeded.name !== 'Игрок'
-      ? seeded.name
-      : user.displayName?.trim().slice(0, 24) || 'Игрок';
+  const fallbackName = resolvePlayerDisplayName({
+    profile: {
+      ...seeded,
+      name: !isPlaceholderPlayerName(seeded.name)
+        ? seeded.name
+        : user.displayName?.trim() || seeded.name,
+    },
+    uid: stableId,
+    liveTgUser: tgUser,
+    maxLength: 24,
+  });
   const photoUrl = user.photoURL?.trim() ?? '';
   const resolvedAvatar: PlayerAvatar =
     seeded.avatar.type === 'custom'
@@ -501,6 +510,25 @@ export async function linkTelegramCloudSession(params: {
     if (!existingEmail) {
       updatePayload.email = '';
     }
+    const existingRawName =
+      typeof rawExisting.name === 'string' ? rawExisting.name.trim() : '';
+    const upgradedName = isPlaceholderPlayerName(existingRawName)
+      ? resolvePlayerDisplayName({
+          profile: {
+            firstName: cleanFirstName,
+            lastName: cleanLastName,
+            username: cleanUsername,
+            telegramId: cleanTelegramId,
+            provider: 'telegram',
+          },
+          uid: profileId,
+          liveTgUser: tgUser,
+          maxLength: 24,
+        })
+      : '';
+    if (upgradedName && !isPlaceholderPlayerName(upgradedName)) {
+      updatePayload.name = upgradedName;
+    }
     if (!rawExisting.uid) {
       updatePayload.uid = profileId;
     }
@@ -528,10 +556,15 @@ export async function linkTelegramCloudSession(params: {
       profileId,
       rawExisting as unknown as FirestoreUserDoc
     );
+    const resolvedFinalName =
+      upgradedName && !isPlaceholderPlayerName(upgradedName)
+        ? upgradedName
+        : mapped.name;
     const nowMs = Date.now();
     return {
       ...mapped,
       id: profileId,
+      name: resolvedFinalName,
       email: existingEmail ? mapped.email : '',
       telegramId: cleanTelegramId,
       firstName: cleanFirstName,
