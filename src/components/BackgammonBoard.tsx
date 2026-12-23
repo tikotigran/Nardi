@@ -1003,6 +1003,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     resolvedTheme.frameWidthPx,
     resolvedTheme.showPointNumbers,
     resolvedTheme.boardMaxHeightPercent,
+    resolvedTheme.borneOffTrayHeight,
     previewMode,
     layoutMode,
   ]);
@@ -1588,6 +1589,9 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   const renderCombinedMobileBearOffStrip = () => {
     const canBearWhite = Boolean(bearOffOption && currentPlayer === 'white');
     const canBearBlack = Boolean(bearOffOption && currentPlayer === 'black');
+    const opponentSide: Player = viewerSide === 'white' ? 'black' : 'white';
+    const leftSide: Player = opponentSide;
+    const rightSide: Player = viewerSide;
     const displayedCount = canBearWhite
       ? borneOff.white
       : canBearBlack
@@ -1600,7 +1604,15 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         ? 'flex'
         : 'flex md:hidden';
 
-    const renderRibs = (side: Player, count: number) => {
+    const trayHeight = Math.max(
+      24,
+      Math.min(72, Math.round(resolvedTheme.borneOffTrayHeight ?? 40))
+    );
+    const slotHeight = Math.max(16, trayHeight - 10);
+    const ribHeight = Math.max(12, slotHeight - 4);
+    const ribWidth = Math.max(4, Math.min(8.5, Math.round(ribHeight * 0.28 * 10) / 10));
+
+    const renderRibs = (side: Player, count: number, align: 'left' | 'right') => {
       const isWhite = side === 'white';
       const outer = isWhite
         ? resolvedTheme.whiteCheckerColor
@@ -1611,15 +1623,19 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
       return (
         <div
+          style={{ height: `${ribHeight}px` }}
           className={`flex items-center ${
-            isWhite ? 'justify-start' : 'justify-end'
-          } gap-[1px] h-[16px] w-full overflow-hidden`}
+            align === 'left' ? 'justify-start' : 'justify-end'
+          } gap-[1px] w-full overflow-hidden`}
           aria-hidden="true"
         >
           {Array.from({ length: count }).map((_, i) => (
             <span
               key={i}
               style={{
+                width: `${ribWidth}px`,
+                maxWidth: `${ribWidth}px`,
+                height: `${Math.max(10, ribHeight - 1)}px`,
                 background: isWhite
                   ? `linear-gradient(180deg, ${adjustHexColor(outer, 14)} 0%, ${inner} 50%, ${adjustHexColor(outer, -32)} 100%)`
                   : `linear-gradient(180deg, ${adjustHexColor(outer, 28)} 0%, ${inner} 48%, ${adjustHexColor(outer, -16)} 100%)`,
@@ -1628,17 +1644,17 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   ? 'inset 0 1px 0 rgba(255,255,255,0.65), 1px 0 1px rgba(0,0,0,0.35)'
                   : 'inset 0 1px 0 rgba(255,255,255,0.18), -1px 0 1px rgba(0,0,0,0.55)',
               }}
-              className="w-[6.5px] max-w-[6.5px] min-w-[4px] flex-1 h-[15px] rounded-[2px] border shrink"
+              className="min-w-[3.5px] flex-1 rounded-[2px] border shrink"
             />
           ))}
         </div>
       );
     };
 
-    const renderSlot = (side: Player, canBear: boolean) => {
+    const renderSlot = (side: Player, canBear: boolean, align: 'left' | 'right') => {
       const count = borneOff[side];
       const ariaPrefix = side === 'white' ? t('white') : t('black');
-      const alignClass = side === 'white' ? 'justify-start' : 'justify-end';
+      const alignClass = align === 'left' ? 'justify-start' : 'justify-end';
 
       return (
         <button
@@ -1646,12 +1662,15 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           disabled={!canBear}
           onClick={() => canBear && bearOffOption && onExecuteOption(bearOffOption)}
           data-testid={`bearoff-mobile-${side}`}
+          data-tray-slot={align}
+          data-tray-owner={side === viewerSide ? 'player' : 'opponent'}
           data-tray-position="bottom"
           aria-label={`${ariaPrefix}: ${count}/15${
             canBear && bearOffOption ? ` (+${bearOffOption.totalDieValue})` : ''
           }`}
-          style={
-            canBear
+          style={{
+            height: `${slotHeight}px`,
+            ...(canBear
               ? {
                   borderColor: hexToRgba(
                     effectiveCheckerGlowColor,
@@ -1668,13 +1687,13 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   backgroundColor: 'rgba(0, 0, 0, 0.34)',
                   boxShadow:
                     'inset 0 1px 3px rgba(0,0,0,0.58), inset 0 -1px 0 rgba(255,255,255,0.05)',
-                }
-          }
-          className={`flex-1 min-w-0 h-[18px] px-[2px] rounded-[3px] border flex items-center ${alignClass} transition-all ${
+                }),
+          }}
+          className={`flex-1 min-w-0 px-[3px] rounded-[4px] border flex items-center ${alignClass} transition-all ${
             canBear ? 'cursor-pointer hover:brightness-110' : 'cursor-default'
           }`}
         >
-          {renderRibs(side, count)}
+          {renderRibs(side, count, align)}
         </button>
       );
     };
@@ -1687,7 +1706,9 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     return (
       <div
         data-testid="bearoff-mobile-strip"
+        data-tray-height={trayHeight}
         style={{
+          height: `${trayHeight}px`,
           background: `linear-gradient(180deg, ${stripTopColor} 0%, ${stripBaseColor} 52%, ${stripBottomColor} 100%)`,
           borderColor: stripBorderColor,
           boxShadow:
@@ -1695,19 +1716,19 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           borderBottomLeftRadius: `${Math.max(4, Math.min(10, resolvedTheme.boardBorderRadiusPx))}px`,
           borderBottomRightRadius: `${Math.max(4, Math.min(10, resolvedTheme.boardBorderRadiusPx))}px`,
         }}
-        className={`${visibilityClass} w-full h-[26px] px-1.5 border items-center justify-between gap-2 shrink-0`}
+        className={`${visibilityClass} w-full px-1.5 border items-center justify-between gap-2 shrink-0`}
       >
-        {renderSlot('white', canBearWhite)}
+        {renderSlot(leftSide, leftSide === 'white' ? canBearWhite : canBearBlack, 'left')}
 
         <span
-          className={`text-[10.5px] font-medium tracking-[0.01em] whitespace-nowrap shrink-0 leading-none ${
-            canBearWhite || canBearBlack ? 'text-[#f6e2b3] font-semibold' : 'text-white/80'
+          className={`text-[11px] font-medium tracking-[0.01em] whitespace-nowrap shrink-0 leading-none ${
+            canBearWhite || canBearBlack ? 'text-[#f6e2b3] font-semibold' : 'text-white/85'
           }`}
         >
           {t('boardBorneOffLabel', { count: displayedCount })}
         </span>
 
-        {renderSlot('black', canBearBlack)}
+        {renderSlot(rightSide, rightSide === 'white' ? canBearWhite : canBearBlack, 'right')}
       </div>
     );
   };

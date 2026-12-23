@@ -35,6 +35,7 @@ export const BOARD_THEME_BOUNDS = {
   barWidthPx: { min: 5, max: 64, defaultVal: 40 },
   boardBorderRadiusPx: { min: 0, max: 28, defaultVal: 16 },
   boardMaxHeightPercent: { min: 35, max: 100, defaultVal: 55 },
+  borneOffTrayHeight: { min: 24, max: 72, defaultVal: 40 },
   diceSizePercent: { min: 60, max: 160, defaultVal: 100 },
   checkerAnimationDurationMs: { min: 100, max: 1000, defaultVal: 280 },
   diceAnimationDurationMs: { min: 400, max: 2500, defaultVal: 750 },
@@ -61,6 +62,7 @@ export const DEFAULT_BOARD_THEME: BoardThemeConfig = {
   barWidthPx: 40,
   boardBorderRadiusPx: 16,
   boardMaxHeightPercent: 55,
+  borneOffTrayHeight: 40,
   showPointNumbers: false,
   showMoveBadges: false,
   frameColor: '#311c0f',
@@ -344,6 +346,12 @@ export function sanitizeBoardThemeConfig(
       b.boardMaxHeightPercent.max,
       DEFAULT_BOARD_THEME.boardMaxHeightPercent
     ),
+    borneOffTrayHeight: clampInt(
+      src.borneOffTrayHeight,
+      b.borneOffTrayHeight.min,
+      b.borneOffTrayHeight.max,
+      b.borneOffTrayHeight.defaultVal
+    ),
     showPointNumbers:
       typeof src.showPointNumbers === 'boolean'
         ? src.showPointNumbers
@@ -467,6 +475,8 @@ export function areBoardThemesEqual(
     a.barWidthPx === b.barWidthPx &&
     a.boardBorderRadiusPx === b.boardBorderRadiusPx &&
     a.boardMaxHeightPercent === b.boardMaxHeightPercent &&
+    (a.borneOffTrayHeight ?? BOARD_THEME_BOUNDS.borneOffTrayHeight.defaultVal) ===
+      (b.borneOffTrayHeight ?? BOARD_THEME_BOUNDS.borneOffTrayHeight.defaultVal) &&
     a.showPointNumbers === b.showPointNumbers &&
     Boolean(a.showMoveBadges) === Boolean(b.showMoveBadges) &&
     a.frameColor === b.frameColor &&
@@ -516,6 +526,8 @@ export function serializeBoardThemeForFirestore(
     barWidthPx: s.barWidthPx,
     boardBorderRadiusPx: s.boardBorderRadiusPx,
     boardMaxHeightPercent: s.boardMaxHeightPercent,
+    borneOffTrayHeight:
+      s.borneOffTrayHeight ?? BOARD_THEME_BOUNDS.borneOffTrayHeight.defaultVal,
     showPointNumbers: s.showPointNumbers,
     showMoveBadges: Boolean(s.showMoveBadges),
     frameColor: s.frameColor,
@@ -568,6 +580,8 @@ export function serializeBoardThemeProfilePatchForFirestore(
     barWidthPx: s.barWidthPx,
     boardBorderRadiusPx: s.boardBorderRadiusPx,
     boardMaxHeightPercent: s.boardMaxHeightPercent,
+    borneOffTrayHeight:
+      s.borneOffTrayHeight ?? BOARD_THEME_BOUNDS.borneOffTrayHeight.defaultVal,
     showPointNumbers: s.showPointNumbers,
     showMoveBadges: Boolean(s.showMoveBadges),
     frameColor: s.frameColor,
@@ -890,7 +904,7 @@ export const BOARD_MOBILE_VIEWPORT = {
   topBarHeightPx: 116, // enlarged 80px circular avatars + center score/mode/pot
   actionBarHeightPx: 36, // thin quick action bar (mute, auto-roll, undo, white flag)
   bottomBarHeightPx: 28, // mobile subtle tap-to-roll hint
-  bearOffTraysTotalPx: 28, // single thin board-matched bear-off strip + 2px gap
+  bearOffTraysTotalPx: 42, // default borneOffTrayHeight (40px) + 2px gap
   verticalGapsTotalPx: 16, // flex vertical gaps between sections
   frameBorderTotalPx: 2, // border (1px left/right & top/bottom)
   fieldBorderTotalPx: 4, // border-2 (2px left/right)
@@ -940,7 +954,9 @@ export interface BoardLayoutMetrics {
  * never drifts between 100vh, 100dvh, and Telegram WebApp viewportHeight.
  */
 export function computeBoardLayoutMetrics(
-  theme: Pick<BoardThemeConfig, 'boardMaxHeightPercent' | 'frameWidthPx' | 'showPointNumbers'>,
+  theme: Pick<BoardThemeConfig, 'boardMaxHeightPercent' | 'frameWidthPx' | 'showPointNumbers'> & {
+    borneOffTrayHeight?: number;
+  },
   device: BoardThemeDevice = 'mobile'
 ): BoardLayoutMetrics {
   const b = BOARD_THEME_BOUNDS;
@@ -955,6 +971,12 @@ export function computeBoardLayoutMetrics(
     b.frameWidthPx.min,
     b.frameWidthPx.max,
     b.frameWidthPx.defaultVal
+  );
+  const borneOffTrayHeightPx = clampInt(
+    theme.borneOffTrayHeight,
+    b.borneOffTrayHeight.min,
+    b.borneOffTrayHeight.max,
+    b.borneOffTrayHeight.defaultVal
   );
   const showPointNumbers = Boolean(theme.showPointNumbers);
   const isMaxHeightMode = pct >= 98;
@@ -975,10 +997,19 @@ export function computeBoardLayoutMetrics(
     BOARD_MOBILE_VIEWPORT.frameBorderTotalPx +
     numberRailsOverheadPx;
 
+  const chromeOverheadPx =
+    BOARD_MOBILE_VIEWPORT.outerPaddingTopPx +
+    BOARD_MOBILE_VIEWPORT.outerPaddingBottomPx +
+    BOARD_MOBILE_VIEWPORT.topBarHeightPx +
+    BOARD_MOBILE_VIEWPORT.actionBarHeightPx +
+    BOARD_MOBILE_VIEWPORT.bottomBarHeightPx +
+    (borneOffTrayHeightPx + 2) +
+    BOARD_MOBILE_VIEWPORT.verticalGapsTotalPx;
+
   const availableFieldHeightPx = Math.max(
     260,
     BOARD_MOBILE_VIEWPORT.heightPx -
-      BOARD_MOBILE_CHROME_OVERHEAD_PX -
+      chromeOverheadPx -
       frameOverheadPx
   );
 

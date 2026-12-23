@@ -541,3 +541,37 @@ test('mobile board height/aspect formula is unified 1-to-1 between Admin preview
   }
 });
 
+test('borneOffTrayHeight is clamped (24..72, default 40), serialized, and integrated into mobile board height formula', () => {
+  assert.equal(sanitizeBoardThemeConfig({}).borneOffTrayHeight, 40);
+  assert.equal(sanitizeBoardThemeConfig({ borneOffTrayHeight: 10 }).borneOffTrayHeight, 24);
+  assert.equal(sanitizeBoardThemeConfig({ borneOffTrayHeight: 120 }).borneOffTrayHeight, 72);
+  assert.equal(sanitizeBoardThemeConfig({ borneOffTrayHeight: 48 }).borneOffTrayHeight, 48);
+
+  const a = sanitizeBoardThemeConfig({ ...DEFAULT_BOARD_THEME, borneOffTrayHeight: 40 });
+  const b = sanitizeBoardThemeConfig({ ...DEFAULT_BOARD_THEME, borneOffTrayHeight: 52 });
+  assert.equal(areBoardThemesEqual(a, b), false);
+
+  const m40 = computeBoardLayoutMetrics(
+    { boardMaxHeightPercent: 100, frameWidthPx: 8, showPointNumbers: false, borneOffTrayHeight: 40 },
+    'mobile'
+  );
+  const m60 = computeBoardLayoutMetrics(
+    { boardMaxHeightPercent: 100, frameWidthPx: 8, showPointNumbers: false, borneOffTrayHeight: 60 },
+    'mobile'
+  );
+  assert.equal(m40.availableFieldHeightPx - m60.availableFieldHeightPx, 20);
+  assert.equal(m40.fieldHeightPx - m60.fieldHeightPx, 20);
+
+  const serialized = serializeBoardThemeProfilesForFirestore(
+    {
+      desktop: { ...DEFAULT_BOARD_THEME, borneOffTrayHeight: 40 },
+      mobile: { ...DEFAULT_MOBILE_BOARD_THEME, borneOffTrayHeight: 54 },
+    },
+    'admin_test'
+  );
+  const hydrated = extractBoardThemeProfiles(serialized);
+  assert.equal(hydrated.desktop.borneOffTrayHeight, 40);
+  assert.equal(hydrated.mobile.borneOffTrayHeight, 54);
+});
+
+

@@ -205,6 +205,12 @@ const GEOMETRY_SLIDERS: SliderDef[] = [
     unit: '%',
     hint: 'Больше значение — выше игровая доска; при 98–100% занимает максимум экрана',
   },
+  {
+    key: 'borneOffTrayHeight',
+    label: 'Толщина полосы снятых фишек',
+    unit: 'px',
+    hint: 'Высота нижней полосы снятых фишек (24–72 px); учитывается в единой формуле высоты доски',
+  },
 ];
 
 const COLOR_PICKERS: { key: ColorThemeKey; label: string }[] = [
@@ -1405,7 +1411,7 @@ export const BoardDesignCustomizer = forwardRef<
 
             {GEOMETRY_SLIDERS.map((slider) => {
               const bounds = BOARD_THEME_BOUNDS[slider.key];
-              const value = draftTheme[slider.key];
+              const value = draftTheme[slider.key] ?? bounds.defaultVal;
               const isGrooveDisabled =
                 slider.key === 'railGrooveHeightPx' && !draftTheme.showRailGroove;
               return (
@@ -1420,10 +1426,34 @@ export const BoardDesignCustomizer = forwardRef<
                     >
                       {slider.label}
                     </label>
-                    <span className="font-mono-tabular font-bold text-[var(--color-accent)] shrink-0">
-                      {value}
-                      {slider.unit}
-                    </span>
+                    {slider.key === 'borneOffTrayHeight' ? (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <input
+                          type="number"
+                          min={bounds.min}
+                          max={bounds.max}
+                          step={1}
+                          value={value}
+                          onChange={(e) => {
+                            const next = Number(e.target.value);
+                            if (Number.isFinite(next)) {
+                              updateNumberField(slider.key, next);
+                            }
+                          }}
+                          aria-label={slider.label}
+                          data-testid={`design-input-${slider.key}`}
+                          className="w-14 px-1.5 py-0.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] text-right font-mono-tabular text-xs font-bold text-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+                        />
+                        <span className="font-mono-tabular text-[11px] text-[var(--color-text-muted)]">
+                          {slider.unit}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="font-mono-tabular font-bold text-[var(--color-accent)] shrink-0">
+                        {value}
+                        {slider.unit}
+                      </span>
+                    )}
                   </div>
                   <input
                     id={`slider-${slider.key}`}
@@ -2048,7 +2078,7 @@ export const BoardDesignCustomizer = forwardRef<
                     <span>Mobile 390×844 / Telegram Mini App</span>
                   </span>
                   <span className="font-mono-tabular text-[var(--color-accent)]">
-                    Бар {draftTheme.barWidthPx}px · H {draftTheme.boardMaxHeightPercent}%
+                    Бар {draftTheme.barWidthPx}px · Лоток {draftTheme.borneOffTrayHeight ?? 40}px · H {draftTheme.boardMaxHeightPercent}%
                   </span>
                 </div>
 
