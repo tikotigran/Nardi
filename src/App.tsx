@@ -315,8 +315,6 @@ export default function App() {
     readLocalBoardThemeProfiles()
   );
   const [activeBoardDevice, setActiveBoardDevice] = useState<'desktop' | 'mobile'>(() => {
-    const isTg = isTelegramMiniApp();
-    if (isTg) return 'mobile';
     return typeof window !== 'undefined' && window.innerWidth < 768
       ? 'mobile'
       : 'desktop';
@@ -326,7 +324,7 @@ export default function App() {
     if (typeof window === 'undefined') return;
     const handleResize = () => {
       const next: 'desktop' | 'mobile' =
-        isTelegramMiniApp() || window.innerWidth < 768 ? 'mobile' : 'desktop';
+        window.innerWidth < 768 ? 'mobile' : 'desktop';
       setActiveBoardDevice((prev) => (prev === next ? prev : next));
     };
     window.addEventListener('resize', handleResize);

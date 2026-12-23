@@ -887,10 +887,10 @@ export const BOARD_MOBILE_VIEWPORT = {
   outerPaddingXPx: 4, // matches <main className="px-1">
   outerPaddingTopPx: 4, // matches <main className="py-1">
   outerPaddingBottomPx: 16, // matches <main className="py-1"> + shell pb-3 (12px)
-  topBarHeightPx: 108, // minimalist borderless avatars + center score/mode/pot
-  actionBarHeightPx: 34, // thin quick action bar (mute, auto-roll, undo, surrender)
+  topBarHeightPx: 116, // enlarged 80px circular avatars + center score/mode/pot
+  actionBarHeightPx: 36, // thin quick action bar (mute, auto-roll, undo, white flag)
   bottomBarHeightPx: 28, // mobile subtle tap-to-roll hint
-  bearOffTraysTotalPx: 28, // single thin horizontal wood bear-off strip + 2px gap
+  bearOffTraysTotalPx: 28, // single thin board-matched bear-off strip + 2px gap
   verticalGapsTotalPx: 16, // flex vertical gaps between sections
   frameBorderTotalPx: 2, // border (1px left/right & top/bottom)
   fieldBorderTotalPx: 4, // border-2 (2px left/right)

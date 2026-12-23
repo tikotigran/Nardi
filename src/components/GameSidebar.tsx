@@ -403,17 +403,17 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     const arcFraction = isClockActive
       ? Math.max(0, Math.min(1, rawRingSec / totalForArc))
       : 1;
-    const ringRadius = 37;
+    const ringRadius = 36.5;
     const ringCircumference = 2 * Math.PI * ringRadius;
     const ringDashOffset = -ringCircumference * (1 - arcFraction);
     const ringStrokeColor = !isClockActive
-      ? 'rgba(255, 255, 255, 0.22)'
+      ? 'rgba(255, 255, 255, 0.28)'
       : isLowClock
       ? '#f87171'
-      : '#ebd08a';
+      : '#f2d37f';
     const trackStrokeColor = isClockActive
-      ? 'rgba(235, 208, 138, 0.22)'
-      : 'rgba(255, 255, 255, 0.08)';
+      ? 'rgba(242, 211, 127, 0.22)'
+      : 'rgba(255, 255, 255, 0.12)';
     const { main: nameMain, sub: nameSub } = splitPlayerDisplayName(player.name);
     const checkerDotStyle: React.CSSProperties =
       side === 'white'
@@ -457,7 +457,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               r={ringRadius}
               fill="none"
               stroke={trackStrokeColor}
-              strokeWidth="2.5"
+              strokeWidth="3.8"
             />
             <circle
               cx="40"
@@ -465,22 +465,22 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               r={ringRadius}
               fill="none"
               stroke={ringStrokeColor}
-              strokeWidth="2.5"
+              strokeWidth="3.8"
               strokeLinecap="round"
               strokeDasharray={ringCircumference}
               strokeDashoffset={ringDashOffset}
               style={
                 isClockActive && !isLowClock
-                  ? { filter: 'drop-shadow(0 0 4px rgba(235,208,138,0.55))' }
+                  ? { filter: 'drop-shadow(0 0 5px rgba(242,211,127,0.65))' }
                   : isClockActive && isLowClock
-                  ? { filter: 'drop-shadow(0 0 4px rgba(248,113,113,0.6))' }
+                  ? { filter: 'drop-shadow(0 0 5px rgba(248,113,113,0.7))' }
                   : undefined
               }
             />
           </svg>
 
           <div
-            className={`relative w-[68px] h-[68px] rounded-full overflow-hidden bg-[#0a1310] transition-all ${
+            className={`relative w-[66px] h-[66px] rounded-full overflow-hidden bg-[#0a1310] transition-all ${
               isTurn
                 ? 'brightness-[1.08] contrast-[1.03]'
                 : 'brightness-[0.82] opacity-90'
@@ -748,7 +748,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
           {renderMobilePlayerCard(mobileRightSide)}
         </div>
 
-        {/* Row 2: Thin Action Row (Mute + Auto-roll left, Undo + White Flag Surrender right) */}
+        {/* Row 2: Thin Action Row (Mute + Auto-roll left, Undo + White Flag icon right) */}
         <div className="flex items-center justify-between gap-2 px-3.5">
           <div className="flex items-center gap-2.5">
             <button
@@ -756,12 +756,12 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               onClick={onToggleMute}
               aria-label={muted ? t('sideMuteOn') : t('sideMuteOff')}
               title={muted ? t('sideMuteOn') : t('sideMuteOff')}
-              className="w-9 h-[34px] rounded-lg border border-white/[0.11] bg-[#14231f]/75 hover:bg-[#1b2e29] flex items-center justify-center transition-colors cursor-pointer"
+              className="w-10 h-[36px] rounded-lg border border-white/[0.12] bg-[#14231f]/75 hover:bg-[#1b2e29] flex items-center justify-center transition-colors cursor-pointer"
             >
               {muted ? (
-                <VolumeX className="w-[16px] h-[16px] text-white/55" />
+                <VolumeX className="w-[17px] h-[17px] text-white/55" />
               ) : (
-                <Volume2 className="w-[16px] h-[16px] text-[#e7c374]" />
+                <Volume2 className="w-[17px] h-[17px] text-[#e7c374]" />
               )}
             </button>
 
@@ -773,13 +773,13 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               aria-label={t('sideAutoRoll')}
               title={t('sideAutoRoll')}
               data-testid="mobile-autoroll-toggle"
-              className={`w-9 h-[34px] rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+              className={`w-10 h-[36px] rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
                 autoRoll
                   ? 'border-[#dfc078]/70 bg-[#282416]/85 text-[#f1d58c]'
-                  : 'border-white/[0.11] bg-[#14231f]/75 hover:bg-[#1b2e29] text-white/70'
+                  : 'border-white/[0.12] bg-[#14231f]/75 hover:bg-[#1b2e29] text-white/70'
               }`}
             >
-              <Dices className="w-[16px] h-[16px]" />
+              <Dices className="w-[17px] h-[17px]" />
             </button>
           </div>
 
@@ -790,7 +790,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                 onClick={onCancelWaiting}
                 disabled={waitingBusy || !onCancelWaiting}
                 data-testid="mobile-cancel-waiting-table-btn"
-                className="inline-flex items-center gap-1.5 h-[34px] px-3 rounded-lg border border-[#6b342e]/85 bg-[#2a1513]/85 disabled:opacity-50 text-[#fca5a5] text-[12px] font-semibold whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-[36px] px-3 rounded-lg border border-[#6b342e]/85 bg-[#2a1513]/85 disabled:opacity-50 text-[#fca5a5] text-[12px] font-semibold whitespace-nowrap cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5 text-[#f87171]" />
                 <span>{t('waitCloseTable')}</span>
@@ -804,10 +804,10 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                   aria-label={t('sideUndo')}
                   title={t('sideUndo')}
                   data-testid="mobile-undo-btn"
-                  className="w-9 h-[34px] rounded-lg border border-white/[0.11] bg-[#14231f]/75 hover:bg-[#1b2e29] disabled:opacity-40 flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  className="w-10 h-[36px] rounded-lg border border-white/[0.12] bg-[#14231f]/75 hover:bg-[#1b2e29] disabled:opacity-40 flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Undo2
-                    className={`w-[16px] h-[16px] ${
+                    className={`w-[17px] h-[17px] ${
                       canUndo ? 'text-[#e7c374]' : 'text-white/50'
                     }`}
                   />
@@ -817,11 +817,12 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                   type="button"
                   onClick={onSurrender}
                   disabled={!canSurrender}
+                  aria-label={t('sideSurrender')}
+                  title={t('sideSurrender')}
                   data-testid="mobile-surrender-btn"
-                  className="inline-flex items-center justify-center gap-1.5 h-[34px] px-3 rounded-lg border border-white/[0.12] bg-[#14231f]/75 hover:bg-[#231918] hover:border-[#6b342e]/75 disabled:opacity-40 text-[12.5px] font-semibold text-[#f1f0eb] whitespace-nowrap transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  className="w-10 h-[36px] rounded-lg border border-white/[0.14] bg-[#14231f]/75 hover:bg-[#231918] hover:border-[#6b342e]/75 disabled:opacity-40 flex items-center justify-center text-white/95 transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
-                  <Flag className="w-3.5 h-3.5 text-white/95" />
-                  <span>{t('sideSurrender')}</span>
+                  <Flag className="w-[17px] h-[17px] text-white/95" />
                 </button>
               </>
             )}

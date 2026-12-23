@@ -8,11 +8,13 @@ import React, {
 } from 'react';
 import {
   AlertCircle,
+  Banknote,
   Check,
   CheckCircle2,
   Copy,
   Dices,
   ExternalLink,
+  Flag,
   Monitor,
   MoveRight,
   Palette,
@@ -21,6 +23,7 @@ import {
   Save,
   Smartphone,
   Sparkles,
+  Undo2,
   Upload,
   Volume2,
 } from 'lucide-react';
@@ -2056,52 +2059,114 @@ export const BoardDesignCustomizer = forwardRef<
                   data-testid="design-live-preview-wrapper"
                   data-preview-device="mobile"
                 >
-                  {/* Mock mobile minimalist top HUD matching GameSidebar height & layout */}
+                  {/* Mock mobile minimalist top HUD matching GameSidebar 1-to-1 */}
                   <div className="shrink-0 flex flex-col gap-2 pt-1">
-                    <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 px-1">
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 px-3">
                       <div className="flex flex-col items-center gap-1.5 pt-0.5">
-                        <div className="relative w-[64px] h-[64px] rounded-full border-2 border-[#ebd08a] bg-[#0d1915] flex items-center justify-center shadow-[0_0_8px_rgba(235,208,138,0.3)]">
-                          <span className="absolute -top-0.5 -right-2.5 font-mono-tabular text-[11px] font-bold leading-none px-1.5 py-[3px] rounded-full border border-[#dfc078]/70 bg-[#2a2416]/95 text-[#f8e7be]">
+                        <div className="relative w-[80px] h-[80px] flex items-center justify-center shrink-0">
+                          <svg
+                            viewBox="0 0 80 80"
+                            className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
+                            aria-hidden="true"
+                          >
+                            <circle
+                              cx="40"
+                              cy="40"
+                              r={36.5}
+                              fill="none"
+                              stroke="rgba(242, 211, 127, 0.22)"
+                              strokeWidth="3.8"
+                            />
+                            <circle
+                              cx="40"
+                              cy="40"
+                              r={36.5}
+                              fill="none"
+                              stroke="#f2d37f"
+                              strokeWidth="3.8"
+                              strokeLinecap="round"
+                              strokeDasharray={2 * Math.PI * 36.5}
+                              strokeDashoffset={-(2 * Math.PI * 36.5) * (1 - 38 / 60)}
+                              style={{ filter: 'drop-shadow(0 0 5px rgba(242,211,127,0.65))' }}
+                            />
+                          </svg>
+                          <div className="w-[66px] h-[66px] rounded-full bg-[#0d1915]" />
+                          <span className="absolute -top-0.5 -right-2 font-mono-tabular text-[11px] font-bold leading-none px-1.5 py-[3px] rounded-full border border-[#dfc078]/70 bg-[#2a2416]/95 text-[#f8e7be]">
                             38s
                           </span>
                         </div>
-                        <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#f8f5ef] leading-tight">
+                        <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#f8f5ef] leading-tight">
                           <span>Вы</span>
                           <span className="w-[11px] h-[11px] rounded-full bg-[#efe5d1] border border-white/70 shrink-0" />
                         </div>
                       </div>
 
-                      <div className="flex flex-col items-center justify-center pt-2 min-w-[96px] text-center">
-                        <div className="font-mono-tabular text-[26px] font-bold leading-none text-white">
+                      <div className="flex flex-col items-center justify-center pt-3 min-w-[92px] text-center">
+                        <div className="font-mono-tabular text-[26px] font-bold leading-none tracking-[0.04em] text-white">
                           0 : 0
                         </div>
-                        <div className="mt-1.5 text-[10.5px] text-white/65 leading-tight whitespace-nowrap">
-                          {draftTheme.checkerAnimationDurationMs}мс • {draftTheme.diceAnimationDurationMs}мс
+                        <div className="mt-1.5 text-[11px] font-medium text-white/65 leading-tight whitespace-nowrap">
+                          {t('lobbyFilterShort')}
+                          <span className="mx-1 text-white/35">•</span>
+                          <span className="font-mono-tabular">60s</span>
+                        </div>
+                        <div className="mt-1.5 inline-flex items-center justify-center gap-1.5 font-mono-tabular text-[13.5px] font-bold text-[#65df83] leading-none">
+                          <span>200</span>
+                          <Banknote className="w-4 h-4 text-[#65df83] shrink-0" aria-hidden="true" />
                         </div>
                       </div>
 
                       <div className="flex flex-col items-center gap-1.5 pt-0.5">
-                        <div className="relative w-[64px] h-[64px] rounded-full border-2 border-white/20 bg-[#0d1915] flex items-center justify-center">
-                          <span className="absolute -top-0.5 -right-2.5 font-mono-tabular text-[11px] font-bold leading-none px-1.5 py-[3px] rounded-full border border-white/15 bg-[#101c19]/92 text-white/75">
-                            45s
+                        <div className="relative w-[80px] h-[80px] flex items-center justify-center shrink-0">
+                          <svg
+                            viewBox="0 0 80 80"
+                            className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
+                            aria-hidden="true"
+                          >
+                            <circle
+                              cx="40"
+                              cy="40"
+                              r={36.5}
+                              fill="none"
+                              stroke="rgba(255, 255, 255, 0.12)"
+                              strokeWidth="3.8"
+                            />
+                            <circle
+                              cx="40"
+                              cy="40"
+                              r={36.5}
+                              fill="none"
+                              stroke="rgba(255, 255, 255, 0.28)"
+                              strokeWidth="3.8"
+                            />
+                          </svg>
+                          <div className="w-[66px] h-[66px] rounded-full bg-[#0d1915]" />
+                          <span className="absolute -top-0.5 -right-2 font-mono-tabular text-[11px] font-bold leading-none px-1.5 py-[3px] rounded-full border border-white/15 bg-[#101c19]/92 text-white/75">
+                            60s
                           </span>
                         </div>
-                        <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-white/90 leading-tight">
-                          <span>Соперник</span>
+                        <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-white/90 leading-tight">
+                          <span>Нард-Бот</span>
                           <span className="w-[11px] h-[11px] rounded-full bg-[#242629] border border-white/35 shrink-0" />
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 px-1">
-                      <div className="flex items-center gap-2">
-                        <span className="w-9 h-[34px] rounded-lg border border-white/[0.11] bg-[#14231f]/75" />
-                        <span className="w-9 h-[34px] rounded-lg border border-white/[0.11] bg-[#14231f]/75" />
+                    <div className="flex items-center justify-between gap-2 px-3.5">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-10 h-[36px] rounded-lg border border-white/[0.12] bg-[#14231f]/75 flex items-center justify-center text-[#e7c374]">
+                          <Volume2 className="w-[17px] h-[17px]" aria-hidden="true" />
+                        </span>
+                        <span className="w-10 h-[36px] rounded-lg border border-white/[0.12] bg-[#14231f]/75 flex items-center justify-center text-white/70">
+                          <Dices className="w-[17px] h-[17px]" aria-hidden="true" />
+                        </span>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="w-9 h-[34px] rounded-lg border border-white/[0.11] bg-[#14231f]/75" />
-                        <span className="h-[34px] px-3 rounded-lg border border-white/[0.12] bg-[#14231f]/75 inline-flex items-center text-[11.5px] font-semibold text-white/85">
-                          {t('sideSurrender')}
+                      <div className="flex items-center gap-3">
+                        <span className="w-10 h-[36px] rounded-lg border border-white/[0.12] bg-[#14231f]/75 flex items-center justify-center text-white/50">
+                          <Undo2 className="w-[17px] h-[17px]" aria-hidden="true" />
+                        </span>
+                        <span className="w-10 h-[36px] rounded-lg border border-white/[0.14] bg-[#14231f]/75 flex items-center justify-center text-white/95">
+                          <Flag className="w-[17px] h-[17px]" aria-hidden="true" />
                         </span>
                       </div>
                     </div>

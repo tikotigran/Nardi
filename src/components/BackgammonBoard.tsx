@@ -1657,16 +1657,20 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                     effectiveCheckerGlowColor,
                     glowFactor > 0.01 ? 0.65 + 0.25 * glowFactor : 0.55
                   ),
+                  backgroundColor: 'rgba(0, 0, 0, 0.42)',
                   boxShadow: `0 0 8px ${hexToRgba(
                     effectiveCheckerGlowColor,
                     glowFactor > 0.01 ? 0.35 * glowFactor : 0.22
-                  )}, inset 0 1px 4px rgba(0,0,0,0.65)`,
+                  )}, inset 0 1px 4px rgba(0,0,0,0.62)`,
                 }
               : {
-                  boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.72), inset 0 -1px 0 rgba(255,215,175,0.08)',
+                  borderColor: 'rgba(255, 255, 255, 0.08)',
+                  backgroundColor: 'rgba(0, 0, 0, 0.34)',
+                  boxShadow:
+                    'inset 0 1px 3px rgba(0,0,0,0.58), inset 0 -1px 0 rgba(255,255,255,0.05)',
                 }
           }
-          className={`flex-1 min-w-0 h-[18px] px-[2px] rounded-[3px] border border-[#1d0f06]/90 bg-[#170c06]/88 flex items-center ${alignClass} transition-all ${
+          className={`flex-1 min-w-0 h-[18px] px-[2px] rounded-[3px] border flex items-center ${alignClass} transition-all ${
             canBear ? 'cursor-pointer hover:brightness-110' : 'cursor-default'
           }`}
         >
@@ -1675,24 +1679,29 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       );
     };
 
+    const stripBaseColor = resolvedTheme.frameColor;
+    const stripTopColor = adjustHexColor(stripBaseColor, 8);
+    const stripBottomColor = adjustHexColor(stripBaseColor, -12);
+    const stripBorderColor = adjustHexColor(stripBaseColor, 26);
+
     return (
       <div
         data-testid="bearoff-mobile-strip"
         style={{
-          background:
-            'linear-gradient(180deg, #5d3a21 0%, #3d2413 38%, #28160a 84%, #1a0d05 100%)',
+          background: `linear-gradient(180deg, ${stripTopColor} 0%, ${stripBaseColor} 52%, ${stripBottomColor} 100%)`,
+          borderColor: stripBorderColor,
           boxShadow:
-            'inset 0 1px 0 rgba(255,215,170,0.22), inset 0 -1px 0 rgba(0,0,0,0.55), 0 4px 12px rgba(0,0,0,0.55)',
+            'inset 0 1px 0 rgba(255,255,255,0.09), inset 0 -1px 0 rgba(0,0,0,0.42), 0 4px 12px rgba(0,0,0,0.48)',
           borderBottomLeftRadius: `${Math.max(4, Math.min(10, resolvedTheme.boardBorderRadiusPx))}px`,
           borderBottomRightRadius: `${Math.max(4, Math.min(10, resolvedTheme.boardBorderRadiusPx))}px`,
         }}
-        className={`${visibilityClass} w-full h-[26px] px-1.5 border border-[#764b2c]/65 border-t-[#8a5935]/50 items-center justify-between gap-2 shrink-0`}
+        className={`${visibilityClass} w-full h-[26px] px-1.5 border items-center justify-between gap-2 shrink-0`}
       >
         {renderSlot('white', canBearWhite)}
 
         <span
           className={`text-[10.5px] font-medium tracking-[0.01em] whitespace-nowrap shrink-0 leading-none ${
-            canBearWhite || canBearBlack ? 'text-[#f6e2b3] font-semibold' : 'text-[#dcc6ab]/90'
+            canBearWhite || canBearBlack ? 'text-[#f6e2b3] font-semibold' : 'text-white/80'
           }`}
         >
           {t('boardBorneOffLabel', { count: displayedCount })}
