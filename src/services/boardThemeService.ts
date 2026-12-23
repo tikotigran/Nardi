@@ -3,7 +3,7 @@ import {
   getDoc,
   onSnapshot,
   serverTimestamp,
-  writeBatch,
+  setDoc,
 } from 'firebase/firestore';
 import {
   OperationType,
@@ -37,6 +37,19 @@ const DEFAULT_PROFILES: BoardThemeProfiles = {
   desktop: DEFAULT_BOARD_THEME,
   mobile: DEFAULT_BOARD_THEME,
 };
+
+function describePayloadTypes(obj: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === null) out[k] = 'null';
+    else if (Array.isArray(v)) out[k] = `array(${v.length})`;
+    else if (typeof v === 'object') out[k] = `map(${Object.keys(v as object).length})`;
+    else if (typeof v === 'number') out[k] = Number.isInteger(v) ? `int(${v})` : `float(${v})`;
+    else if (typeof v === 'string') out[k] = v.length > 64 ? `string(len=${v.length})` : `string(${JSON.stringify(v)})`;
+    else out[k] = `${typeof v}(${String(v)})`;
+  }
+  return out;
+}
 
 export function readLocalBoardThemeProfiles(): BoardThemeProfiles {
   if (typeof window === 'undefined') return DEFAULT_PROFILES;
@@ -220,6 +233,23 @@ export async function saveBoardThemeProfiles(params: {
   const path = 'config/boardTheme';
   const payload = serializeBoardThemeProfilesForFirestore(normalized, effectiveUid);
   const scopeLabel = params.updatedScopeLabel || 'ПК + Mobile';
+  const writeData = {
+    ...payload,
+    updatedAt: serverTimestamp(),
+    updatedBy: effectiveUid,
+  };
+
+  console.info('[boardTheme] setDoc config/boardTheme payload:', {
+    scope: scopeLabel,
+    authUid: auth.currentUser?.uid ?? null,
+    authEmail: auth.currentUser?.email ?? null,
+    emailVerified: auth.currentUser?.emailVerified ?? null,
+    topKeys: Object.keys(writeData),
+    top: describePayloadTypes(writeData as Record<string, unknown>),
+    desktop: describePayloadTypes(payload.desktop as unknown as Record<string, unknown>),
+    mobile: describePayloadTypes(payload.mobile as unknown as Record<string, unknown>),
+  });
+
   const audit = createAdminAuditLogPayload({
     action: 'board_theme_update',
     adminUid: effectiveUid,
@@ -241,17 +271,17 @@ export async function saveBoardThemeProfiles(params: {
   });
 
   try {
-    const batch = writeBatch(db);
-    batch.set(ref, {
-      ...payload,
-      updatedAt: serverTimestamp(),
-      updatedBy: effectiveUid,
-    });
-    batch.set(doc(db, 'adminAuditLog', audit.logId), {
-      ...audit,
-      createdAt: serverTimestamp(),
-    });
-    await batch.commit();
+    await setDoc(ref, writeData);
+    const auditPath = `adminAuditLog/${audit.logId}`;
+    try {
+      await setDoc(doc(db, 'adminAuditLog', audit.logId), {
+        ...audit,
+        createdAt: serverTimestamp(),
+      });
+    } catch (auditError) {
+      // Do not roll back or misreport config/boardTheme when only the audit log write is denied.
+      logFirestoreError(auditError, OperationType.CREATE, auditPath);
+    }
     writeLocalBoardThemeProfiles(normalized);
     const nowMs = Date.now();
     return {

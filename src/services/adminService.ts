@@ -26,7 +26,7 @@ import {
   WalletDoc,
   WalletTransactionDoc,
 } from '../game/types';
-import { OperationType, auth, db, handleFirestoreError } from '../firebase';
+import { OperationType, auth, db, handleFirestoreError, logFirestoreError } from '../firebase';
 import {
   applyAdminForcedDiceToBoard,
   assertAdminDiceAccess,
@@ -197,8 +197,7 @@ export async function saveEconomyConfig(params: {
   });
 
   try {
-    const batch = writeBatch(db);
-    batch.set(ref, {
+    await setDoc(ref, {
       rakePercent: sanitized.rakePercent,
       initialBalance: sanitized.initialBalance,
       faucetThreshold: sanitized.faucetThreshold,
@@ -210,11 +209,15 @@ export async function saveEconomyConfig(params: {
       updatedByUid: effectiveAdminUid,
       updatedAt: serverTimestamp(),
     });
-    batch.set(doc(db, 'adminAuditLog', audit.logId), {
-      ...audit,
-      createdAt: serverTimestamp(),
-    });
-    await batch.commit();
+    const auditPath = `adminAuditLog/${audit.logId}`;
+    try {
+      await setDoc(doc(db, 'adminAuditLog', audit.logId), {
+        ...audit,
+        createdAt: serverTimestamp(),
+      });
+    } catch (auditError) {
+      logFirestoreError(auditError, OperationType.CREATE, auditPath);
+    }
     return {
       ...sanitized,
       coinToCreditPackages: packagesList,

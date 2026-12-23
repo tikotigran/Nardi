@@ -457,6 +457,12 @@ test('desktop and mobile board theme profiles serialize independently without du
   assert.ok(appSrc.includes('skinAssets={activeSkinAssets}'));
 });
 
-
-
-
+test('firestore.rules keeps config/boardTheme validation compact and under the 1,000-expression limit', () => {
+  const rulesSrc = fs.readFileSync('firestore.rules', 'utf8');
+  assert.equal(rulesSrc.includes('function isValidBoardThemeFields'), false);
+  assert.ok(rulesSrc.includes('function isValidBoardThemeProfileMap'));
+  assert.ok(rulesSrc.includes('function isValidBoardThemeConfig'));
+  assert.ok(rulesSrc.includes("(!('desktop' in data) || isValidBoardThemeProfileMap(data.desktop))"));
+  assert.ok(rulesSrc.includes("(!('mobile' in data) || isValidBoardThemeProfileMap(data.mobile))"));
+  assert.ok(rulesSrc.includes("('desktop' in data && 'mobile' in data) || isValidBoardThemeProfileMap(data)"));
+});

@@ -8,8 +8,11 @@ import React, {
 } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  Copy,
   Dices,
+  ExternalLink,
   Monitor,
   MoveRight,
   Palette,
@@ -62,6 +65,7 @@ import { BackgammonBoard } from './BackgammonBoard';
 import { CheckerPiece } from './CheckerPiece';
 import { DieFace } from './DiceTray';
 import { useI18n } from '../i18n/I18nContext';
+import { auth } from '../firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export type BoardRuleFlagKey =
@@ -302,10 +306,19 @@ const DICE_ANIMATION_OPTIONS: {
 
 const PREVIEW_CHECKER_ROUTE: readonly number[] = [24, 21, 15, 8];
 
+const FIRESTORE_RULES_CONSOLE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/rules`;
+
+function getCurrentAuthNote(): string {
+  const email = auth.currentUser?.email;
+  return email
+    ? ` (текущий вход: ${email}${auth.currentUser?.emailVerified ? '' : ', email не подтверждён'})`
+    : ' (пользователь не авторизован в Firebase Auth)';
+}
+
 function formatFirestoreSaveError(err: unknown): string {
-  const rulesUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/rules`;
+  const authNote = getCurrentAuthNote();
   const rulesHint =
-    ` Актуальные правила из firestore.rules (включая профили desktop и mobile для config/boardTheme) ещё не опубликованы в проекте ${firebaseConfig.projectId}. Откройте ${rulesUrl}, вставьте содержимое firestore.rules и нажмите Publish.`;
+    ` Проверьте, что в Firebase Console (${firebaseConfig.projectId} → ${firebaseConfig.firestoreDatabaseId} → Rules) обновлён компактный блок isValidBoardThemeProfileMap / isValidBoardThemeConfig из firestore.rules${authNote}.`;
   if (err instanceof Error) {
     const msg = err.message.trim();
     if (msg.startsWith('{')) {
@@ -415,6 +428,9 @@ export const BoardDesignCustomizer = forwardRef<
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [rulesCopyBusy, setRulesCopyBusy] = useState(false);
+  const [rulesCopied, setRulesCopied] = useState(false);
+  const [rulesFallbackText, setRulesFallbackText] = useState<string | null>(null);
   const [soundUrlInput, setSoundUrlInput] = useState<string>(() =>
     baseProfiles.desktop.diceSoundUrl &&
     baseProfiles.desktop.diceSoundUrl.startsWith('https://')
@@ -900,6 +916,63 @@ export const BoardDesignCustomizer = forwardRef<
     }
   };
 
+  const handleCopyFirestoreRules = async () => {
+    setRulesCopyBusy(true);
+    setRulesCopied(false);
+    try {
+      const mod = await import('../../firestore.rules?raw');
+      const rulesText = typeof mod.default === 'string' ? mod.default : '';
+      if (!rulesText.startsWith("rules_version = '2';")) {
+        throw new Error('Не удалось загрузить корректный файл firestore.rules.');
+      }
+      let copied = false;
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(rulesText);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      if (!copied && typeof document !== 'undefined') {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = rulesText;
+          ta.setAttribute('readonly', '');
+          ta.className = 'fixed -left-[9999px] top-0';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          copied = document.execCommand('copy');
+          document.body.removeChild(ta);
+        } catch {
+          copied = false;
+        }
+      }
+      if (copied) {
+        setRulesCopied(true);
+        setRulesFallbackText(null);
+        setSaveNotice(
+          'firestore.rules скопирован! В Firebase Console (inardi-df7fc → (default) → Rules) нажмите Ctrl+A → Delete → Ctrl+V → Publish.'
+        );
+        window.setTimeout(() => setRulesCopied(false), 3000);
+      } else {
+        setRulesFallbackText(rulesText);
+        setSaveNotice(
+          'Выделите весь текст в поле ниже (Ctrl+A → Ctrl+C) и вставьте в Firebase Console → (default) → Rules.'
+        );
+      }
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : 'Не удалось прочитать файл firestore.rules.'
+      );
+    } finally {
+      setRulesCopyBusy(false);
+    }
+  };
+
   useEffect(() => {
     onExternalStateChange?.({
       dirty: hasUnsavedChanges,
@@ -1138,12 +1211,55 @@ export const BoardDesignCustomizer = forwardRef<
 
       {saveError && (
         <div
-          className="rounded-xl border border-[#8e3b33] bg-[#2a1412] px-4 py-3 text-xs font-semibold text-[#fca5a5] flex items-start gap-2"
+          className="rounded-xl border border-[#8e3b33] bg-[#2a1412] px-4 py-3 text-xs font-semibold text-[#fca5a5] space-y-2.5"
           role="alert"
           data-testid="design-error-banner"
         >
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#f87171]" />
-          <span className="break-words">{saveError}</span>
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#f87171]" />
+            <span className="break-words">{saveError}</span>
+          </div>
+          {saveError.includes('permission-denied') && (
+            <div className="flex flex-wrap items-center gap-2 pl-6">
+              <button
+                type="button"
+                onClick={handleCopyFirestoreRules}
+                disabled={rulesCopyBusy}
+                data-testid="design-copy-rules-btn"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#d6b36c]/45 bg-[#1d3126] px-3 py-1.5 text-[11px] font-bold text-[#f3dfb0] hover:bg-[#264132] disabled:opacity-60 cursor-pointer"
+              >
+                {rulesCopied ? (
+                  <Check className="w-3.5 h-3.5 text-[#86efac]" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                {rulesCopied ? 'Скопировано!' : 'Скопировать firestore.rules'}
+              </button>
+              <a
+                href={FIRESTORE_RULES_CONSOLE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#d6b36c]/30 bg-black/25 px-3 py-1.5 text-[11px] font-semibold text-[#f3dfb0] hover:bg-black/40"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Открыть Rules в Firebase Console
+              </a>
+            </div>
+          )}
+          {rulesFallbackText && (
+            <div className="pl-6 space-y-1">
+              <div className="text-[11px] text-[#f3dfb0]/80">
+                Нажмите внутри поля → Ctrl+A → Ctrl+C:
+              </div>
+              <textarea
+                readOnly
+                value={rulesFallbackText}
+                onFocus={(e) => e.currentTarget.select()}
+                rows={4}
+                className="w-full rounded-lg border border-[#d6b36c]/30 bg-black/40 p-2 font-mono text-[10px] text-[#f3dfb0]"
+              />
+            </div>
+          )}
         </div>
       )}
       {saveNotice && (

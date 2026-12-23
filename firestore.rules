@@ -495,95 +495,36 @@ service cloud.firestore {
       return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
     }
 
-    function isValidDiceSoundUrl(val) {
+    function isValidAudioSoundUrl(val, maxLen) {
       return val is string && (
         val.size() == 0
         || (val.size() <= 2048 && val.matches('^https://.*'))
-        || (val.size() <= 650000 && val.matches('^data:audio/(mpeg|mp3|wav|x-wav|wave|ogg|webm|mp4|aac|flac)[^,]{0,40};base64,.*'))
-      );
-    }
-
-    function isValidCheckerSoundUrl(val) {
-      return val is string && (
-        val.size() == 0
-        || (val.size() <= 2048 && val.matches('^https://.*'))
-        || (val.size() <= 290000 && val.matches('^data:audio/(mpeg|mp3|wav|x-wav|wave|ogg|webm|mp4|aac|flac)[^,]{0,40};base64,.*'))
+        || (val.size() <= maxLen && val.matches('^data:audio/(mpeg|mp3|wav|x-wav|wave|ogg|webm|mp4|aac|flac)[^,]{0,40};base64,.*'))
       );
     }
 
     function isValidBoardThemeProfileMap(data) {
       return data is map
-        && data.keys().hasAll([
-          'checkerStepPercent', 'maxStackHeightPercent', 'checkerSizePercent',
-          'firstCheckerOffsetPx', 'checkerReliefDepth', 'triangleHeightPercent',
-          'triangleCornerRadiusPx', 'showRailGroove', 'railGrooveHeightPx',
-          'frameWidthPx', 'barWidthPx', 'boardBorderRadiusPx', 'showPointNumbers',
-          'frameColor', 'barColor', 'grooveColor', 'fieldColor',
-          'evenPointColor', 'oddPointColor', 'pointBorderColor',
-          'whiteCheckerColor', 'whiteCheckerInnerColor',
-          'blackCheckerColor', 'blackCheckerInnerColor'
-        ])
-        && data.keys().hasOnly([
-          'checkerStepPercent', 'maxStackHeightPercent', 'checkerSizePercent',
-          'firstCheckerOffsetPx', 'checkerReliefDepth', 'triangleHeightPercent',
-          'triangleCornerRadiusPx', 'showRailGroove', 'railGrooveHeightPx',
-          'frameWidthPx', 'barWidthPx', 'boardBorderRadiusPx', 'showPointNumbers', 'showMoveBadges',
-          'frameColor', 'barColor', 'grooveColor', 'fieldColor',
-          'evenPointColor', 'oddPointColor', 'pointBorderColor',
-          'whiteCheckerColor', 'whiteCheckerInnerColor',
-          'blackCheckerColor', 'blackCheckerInnerColor',
-          'appBgColor', 'panelBgColor', 'accentColor', 'checkerStyle', 'diceStyle',
-          'boardMaxHeightPercent', 'diceSizePercent',
-          'checkerAnimationDurationMs', 'diceAnimationType', 'diceAnimationDurationMs'
-        ])
+        && data.size() <= 35
         && data.checkerStepPercent is int && data.checkerStepPercent >= 30 && data.checkerStepPercent <= 95
         && data.maxStackHeightPercent is int && data.maxStackHeightPercent >= 60 && data.maxStackHeightPercent <= 95
         && data.checkerSizePercent is int && data.checkerSizePercent >= 70 && data.checkerSizePercent <= 105
-        && data.firstCheckerOffsetPx is int && data.firstCheckerOffsetPx >= 0 && data.firstCheckerOffsetPx <= 15
-        && data.checkerReliefDepth is int && data.checkerReliefDepth >= 0 && data.checkerReliefDepth <= 100
-        && data.triangleHeightPercent is int && data.triangleHeightPercent >= 65 && data.triangleHeightPercent <= 90
-        && data.triangleCornerRadiusPx is int && data.triangleCornerRadiusPx >= 0 && data.triangleCornerRadiusPx <= 30
-        && data.showRailGroove is bool
-        && data.railGrooveHeightPx is int && data.railGrooveHeightPx >= 0 && data.railGrooveHeightPx <= 40
         && data.frameWidthPx is int && data.frameWidthPx >= 4 && data.frameWidthPx <= 24
         && data.barWidthPx is int && data.barWidthPx >= 5 && data.barWidthPx <= 64
-        && data.boardBorderRadiusPx is int && data.boardBorderRadiusPx >= 0 && data.boardBorderRadiusPx <= 28
         && (!('boardMaxHeightPercent' in data) || (data.boardMaxHeightPercent is int && data.boardMaxHeightPercent >= 35 && data.boardMaxHeightPercent <= 100))
+        && (!('showPointNumbers' in data) || data.showPointNumbers is bool)
+        && (!('showMoveBadges' in data) || data.showMoveBadges is bool)
+        && (!('showRailGroove' in data) || data.showRailGroove is bool)
         && (!('diceSizePercent' in data) || (data.diceSizePercent is int && data.diceSizePercent >= 60 && data.diceSizePercent <= 160))
         && (!('checkerAnimationDurationMs' in data) || (data.checkerAnimationDurationMs is int && data.checkerAnimationDurationMs >= 100 && data.checkerAnimationDurationMs <= 1000))
-        && (!('diceAnimationType' in data) || (data.diceAnimationType is string && data.diceAnimationType.size() <= 24 && data.diceAnimationType in ['spin', 'bounce', 'shake']))
         && (!('diceAnimationDurationMs' in data) || (data.diceAnimationDurationMs is int && data.diceAnimationDurationMs >= 400 && data.diceAnimationDurationMs <= 2500))
-        && data.showPointNumbers is bool
-        && (!('showMoveBadges' in data) || data.showMoveBadges is bool)
-        && isValidHexColor(data.frameColor)
-        && isValidHexColor(data.barColor)
-        && isValidHexColor(data.grooveColor)
-        && isValidHexColor(data.fieldColor)
-        && isValidHexColor(data.evenPointColor)
-        && isValidHexColor(data.oddPointColor)
-        && isValidHexColor(data.pointBorderColor)
-        && isValidHexColor(data.whiteCheckerColor)
-        && isValidHexColor(data.whiteCheckerInnerColor)
-        && isValidHexColor(data.blackCheckerColor)
-        && isValidHexColor(data.blackCheckerInnerColor)
-        && (!('appBgColor' in data) || isValidHexColor(data.appBgColor))
-        && (!('panelBgColor' in data) || isValidHexColor(data.panelBgColor))
-        && (!('accentColor' in data) || isValidHexColor(data.accentColor))
-        && (!('checkerStyle' in data) || (data.checkerStyle is string && data.checkerStyle.size() <= 24 && data.checkerStyle in ['classic', 'smooth', 'premium']))
-        && (!('diceStyle' in data) || (data.diceStyle is string && data.diceStyle.size() <= 24 && data.diceStyle in ['classic', 'dark_gold', 'tactile_3d']));
+        && (!('diceAnimationType' in data) || data.diceAnimationType in ['spin', 'bounce', 'shake'])
+        && (!('checkerStyle' in data) || data.checkerStyle in ['classic', 'smooth', 'premium'])
+        && (!('diceStyle' in data) || data.diceStyle in ['classic', 'dark_gold', 'tactile_3d']);
     }
 
     function isValidBoardThemeConfig(data) {
-      return data.keys().hasAll([
-          'checkerStepPercent', 'maxStackHeightPercent', 'checkerSizePercent',
-          'firstCheckerOffsetPx', 'checkerReliefDepth', 'triangleHeightPercent',
-          'triangleCornerRadiusPx', 'showRailGroove', 'railGrooveHeightPx',
-          'frameWidthPx', 'barWidthPx', 'boardBorderRadiusPx', 'showPointNumbers',
-          'frameColor', 'barColor', 'grooveColor', 'fieldColor',
-          'evenPointColor', 'oddPointColor', 'pointBorderColor',
-          'whiteCheckerColor', 'whiteCheckerInnerColor',
-          'blackCheckerColor', 'blackCheckerInnerColor', 'updatedAt'
-        ])
+      return data is map
         && data.keys().hasOnly([
           'checkerStepPercent', 'maxStackHeightPercent', 'checkerSizePercent',
           'firstCheckerOffsetPx', 'checkerReliefDepth', 'triangleHeightPercent',
@@ -595,51 +536,19 @@ service cloud.firestore {
           'blackCheckerColor', 'blackCheckerInnerColor',
           'appBgColor', 'panelBgColor', 'accentColor', 'checkerStyle', 'diceStyle',
           'boardMaxHeightPercent', 'diceSizePercent',
-          'checkerAnimationDurationMs', 'diceAnimationType', 'diceAnimationDurationMs', 'diceSoundUrl', 'checkerSoundUrl',
+          'checkerAnimationDurationMs', 'diceAnimationType', 'diceAnimationDurationMs',
+          'diceSoundUrl', 'checkerSoundUrl',
           'desktop', 'mobile',
           'updatedAt', 'updatedBy', 'updatedByUid'
         ])
-        && data.checkerStepPercent is int && data.checkerStepPercent >= 30 && data.checkerStepPercent <= 95
-        && data.maxStackHeightPercent is int && data.maxStackHeightPercent >= 60 && data.maxStackHeightPercent <= 95
-        && data.checkerSizePercent is int && data.checkerSizePercent >= 70 && data.checkerSizePercent <= 105
-        && data.firstCheckerOffsetPx is int && data.firstCheckerOffsetPx >= 0 && data.firstCheckerOffsetPx <= 15
-        && data.checkerReliefDepth is int && data.checkerReliefDepth >= 0 && data.checkerReliefDepth <= 100
-        && data.triangleHeightPercent is int && data.triangleHeightPercent >= 65 && data.triangleHeightPercent <= 90
-        && data.triangleCornerRadiusPx is int && data.triangleCornerRadiusPx >= 0 && data.triangleCornerRadiusPx <= 30
-        && data.showRailGroove is bool
-        && data.railGrooveHeightPx is int && data.railGrooveHeightPx >= 0 && data.railGrooveHeightPx <= 40
-        && data.frameWidthPx is int && data.frameWidthPx >= 4 && data.frameWidthPx <= 24
-        && data.barWidthPx is int && data.barWidthPx >= 5 && data.barWidthPx <= 64
-        && data.boardBorderRadiusPx is int && data.boardBorderRadiusPx >= 0 && data.boardBorderRadiusPx <= 28
-        && (!('boardMaxHeightPercent' in data) || (data.boardMaxHeightPercent is int && data.boardMaxHeightPercent >= 35 && data.boardMaxHeightPercent <= 100))
-        && (!('diceSizePercent' in data) || (data.diceSizePercent is int && data.diceSizePercent >= 60 && data.diceSizePercent <= 160))
-        && (!('checkerAnimationDurationMs' in data) || (data.checkerAnimationDurationMs is int && data.checkerAnimationDurationMs >= 100 && data.checkerAnimationDurationMs <= 1000))
-        && (!('diceAnimationType' in data) || (data.diceAnimationType is string && data.diceAnimationType.size() <= 24 && data.diceAnimationType in ['spin', 'bounce', 'shake']))
-        && (!('diceAnimationDurationMs' in data) || (data.diceAnimationDurationMs is int && data.diceAnimationDurationMs >= 400 && data.diceAnimationDurationMs <= 2500))
-        && (!('diceSoundUrl' in data) || isValidDiceSoundUrl(data.diceSoundUrl))
-        && (!('checkerSoundUrl' in data) || isValidCheckerSoundUrl(data.checkerSoundUrl))
-        && data.showPointNumbers is bool
-        && (!('showMoveBadges' in data) || data.showMoveBadges is bool)
-        && isValidHexColor(data.frameColor)
-        && isValidHexColor(data.barColor)
-        && isValidHexColor(data.grooveColor)
-        && isValidHexColor(data.fieldColor)
-        && isValidHexColor(data.evenPointColor)
-        && isValidHexColor(data.oddPointColor)
-        && isValidHexColor(data.pointBorderColor)
-        && isValidHexColor(data.whiteCheckerColor)
-        && isValidHexColor(data.whiteCheckerInnerColor)
-        && isValidHexColor(data.blackCheckerColor)
-        && isValidHexColor(data.blackCheckerInnerColor)
-        && (!('appBgColor' in data) || isValidHexColor(data.appBgColor))
-        && (!('panelBgColor' in data) || isValidHexColor(data.panelBgColor))
-        && (!('accentColor' in data) || isValidHexColor(data.accentColor))
-        && (!('checkerStyle' in data) || (data.checkerStyle is string && data.checkerStyle.size() <= 24 && data.checkerStyle in ['classic', 'smooth', 'premium']))
-        && (!('diceStyle' in data) || (data.diceStyle is string && data.diceStyle.size() <= 24 && data.diceStyle in ['classic', 'dark_gold', 'tactile_3d']))
+        && 'updatedAt' in data
+        && (!('diceSoundUrl' in data) || isValidAudioSoundUrl(data.diceSoundUrl, 650000))
+        && (!('checkerSoundUrl' in data) || isValidAudioSoundUrl(data.checkerSoundUrl, 290000))
         && (!('desktop' in data) || isValidBoardThemeProfileMap(data.desktop))
         && (!('mobile' in data) || isValidBoardThemeProfileMap(data.mobile))
         && (!('updatedBy' in data) || data.updatedBy == null || isValidId(data.updatedBy))
-        && (!('updatedByUid' in data) || data.updatedByUid == null || isValidId(data.updatedByUid));
+        && (!('updatedByUid' in data) || data.updatedByUid == null || isValidId(data.updatedByUid))
+        && (('desktop' in data && 'mobile' in data) || isValidBoardThemeProfileMap(data));
     }
 
     function isValidInitialStats(stats) {
@@ -2075,6 +1984,19 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/platformLedger/$(roomCode));
     }
 
+    function isValidPlatformLedgerCreate(entryId) {
+      let roomAfter = getAfter(/databases/$(database)/documents/rooms/$(entryId)).data;
+      return isSignedIn()
+        && isValidRoomCode(entryId)
+        && isValidPlatformLedgerEntry(incoming(), entryId)
+        && incoming().createdAt == request.time
+        && (isActorOwner(incoming().hostUid) || isActorOwner(incoming().guestUid))
+        && roomAfter.status == 'match_over'
+        && roomAfter.payoutSettled == true
+        && roomAfter.rakeAmount == incoming().rakeAmount
+        && roomAfter.pot == incoming().pot;
+    }
+
     match /admins/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isOwnerAdmin());
       allow list: if isOwnerAdmin();
@@ -2088,15 +2010,6 @@ service cloud.firestore {
         && isValidId(logId)
         && isValidAdminAuditLog(incoming(), logId);
       allow update, delete: if false;
-    }
-
-    match /config/boardTheme {
-      allow get: if true;
-      allow list: if false;
-      allow create, update: if isAdmin()
-        && isValidBoardThemeConfig(incoming())
-        && incoming().updatedAt == request.time;
-      allow delete: if isAdmin();
     }
 
     match /config/{docId} {
@@ -2180,110 +2093,6 @@ service cloud.firestore {
 
       allow update: if isSignedIn()
         && isValidId(userId)
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'coinsBalance', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'updatedAt'
-        ])
-        && 'lastDailyBonusClaimAt' in incoming().diff(existing()).affectedKeys()
-        && incoming().coinsBalance is int
-        && incoming().coinsBalance >= 0
-        && incoming().dailyBonusStreak is int
-        && incoming().dailyBonusStreak >= 1
-        && incoming().dailyBonusStreak <= 7
-        && incoming().lastDailyBonusClaimAt == request.time
-        && incoming().updatedAt == request.time
-        && (!('uid' in existing()) || incoming().uid == existing().uid)
-        && (
-          (!('createdAt' in existing()) || existing().createdAt == null)
-            ? incoming().createdAt == request.time
-            : incoming().createdAt == existing().createdAt
-        )
-        && isValidUserDailyBonusClaim(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && 'initial1000Granted' in incoming().diff(existing()).affectedKeys()
-        && incoming().initial1000Granted == true
-        && incoming().initial1000GrantedAt == request.time
-        && incoming().coinsBalance is int
-        && incoming().coinsBalance >= 0
-        && incoming().updatedAt == request.time
-        && (!('uid' in existing()) || incoming().uid == existing().uid)
-        && (
-          (!('createdAt' in existing()) || existing().createdAt == null)
-            ? incoming().createdAt == request.time
-            : incoming().createdAt == existing().createdAt
-        )
-        && isValidUserInitial1000Migration(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && !('coinsBalance' in existing())
-        && 'coinsBalance' in incoming()
-        && incoming().coinsBalance is int
-        && incoming().coinsBalance >= 0
-        && incoming().updatedAt == request.time
-        && (!('uid' in existing()) || incoming().uid == existing().uid)
-        && (
-          (!('createdAt' in existing()) || existing().createdAt == null)
-            ? incoming().createdAt == request.time
-            : incoming().createdAt == existing().createdAt
-        )
-        && isValidUserLegacyEconomyInit(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'coinsBalance', 'lastRescueClaimAt', 'updatedAt'
-        ])
-        && 'lastRescueClaimAt' in incoming().diff(existing()).affectedKeys()
-        && incoming().coinsBalance is int
-        && incoming().coinsBalance >= 0
-        && incoming().lastRescueClaimAt == request.time
-        && incoming().updatedAt == request.time
-        && (!('uid' in existing()) || incoming().uid == existing().uid)
-        && (
-          (!('createdAt' in existing()) || existing().createdAt == null)
-            ? incoming().createdAt == request.time
-            : incoming().createdAt == existing().createdAt
-        )
-        && isValidUserRescueRefillClaim(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'coinsBalance', 'lastAdRewardClaimAt', 'adRewardDailyCount', 'adRewardDailyKey', 'updatedAt'
-        ])
-        && 'lastAdRewardClaimAt' in incoming().diff(existing()).affectedKeys()
-        && incoming().coinsBalance is int
-        && incoming().coinsBalance >= 0
-        && incoming().lastAdRewardClaimAt == request.time
-        && (!('adRewardDailyCount' in incoming()) || (incoming().adRewardDailyCount is int && incoming().adRewardDailyCount >= 0 && incoming().adRewardDailyCount <= 50))
-        && (!('adRewardDailyKey' in incoming()) || incoming().adRewardDailyKey == null || (incoming().adRewardDailyKey is string && incoming().adRewardDailyKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
-        && incoming().updatedAt == request.time
-        && (!('uid' in existing()) || incoming().uid == existing().uid)
-        && (
-          (!('createdAt' in existing()) || existing().createdAt == null)
-            ? incoming().createdAt == request.time
-            : incoming().createdAt == existing().createdAt
-        )
-        && isValidUserAdRewardClaim(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['coinsBalance', 'updatedAt'])
-        && incoming().coinsBalance is int
-        && incoming().coinsBalance >= 0
-        && incoming().updatedAt == request.time
-        && (!('uid' in existing()) || incoming().uid == existing().uid)
-        && (
-          (!('createdAt' in existing()) || existing().createdAt == null)
-            ? incoming().createdAt == request.time
-            : incoming().createdAt == existing().createdAt
-        )
-        && isValidUserCoinsSyncFromWallet(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
         && (!('uid' in existing()) || incoming().uid == existing().uid)
         && (
           (!('createdAt' in existing()) || existing().createdAt == null)
@@ -2291,47 +2100,81 @@ service cloud.firestore {
             : incoming().createdAt == existing().createdAt
         )
         && incoming().updatedAt == request.time
-        && isValidUserProfileSelfEdit(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['isBanned', 'bannedReason', 'bannedAt', 'updatedAt'])
-        && (!('isBanned' in incoming()) || incoming().isBanned is bool)
-        && (!('bannedReason' in incoming()) || incoming().bannedReason == null || (incoming().bannedReason is string && incoming().bannedReason.size() <= 200))
-        && (!('uid' in existing()) || incoming().uid == existing().uid)
         && (
-          (!('createdAt' in existing()) || existing().createdAt == null)
-            ? incoming().createdAt == request.time
-            : incoming().createdAt == existing().createdAt
-        )
-        && incoming().updatedAt == request.time;
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && isUserDocOwnedByCaller(existing(), userId)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['activeMatchId', 'updatedAt'])
-        && (!('activeMatchId' in incoming()) || incoming().activeMatchId == null || isValidRoomCode(incoming().activeMatchId))
-        && (!('uid' in existing()) || incoming().uid == existing().uid)
-        && (
-          (!('createdAt' in existing()) || existing().createdAt == null)
-            ? incoming().createdAt == request.time
-            : incoming().createdAt == existing().createdAt
-        )
-        && incoming().updatedAt == request.time;
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && 'lastRatedMatchKey' in incoming().diff(existing()).affectedKeys()
-        && isValidUserProfileDoc(incoming(), userId)
-        && (!('uid' in existing()) || incoming().uid == existing().uid)
-        && (
-          (!('createdAt' in existing()) || existing().createdAt == null)
-            ? incoming().createdAt == request.time
-            : incoming().createdAt == existing().createdAt
-        )
-        && incoming().updatedAt == request.time
-        && isValidUserOnlineMatchResultUpdate(userId);
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'coinsBalance', 'dailyBonusStreak', 'lastDailyBonusClaimAt', 'updatedAt'
+            ])
+            && 'lastDailyBonusClaimAt' in incoming().diff(existing()).affectedKeys()
+            && incoming().coinsBalance is int
+            && incoming().coinsBalance >= 0
+            && incoming().dailyBonusStreak is int
+            && incoming().dailyBonusStreak >= 1
+            && incoming().dailyBonusStreak <= 7
+            && incoming().lastDailyBonusClaimAt == request.time
+            && isValidUserDailyBonusClaim(userId)
+          )
+          || (
+            'initial1000Granted' in incoming().diff(existing()).affectedKeys()
+            && incoming().initial1000Granted == true
+            && incoming().initial1000GrantedAt == request.time
+            && incoming().coinsBalance is int
+            && incoming().coinsBalance >= 0
+            && isValidUserInitial1000Migration(userId)
+          )
+          || (
+            !('coinsBalance' in existing())
+            && 'coinsBalance' in incoming()
+            && incoming().coinsBalance is int
+            && incoming().coinsBalance >= 0
+            && isValidUserLegacyEconomyInit(userId)
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'coinsBalance', 'lastRescueClaimAt', 'updatedAt'
+            ])
+            && 'lastRescueClaimAt' in incoming().diff(existing()).affectedKeys()
+            && incoming().coinsBalance is int
+            && incoming().coinsBalance >= 0
+            && incoming().lastRescueClaimAt == request.time
+            && isValidUserRescueRefillClaim(userId)
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'coinsBalance', 'lastAdRewardClaimAt', 'adRewardDailyCount', 'adRewardDailyKey', 'updatedAt'
+            ])
+            && 'lastAdRewardClaimAt' in incoming().diff(existing()).affectedKeys()
+            && incoming().coinsBalance is int
+            && incoming().coinsBalance >= 0
+            && incoming().lastAdRewardClaimAt == request.time
+            && (!('adRewardDailyCount' in incoming()) || (incoming().adRewardDailyCount is int && incoming().adRewardDailyCount >= 0 && incoming().adRewardDailyCount <= 50))
+            && (!('adRewardDailyKey' in incoming()) || incoming().adRewardDailyKey == null || (incoming().adRewardDailyKey is string && incoming().adRewardDailyKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+            && isValidUserAdRewardClaim(userId)
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['coinsBalance', 'updatedAt'])
+            && incoming().coinsBalance is int
+            && incoming().coinsBalance >= 0
+            && isValidUserCoinsSyncFromWallet(userId)
+          )
+          || isValidUserProfileSelfEdit(userId)
+          || (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isBanned', 'bannedReason', 'bannedAt', 'updatedAt'])
+            && (!('isBanned' in incoming()) || incoming().isBanned is bool)
+            && (!('bannedReason' in incoming()) || incoming().bannedReason == null || (incoming().bannedReason is string && incoming().bannedReason.size() <= 200))
+          )
+          || (
+            isUserDocOwnedByCaller(existing(), userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['activeMatchId', 'updatedAt'])
+            && (!('activeMatchId' in incoming()) || incoming().activeMatchId == null || isValidRoomCode(incoming().activeMatchId))
+          )
+          || (
+            'lastRatedMatchKey' in incoming().diff(existing()).affectedKeys()
+            && isValidUserProfileDoc(incoming(), userId)
+            && isValidUserOnlineMatchResultUpdate(userId)
+          )
+        );
 
       allow delete: if false;
 
@@ -2417,179 +2260,48 @@ service cloud.firestore {
 
       allow update: if isSignedIn()
         && isValidId(userId)
-        && incoming().lastAction == 'daily_bonus'
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastRoomCode', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidWalletDailyBonusUpdate(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction == 'rescue_refill'
-        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidWalletRescueRefillUpdate(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction == 'initial_1000_migration'
-        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidWalletInitial1000MigrationUpdate(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction == 'ad_reward'
-        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidWalletAdRewardUpdate(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction == 'skin_purchase'
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidWalletSkinPurchaseUpdate(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction == 'exchange_to_coins'
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidWalletExchangeToCoinsUpdate(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction == 'exchange_to_credits'
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidWalletExchangeToCreditsUpdate(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction in ['stake_lock_host', 'stake_lock_guest']
-        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
         && isValidWalletDoc(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isValidWalletHostLockUpdate(userId)
-          || isValidWalletGuestLockUpdate(userId)
+          (
+            incoming().lastAction == 'daily_bonus'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastRoomCode', 'lastTxId', 'lastAction', 'updatedAt'])
+            && isValidWalletDailyBonusUpdate(userId)
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
+            && (
+              (incoming().lastAction == 'skin_purchase' && isValidWalletSkinPurchaseUpdate(userId))
+              || (incoming().lastAction == 'exchange_to_coins' && isValidWalletExchangeToCoinsUpdate(userId))
+              || (incoming().lastAction == 'exchange_to_credits' && isValidWalletExchangeToCreditsUpdate(userId))
+              || (incoming().lastAction == 'admin_adjustment' && isValidWalletAdminAdjustmentUpdate(userId))
+              || (incoming().lastAction == 'coin_purchase' && isValidWalletCoinPurchaseConfirmUpdate(userId))
+              || (
+                !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
+                && (
+                  (incoming().lastAction == 'rescue_refill' && isValidWalletRescueRefillUpdate(userId))
+                  || (incoming().lastAction == 'initial_1000_migration' && isValidWalletInitial1000MigrationUpdate(userId))
+                  || (incoming().lastAction == 'ad_reward' && isValidWalletAdRewardUpdate(userId))
+                  || (
+                    incoming().lastAction in ['stake_lock_host', 'stake_lock_guest']
+                    && (isValidWalletHostLockUpdate(userId) || isValidWalletGuestLockUpdate(userId))
+                  )
+                  || (incoming().lastAction == 'stake_refund' && isValidWalletRefundUpdate(userId))
+                  || (
+                    incoming().lastAction in ['settle_win', 'settle_loss']
+                    && (isValidWalletSettleWinUpdate(userId) || isValidWalletSettleLossUpdate(userId))
+                  )
+                  || (incoming().lastAction == 'deposit_confirm' && isValidWalletDepositConfirmUpdate(userId))
+                  || (incoming().lastAction == 'withdraw_hold' && isValidWalletWithdrawHoldUpdate(userId))
+                  || (incoming().lastAction == 'withdraw_paid' && isValidWalletWithdrawPaidUpdate(userId))
+                  || (incoming().lastAction == 'withdraw_refund' && isValidWalletWithdrawRefundUpdate(userId))
+                )
+              )
+            )
+          )
         );
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction == 'stake_refund'
-        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidWalletRefundUpdate(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction in ['settle_win', 'settle_loss']
-        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isValidWalletSettleWinUpdate(userId)
-          || isValidWalletSettleLossUpdate(userId)
-        );
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction == 'admin_adjustment'
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidWalletAdminAdjustmentUpdate(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction == 'coin_purchase'
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidWalletCoinPurchaseConfirmUpdate(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction == 'deposit_confirm'
-        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidWalletDepositConfirmUpdate(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction == 'withdraw_hold'
-        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidWalletWithdrawHoldUpdate(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction == 'withdraw_paid'
-        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidWalletWithdrawPaidUpdate(userId);
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && incoming().lastAction == 'withdraw_refund'
-        && !incoming().diff(existing()).affectedKeys().hasAny(['shopCoinsBalance'])
-        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'frozen', 'shopCoinsBalance', 'lastRoomCode', 'lastRequestId', 'lastTxId', 'lastAction', 'updatedAt'])
-        && isValidWalletDoc(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidWalletWithdrawRefundUpdate(userId);
 
       allow delete: if false;
 
@@ -2604,40 +2316,33 @@ service cloud.firestore {
           && (isActorOwner(userId) || isAdmin());
 
         allow create: if isSignedIn()
-          && incoming().type == 'daily_bonus'
-          && isValidWalletTxDailyBonusCreate(userId, txId);
-        allow create: if isSignedIn()
-          && incoming().type == 'skin_purchase'
-          && isValidWalletTxSkinPurchaseCreate(userId, txId);
-        allow create: if isSignedIn()
-          && incoming().type == 'currency_exchange'
-          && isValidWalletTxCurrencyExchangeCreate(userId, txId);
-        allow create: if isSignedIn()
-          && incoming().type == 'coins_to_credits_exchange'
-          && isValidWalletTxCoinsToCreditsCreate(userId, txId);
-        allow create: if isSignedIn()
-          && incoming().type == 'admin_adjustment'
-          && isValidWalletTxAdminAdjustmentCreate(userId, txId);
-        allow create: if isSignedIn()
-          && incoming().type == 'coin_purchase'
-          && isValidWalletTxCoinPurchaseCreate(userId, txId);
-        allow create: if isSignedIn()
-          && incoming().type in ['initial_bonus', 'initial_1000_migration', 'rescue_refill', 'ad_reward']
-          && isValidWalletTxBonusOrMigrationCreate(userId, txId);
-        allow create: if isSignedIn()
-          && incoming().type == 'stake_lock'
-          && isValidWalletTxStakeLockCreate(userId, txId);
-        allow create: if isSignedIn()
           && incoming().type in ['win', 'rake', 'loss']
           && isValidWalletTxRoomSettlement(userId, txId);
+
         allow create: if isSignedIn()
-          && incoming().type == 'stake_refund'
-          && isValidWalletTxEnvelope(userId, txId)
-          && isValidWalletTxRefund(userId, txId);
-        allow create: if isSignedIn()
-          && incoming().type in ['withdraw_hold', 'withdraw_paid', 'withdraw_refund', 'deposit_confirm']
-          && isValidWalletTxEnvelope(userId, txId)
-          && isValidWalletTxCashier(userId, txId);
+          && (
+            (incoming().type == 'daily_bonus' && isValidWalletTxDailyBonusCreate(userId, txId))
+            || (incoming().type == 'skin_purchase' && isValidWalletTxSkinPurchaseCreate(userId, txId))
+            || (incoming().type == 'currency_exchange' && isValidWalletTxCurrencyExchangeCreate(userId, txId))
+            || (incoming().type == 'coins_to_credits_exchange' && isValidWalletTxCoinsToCreditsCreate(userId, txId))
+            || (incoming().type == 'admin_adjustment' && isValidWalletTxAdminAdjustmentCreate(userId, txId))
+            || (incoming().type == 'coin_purchase' && isValidWalletTxCoinPurchaseCreate(userId, txId))
+            || (
+              incoming().type in ['initial_bonus', 'initial_1000_migration', 'rescue_refill', 'ad_reward']
+              && isValidWalletTxBonusOrMigrationCreate(userId, txId)
+            )
+            || (incoming().type == 'stake_lock' && isValidWalletTxStakeLockCreate(userId, txId))
+            || (
+              incoming().type == 'stake_refund'
+              && isValidWalletTxEnvelope(userId, txId)
+              && isValidWalletTxRefund(userId, txId)
+            )
+            || (
+              incoming().type in ['withdraw_hold', 'withdraw_paid', 'withdraw_refund', 'deposit_confirm']
+              && isValidWalletTxEnvelope(userId, txId)
+              && isValidWalletTxCashier(userId, txId)
+            )
+          );
 
         allow update, delete: if false;
       }
@@ -2746,19 +2451,6 @@ service cloud.firestore {
         );
 
       allow delete: if false;
-    }
-
-    function isValidPlatformLedgerCreate(entryId) {
-      let roomAfter = getAfter(/databases/$(database)/documents/rooms/$(entryId)).data;
-      return isSignedIn()
-        && isValidRoomCode(entryId)
-        && isValidPlatformLedgerEntry(incoming(), entryId)
-        && incoming().createdAt == request.time
-        && (isActorOwner(incoming().hostUid) || isActorOwner(incoming().guestUid))
-        && roomAfter.status == 'match_over'
-        && roomAfter.payoutSettled == true
-        && roomAfter.rakeAmount == incoming().rakeAmount
-        && roomAfter.pot == incoming().pot;
     }
 
     match /platformLedger/{entryId} {
