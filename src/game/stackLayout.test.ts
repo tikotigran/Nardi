@@ -16,20 +16,51 @@ test('computePointCheckerGeometry keeps checker within column width and half-hei
   assert.ok(mobile.maxStackHeight <= 167);
 });
 
-test('computeCheckerStackLayout uses compact ~31% fish-scale diameter step for 2-6 checkers', () => {
-  const diameter = 40;
-  const maxStackHeight = 250;
+test('computeCheckerStackLayout places 1-5 checkers without overlap (step = diameter)', () => {
+  const diameter = 24;
+  const maxStackHeight = 195;
 
-  for (const count of [2, 3, 4, 5, 6]) {
+  const one = computeCheckerStackLayout({
+    count: 1,
+    checkerDiameter: diameter,
+    maxStackHeight,
+  });
+  assert.deepEqual(one.offsets, [0]);
+  assert.equal(one.stepY, 0);
+  assert.equal(one.totalHeight, diameter);
+
+  for (const count of [2, 3, 4, 5]) {
     const layout = computeCheckerStackLayout({
       count,
       checkerDiameter: diameter,
       maxStackHeight,
     });
     assert.equal(layout.offsets.length, count);
-    assert.equal(layout.stepY, 12.4); // 31% of 40px
+    assert.equal(layout.stepY, diameter);
     assert.equal(layout.offsets[0], 0);
-    assert.ok(layout.totalHeight <= maxStackHeight);
+    assert.equal(layout.offsets[count - 1], (count - 1) * diameter);
+    assert.equal(layout.totalHeight, count * diameter);
+  }
+});
+
+test('computeCheckerStackLayout compresses 6-15 checkers uniformly within maxStackHeight', () => {
+  const diameter = 24;
+  const maxStackHeight = 195;
+
+  for (let count = 6; count <= 15; count += 1) {
+    const expectedStep = Math.min(diameter, (maxStackHeight - diameter) / (count - 1));
+    const layout = computeCheckerStackLayout({
+      count,
+      checkerDiameter: diameter,
+      maxStackHeight,
+    });
+    assert.equal(layout.offsets.length, count);
+    assert.equal(layout.offsets[0], 0);
+    assert.equal(layout.stepY, Math.round(expectedStep * 100) / 100);
+    assert.ok(layout.totalHeight <= maxStackHeight + 0.05);
+    for (let i = 1; i < layout.offsets.length; i += 1) {
+      assert.ok(layout.offsets[i] > layout.offsets[i - 1]);
+    }
   }
 });
 
@@ -45,7 +76,7 @@ test('computeCheckerStackLayout dynamically compresses 15 checkers on tight heig
 
   assert.equal(head15.offsets.length, 15);
   assert.equal(head15.offsets[0], 0);
-  assert.equal(head15.stepY, 10); // compressed from 13.02px to (182 - 42) / 14 = 10px
+  assert.equal(head15.stepY, 10); // (182 - 42) / 14 = 10px
   assert.ok(head15.totalHeight <= tightHeight + 0.01);
 
   // Strictly monotonic overlap

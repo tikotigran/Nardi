@@ -119,7 +119,7 @@ test('15-checker stack automatically compresses to respect themed maxStackHeight
     maxStackHeight: geo.maxStackHeight,
     stepPercent: 60,
   });
-  assert.equal(stack5.stepY, Math.round(geo.checkerDiameter * 0.6 * 100) / 100);
+  assert.equal(stack5.stepY, geo.checkerDiameter);
 });
 
 test('buildThemePreviewBoardState includes a 15-checker point plus 2-5 checker stacks for live preview', () => {

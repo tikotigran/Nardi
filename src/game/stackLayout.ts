@@ -72,10 +72,6 @@ export function computeCheckerStackLayout(params: {
   const count = Math.max(0, Math.floor(params.count));
   const checkerDiameter = Math.max(12, params.checkerDiameter);
   const maxStackHeight = Math.max(checkerDiameter, params.maxStackHeight);
-  const stepRatio =
-    typeof params.stepPercent === 'number' && Number.isFinite(params.stepPercent)
-      ? Math.max(0.25, Math.min(0.95, params.stepPercent / 100))
-      : 0.31;
 
   if (count === 0) {
     return {
@@ -97,9 +93,11 @@ export function computeCheckerStackLayout(params: {
     };
   }
 
-  const fitStep = Math.max(1.5, (maxStackHeight - checkerDiameter) / (count - 1));
-  const nominalMaxStep = checkerDiameter * stepRatio;
-  const stepY = Math.min(nominalMaxStep, fitStep);
+  const rawStep =
+    count <= 5
+      ? checkerDiameter
+      : Math.min(checkerDiameter, (maxStackHeight - checkerDiameter) / (count - 1));
+  const stepY = Math.max(1.5, rawStep);
 
   const offsets = Array.from({ length: count }, (_, idx) =>
     Math.round(idx * stepY * 100) / 100
