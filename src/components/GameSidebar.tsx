@@ -360,13 +360,13 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
           data-testid="mobile-waiting-opponent-slot"
           aria-live="polite"
         >
-          <div className="relative w-[64px] h-[64px] rounded-full border border-dashed border-[var(--color-accent)]/50 bg-emerald-950/25 flex items-center justify-center">
+          <div className="relative w-[80px] h-[80px] rounded-full border border-dashed border-[var(--color-accent)]/50 bg-emerald-950/25 flex items-center justify-center">
             <span
               className="absolute inset-0 rounded-full border border-[var(--color-accent)]/25 animate-waiting-ring pointer-events-none"
               aria-hidden="true"
             />
             <UserRound
-              className="w-6 h-6 text-[var(--color-accent)]/80 animate-pulse"
+              className="w-7 h-7 text-[var(--color-accent)]/80 animate-pulse"
               aria-hidden="true"
             />
           </div>
@@ -403,9 +403,9 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     const arcFraction = isClockActive
       ? Math.max(0, Math.min(1, rawRingSec / totalForArc))
       : 1;
-    const ringRadius = 29.5;
+    const ringRadius = 37;
     const ringCircumference = 2 * Math.PI * ringRadius;
-    const ringDashOffset = ringCircumference * (1 - arcFraction);
+    const ringDashOffset = -ringCircumference * (1 - arcFraction);
     const ringStrokeColor = !isClockActive
       ? 'rgba(255, 255, 255, 0.22)'
       : isLowClock
@@ -445,27 +445,27 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         }`}
       >
         {/* Minimalist Circular Avatar with Thin Timer Ring & Top-Right Seconds Pill */}
-        <div className="relative w-[64px] h-[64px] flex items-center justify-center shrink-0">
+        <div className="relative w-[80px] h-[80px] flex items-center justify-center shrink-0">
           <svg
-            viewBox="0 0 64 64"
+            viewBox="0 0 80 80"
             className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
             aria-hidden="true"
           >
             <circle
-              cx="32"
-              cy="32"
+              cx="40"
+              cy="40"
               r={ringRadius}
               fill="none"
               stroke={trackStrokeColor}
-              strokeWidth="2.3"
+              strokeWidth="2.5"
             />
             <circle
-              cx="32"
-              cy="32"
+              cx="40"
+              cy="40"
               r={ringRadius}
               fill="none"
               stroke={ringStrokeColor}
-              strokeWidth="2.3"
+              strokeWidth="2.5"
               strokeLinecap="round"
               strokeDasharray={ringCircumference}
               strokeDashoffset={ringDashOffset}
@@ -480,7 +480,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
           </svg>
 
           <div
-            className={`relative w-[54px] h-[54px] rounded-full overflow-hidden bg-[#0a1310] transition-all ${
+            className={`relative w-[68px] h-[68px] rounded-full overflow-hidden bg-[#0a1310] transition-all ${
               isTurn
                 ? 'brightness-[1.08] contrast-[1.03]'
                 : 'brightness-[0.82] opacity-90'
@@ -497,7 +497,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
           {ringText && (
             <span
               data-testid={`turn-timer-${side}`}
-              className={`absolute -top-0.5 -right-2.5 font-mono-tabular text-[11px] font-bold leading-none px-1.5 py-[3px] rounded-full border shadow-[0_2px_6px_rgba(0,0,0,0.45)] ${
+              className={`absolute -top-0.5 -right-2 font-mono-tabular text-[11px] font-bold leading-none px-1.5 py-[3px] rounded-full border shadow-[0_2px_6px_rgba(0,0,0,0.45)] ${
                 isLowClock
                   ? 'bg-[#2e1413]/95 border-[#f87171]/65 text-[#fca5a5]'
                   : isClockActive
@@ -530,7 +530,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               className="w-[11px] h-[11px] rounded-full shrink-0 inline-block"
             />
           </div>
-          {nameSub ? (
+          {!player.isBot && nameSub ? (
             <div className="text-[11px] font-normal leading-[1.15] text-white/55 whitespace-normal break-words max-w-full">
               {nameSub}
             </div>
@@ -705,10 +705,10 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         data-testid="mobile-top-hud"
       >
         {/* Row 1: Borderless Avatars + Center Score / Mode & Time / Pot */}
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 px-1">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 px-3">
           {renderMobilePlayerCard(mobileLeftSide)}
 
-          <div className="flex flex-col items-center justify-center pt-2 min-w-[96px] text-center">
+          <div className="flex flex-col items-center justify-center pt-3 min-w-[92px] text-center">
             <div
               className="flex items-baseline justify-center gap-1.5 font-mono-tabular text-[26px] font-bold leading-none tracking-[0.04em] text-white"
               data-testid="mobile-match-score"
@@ -749,8 +749,8 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         </div>
 
         {/* Row 2: Thin Action Row (Mute + Auto-roll left, Undo + White Flag Surrender right) */}
-        <div className="flex items-center justify-between gap-2 px-1">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-2 px-3.5">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={onToggleMute}
@@ -783,7 +783,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
             {isWaitingForOpponent ? (
               <button
                 type="button"
