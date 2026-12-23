@@ -11,7 +11,6 @@ import {
   DEFAULT_BOARD_THEME,
   adjustHexColor,
   computeBoardLayoutMetrics,
-  computeMobilePreviewAspectRatio,
   deriveBoardSurfaceCssVars,
   hexToRgba,
 } from '../game/boardTheme';
@@ -1794,10 +1793,20 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     : isForcedDesktop
       ? 'gap-0'
       : 'gap-1 md:gap-0';
-  const frameMaxHeightClass = previewMode
+  const useMobileUnifiedSizing = isForcedMobile;
+  const rootFlexClass =
+    previewMode && isForcedDesktop ? '' : 'flex-1 min-h-0 justify-center';
+  const frameFlexClass = useMobileUnifiedSizing
+    ? layoutMetrics.isMaxHeightMode
+      ? 'flex-1 min-h-0 max-h-full'
+      : 'flex-none min-h-0 max-h-full'
+    : previewMode
+      ? ''
+      : 'flex-1 min-h-0';
+  const frameMaxHeightClass = useMobileUnifiedSizing
     ? ''
-    : isForcedMobile
-      ? 'max-h-[var(--board-height)]'
+    : previewMode
+      ? ''
       : isForcedDesktop
         ? 'max-h-none'
         : 'max-h-[var(--board-height)] md:max-h-none';
@@ -1816,14 +1825,30 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     : isForcedDesktop
       ? 'flex'
       : 'hidden md:flex';
+  const fieldHeightStyle: React.CSSProperties | undefined = useMobileUnifiedSizing
+    ? layoutMetrics.isMaxHeightMode
+      ? undefined
+      : {
+          aspectRatio: layoutMetrics.fieldAspectRatio,
+          width: '100%',
+          height: 'auto',
+        }
+    : previewMode
+      ? { minHeight: 'var(--board-field-height)' }
+      : undefined;
+  const fieldHeightClass = useMobileUnifiedSizing
+    ? layoutMetrics.isMaxHeightMode
+      ? 'flex-1 min-h-[200px]'
+      : 'flex-none w-full min-h-[200px] max-h-full'
+    : previewMode
+      ? 'flex-1'
+      : 'flex-1 min-h-[200px] md:min-h-[340px] lg:min-h-0';
 
   return (
     <div
       ref={boardRootRef}
       style={boardContainerStyle}
-      className={`relative w-full max-w-[820px] ${
-        previewMode ? '' : 'flex-1 min-h-0 justify-center'
-      } mx-auto flex flex-col ${rootGapClass}`}
+      className={`relative w-full max-w-[820px] ${rootFlexClass} mx-auto flex flex-col ${rootGapClass}`}
       data-testid="backgammon-board"
       data-layout-mode={layoutMode}
       data-board-height-mode={layoutMetrics.isMaxHeightMode ? 'max' : 'custom'}
@@ -1846,9 +1871,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           padding: `${resolvedTheme.frameWidthPx}px`,
           borderRadius: `${resolvedTheme.boardBorderRadiusPx}px`,
         }}
-        className={`relative w-full ${
-          previewMode ? '' : 'flex-1 min-h-0'
-        } ${frameMaxHeightClass} wood-frame shadow-[0_24px_65px_rgba(0,0,0,0.72)] border flex flex-col`}
+        className={`relative w-full ${frameFlexClass} ${frameMaxHeightClass} wood-frame shadow-[0_24px_65px_rgba(0,0,0,0.72)] border flex flex-col`}
       >
         {state.turnPhase === 'no_moves' && (
           <div
@@ -1864,7 +1887,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
         <div className={`flex-1 min-h-0 grid ${frameGridClass}`}>
           {/* Playing Field Container */}
-          <div className="flex flex-col h-full min-h-0">
+          <div
+            className={`flex flex-col ${
+              useMobileUnifiedSizing && !layoutMetrics.isMaxHeightMode ? '' : 'h-full'
+            } min-h-0`}
+          >
             {resolvedTheme.showPointNumbers && (
               <BoardNumberRail
                 leftPts={boardLayout.topLeft}
@@ -1878,19 +1905,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             {/* Main Playing Field: Left 6 | Bar | Right 6 */}
             <div
               style={{
-                ...(previewMode
-                  ? isForcedMobile
-                    ? {
-                        aspectRatio: computeMobilePreviewAspectRatio(
-                          resolvedTheme.boardMaxHeightPercent
-                        ),
-                        width: '100%',
-                        height: 'auto',
-                      }
-                    : {
-                        minHeight: 'var(--board-field-height)',
-                      }
-                  : undefined),
+                ...fieldHeightStyle,
                 borderColor: fieldBorderColor,
               }}
               data-board-skin={skinAssets?.boardId ?? 'board_default'}
@@ -1903,11 +1918,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   ? 'fallback'
                   : 'preset'
               }
-              className={`relative ${
-                previewMode && isForcedMobile ? 'flex-none min-h-[200px]' : 'flex-1'
-              } ${
-                previewMode ? '' : 'min-h-[200px] md:min-h-[340px] lg:min-h-0'
-              } rounded-lg wood-field border-2 shadow-inner overflow-hidden grid ${fieldBarColsClass}`}
+              className={`relative ${fieldHeightClass} rounded-lg wood-field border-2 shadow-inner overflow-hidden grid ${fieldBarColsClass}`}
             >
               {useCustomBoardImage && boardImageUrl && (
                 <>

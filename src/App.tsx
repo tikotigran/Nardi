@@ -5164,6 +5164,7 @@ export default function App() {
               viewerSide={room.localSide ?? 'white'}
               theme={effectiveBoardTheme}
               skinAssets={activeSkinAssets}
+              layoutMode={activeBoardDevice}
               preferThemeBarWidth={
                 boardThemeProfiles.desktop.barWidthPx !==
                   boardThemeProfiles.mobile.barWidthPx ||

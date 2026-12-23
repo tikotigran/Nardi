@@ -2037,83 +2037,189 @@ export const BoardDesignCustomizer = forwardRef<
               </button>
             </div>
 
-            <div
-              style={previewEnvCssVars as React.CSSProperties}
-              className={`wood-table-bg flex flex-col gap-2 overflow-hidden transition-all duration-200 ${
-                activeDevice === 'mobile'
-                  ? 'w-full max-w-[404px] mx-auto rounded-[28px] border-2 border-[var(--color-accent-border)]/60 p-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.5)]'
-                  : 'w-full rounded-xl border border-[var(--color-border-subtle)]/80 p-2 sm:p-3'
-              }`}
-              data-testid="design-live-preview-wrapper"
-              data-preview-device={activeDevice}
-            >
-              <div className="flex items-center justify-between gap-2 px-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-                <span className="inline-flex items-center gap-1">
-                  {activeDevice === 'mobile' ? (
+            {activeDevice === 'mobile' ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 px-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                  <span className="inline-flex items-center gap-1">
                     <Smartphone className="w-3 h-3 text-[var(--color-accent)]" />
-                  ) : (
-                    <Monitor className="w-3 h-3 text-[var(--color-accent)]" />
-                  )}
-                  <span>
-                    {activeDevice === 'mobile'
-                      ? 'Пропорции Mobile / Telegram Mini App'
-                      : 'Пропорции ПК (широкий экран)'}
+                    <span>Mobile 390×844 / Telegram Mini App</span>
                   </span>
-                </span>
-                <span className="font-mono-tabular text-[var(--color-accent)]">
-                  Бар {draftTheme.barWidthPx}px
-                </span>
+                  <span className="font-mono-tabular text-[var(--color-accent)]">
+                    Бар {draftTheme.barWidthPx}px · H {draftTheme.boardMaxHeightPercent}%
+                  </span>
+                </div>
+
+                {/* Inner viewport is 390×844 CSS px (max-w-[394px] accounts for border-2) */}
+                <div
+                  style={previewEnvCssVars as React.CSSProperties}
+                  className="wood-table-bg w-full max-w-[394px] aspect-[390/844] mx-auto rounded-[28px] border-2 border-[var(--color-accent-border)]/60 p-1 shadow-[0_18px_40px_rgba(0,0,0,0.5)] flex flex-col justify-between gap-1 overflow-hidden touch-none"
+                  data-testid="design-live-preview-wrapper"
+                  data-preview-device="mobile"
+                >
+                  {/* Mock mobile opponent header bar matching GameSidebar height */}
+                  <div
+                    className="shrink-0 h-[44px] rounded-xl border px-2.5 flex items-center justify-between gap-2 text-[11px]"
+                    style={{
+                      backgroundColor: draftTheme.panelBgColor,
+                      borderColor: previewEnvCssVars['--app-panel-border'],
+                    }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-7 h-7 rounded-lg bg-[var(--color-surface-elevated)] border border-[var(--color-border)] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[var(--color-text)] truncate leading-tight">
+                          Соперник
+                        </div>
+                        <div className="text-[10px] text-[var(--color-text-muted)] leading-tight">
+                          Ход игры
+                        </div>
+                      </div>
+                    </div>
+                    <span className="font-mono-tabular text-[11px] font-bold px-2 py-0.5 rounded-md border border-[var(--color-border)] text-[var(--color-text)] shrink-0">
+                      0 : 0
+                    </span>
+                  </div>
+
+                  {/* Real BackgammonBoard in the exact same flex-1 min-h-0 justify-center slot as App.tsx */}
+                  <div className="relative flex-1 min-w-0 min-h-0 flex flex-col justify-center items-center">
+                    <BackgammonBoard
+                      state={previewState}
+                      viewerSide={previewSide}
+                      theme={draftTheme}
+                      skinAssets={skinAssets}
+                      preferThemeBarWidth
+                      layoutMode="mobile"
+                      previewMode
+                      legalSteps={EMPTY_STEPS}
+                      moveOptionsForSelected={EMPTY_OPTIONS}
+                      selectedSource={null}
+                      isHumanTurn={false}
+                      diceRolling={previewDiceRolling}
+                      diceRollNonce={previewDiceNonce}
+                      canClickBoardToRoll={false}
+                      onSelectSource={NOOP}
+                      onExecuteOption={NOOP}
+                      onBoardRoll={NOOP}
+                      onAnimatingChange={setPreviewCheckerAnimating}
+                      onCheckerLanded={() =>
+                        previewCheckerPlaceSound(draftTheme.checkerSoundUrl)
+                      }
+                    />
+                  </div>
+
+                  {/* Bottom action bar + player footer matching App.tsx / GameSidebar */}
+                  <div className="shrink-0 flex flex-col gap-1">
+                    <div
+                      className="w-full h-[38px] flex items-center justify-end gap-1.5 px-2 rounded-lg border"
+                      style={{
+                        backgroundColor: draftTheme.panelBgColor,
+                        borderColor: previewEnvCssVars['--app-panel-border'],
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={handleTestDiceRoll}
+                        className="w-full h-[28px] rounded-md text-xs font-bold cursor-pointer hover:brightness-110 transition-all"
+                        style={{
+                          backgroundColor: draftTheme.accentColor,
+                          color: previewEnvCssVars['--app-accent-text'],
+                        }}
+                      >
+                        {t('boardRollBtnNormal')}
+                      </button>
+                    </div>
+                    <div
+                      className="w-full h-[46px] rounded-xl border px-2.5 flex items-center justify-between gap-2 text-[11px]"
+                      style={{
+                        backgroundColor: draftTheme.panelBgColor,
+                        borderColor: previewEnvCssVars['--app-panel-border'],
+                      }}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-7 h-7 rounded-lg bg-[var(--color-surface-elevated)] border border-[var(--color-accent-border)] shrink-0" />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[var(--color-text)] truncate leading-tight">
+                            Вы
+                          </div>
+                          <div className="text-[10px] text-[var(--color-text-muted)] leading-tight">
+                            Фишки: {draftTheme.checkerAnimationDurationMs} мс
+                          </div>
+                        </div>
+                      </div>
+                      <span className="text-[10px] text-[var(--color-text-muted)] font-mono-tabular shrink-0">
+                        Зары: {draftTheme.diceAnimationDurationMs} мс
+                      </span>
+                    </div>
+                  </div>
+                </div>
               </div>
-
-              <BackgammonBoard
-                state={previewState}
-                viewerSide={previewSide}
-                theme={draftTheme}
-                skinAssets={skinAssets}
-                preferThemeBarWidth
-                layoutMode={activeDevice}
-                previewMode
-                legalSteps={EMPTY_STEPS}
-                moveOptionsForSelected={EMPTY_OPTIONS}
-                selectedSource={null}
-                isHumanTurn={false}
-                diceRolling={previewDiceRolling}
-                diceRollNonce={previewDiceNonce}
-                canClickBoardToRoll={false}
-                onSelectSource={NOOP}
-                onExecuteOption={NOOP}
-                onBoardRoll={NOOP}
-                onAnimatingChange={setPreviewCheckerAnimating}
-                onCheckerLanded={() =>
-                  previewCheckerPlaceSound(draftTheme.checkerSoundUrl)
-                }
-              />
-
-              {/* Mini preview of surrounding panels & interactive accent button */}
+            ) : (
               <div
-                className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-[11px]"
-                style={{
-                  backgroundColor: draftTheme.panelBgColor,
-                  borderColor: previewEnvCssVars['--app-panel-border'],
-                }}
+                style={previewEnvCssVars as React.CSSProperties}
+                className="wood-table-bg flex flex-col gap-2 overflow-hidden transition-all duration-200 w-full rounded-xl border border-[var(--color-border-subtle)]/80 p-2 sm:p-3"
+                data-testid="design-live-preview-wrapper"
+                data-preview-device="desktop"
               >
-                <span className="text-[var(--color-text-secondary)] truncate">
-                  Фишки: {draftTheme.checkerAnimationDurationMs} мс · Зары:{' '}
-                  {draftTheme.diceAnimationDurationMs} мс
-                </span>
-                <button
-                  type="button"
-                  onClick={handleTestDiceRoll}
-                  className="px-2.5 py-1 rounded-md font-bold shrink-0 cursor-pointer hover:brightness-110 transition-all"
+                <div className="flex items-center justify-between gap-2 px-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                  <span className="inline-flex items-center gap-1">
+                    <Monitor className="w-3 h-3 text-[var(--color-accent)]" />
+                    <span>Пропорции ПК (широкий экран)</span>
+                  </span>
+                  <span className="font-mono-tabular text-[var(--color-accent)]">
+                    Бар {draftTheme.barWidthPx}px
+                  </span>
+                </div>
+
+                <BackgammonBoard
+                  state={previewState}
+                  viewerSide={previewSide}
+                  theme={draftTheme}
+                  skinAssets={skinAssets}
+                  preferThemeBarWidth
+                  layoutMode="desktop"
+                  previewMode
+                  legalSteps={EMPTY_STEPS}
+                  moveOptionsForSelected={EMPTY_OPTIONS}
+                  selectedSource={null}
+                  isHumanTurn={false}
+                  diceRolling={previewDiceRolling}
+                  diceRollNonce={previewDiceNonce}
+                  canClickBoardToRoll={false}
+                  onSelectSource={NOOP}
+                  onExecuteOption={NOOP}
+                  onBoardRoll={NOOP}
+                  onAnimatingChange={setPreviewCheckerAnimating}
+                  onCheckerLanded={() =>
+                    previewCheckerPlaceSound(draftTheme.checkerSoundUrl)
+                  }
+                />
+
+                {/* Mini preview of surrounding panels & interactive accent button */}
+                <div
+                  className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-[11px]"
                   style={{
-                    backgroundColor: draftTheme.accentColor,
-                    color: previewEnvCssVars['--app-accent-text'],
+                    backgroundColor: draftTheme.panelBgColor,
+                    borderColor: previewEnvCssVars['--app-panel-border'],
                   }}
                 >
-                  {t('boardRollBtnNormal')}
-                </button>
+                  <span className="text-[var(--color-text-secondary)] truncate">
+                    Фишки: {draftTheme.checkerAnimationDurationMs} мс · Зары:{' '}
+                    {draftTheme.diceAnimationDurationMs} мс
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleTestDiceRoll}
+                    className="px-2.5 py-1 rounded-md font-bold shrink-0 cursor-pointer hover:brightness-110 transition-all"
+                    style={{
+                      backgroundColor: draftTheme.accentColor,
+                      color: previewEnvCssVars['--app-accent-text'],
+                    }}
+                  >
+                    {t('boardRollBtnNormal')}
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[var(--color-text-muted)] font-mono-tabular">

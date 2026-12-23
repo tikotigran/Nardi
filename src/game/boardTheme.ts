@@ -881,12 +881,22 @@ export function deriveBoardSurfaceCssVars(
   };
 }
 
-export const BOARD_REFERENCE_MOBILE_FIELD_WIDTH_PX = 340;
+export const BOARD_MOBILE_VIEWPORT = {
+  widthPx: 390,
+  heightPx: 844,
+  outerPaddingXPx: 4, // matches <main className="px-1 py-1">
+  frameBorderTotalPx: 2, // border (1px left + 1px right)
+  fieldBorderTotalPx: 4, // border-2 (2px left + 2px right)
+} as const;
+
+export const BOARD_REFERENCE_MOBILE_FIELD_WIDTH_PX = 368;
 
 export interface BoardLayoutMetrics {
+  /** Reference playing-field width on a standard 390px phone viewport. */
+  referenceFieldWidthPx: number;
   /** Playing-field height in pixels derived from boardMaxHeightPercent. */
   fieldHeightPx: number;
-  /** CSS aspect-ratio value matching the mobile preview proportions (width / height). */
+  /** CSS aspect-ratio value (width / height) shared 1-to-1 by preview and phone. */
   fieldAspectRatio: string;
   /** Outer wooden frame height in pixels (field + top/bottom frame padding + borders + optional rails). */
   frameHeightPx: number;
@@ -905,8 +915,9 @@ export interface BoardLayoutMetrics {
 }
 
 /**
- * Single shared board height/proportion formula used by both the Admin
+ * Single shared board height/proportion formula used by BOTH the Admin
  * Mobile/Desktop preview and the live match screen so proportions match 1-to-1.
+ * Larger boardMaxHeightPercent strictly increases board height (no inversion).
  */
 export function computeBoardLayoutMetrics(
   theme: Pick<BoardThemeConfig, 'boardMaxHeightPercent' | 'frameWidthPx' | 'showPointNumbers'>,
@@ -928,21 +939,42 @@ export function computeBoardLayoutMetrics(
   const showPointNumbers = Boolean(theme.showPointNumbers);
   const isMaxHeightMode = pct >= 98;
 
+  const referenceFieldWidthPx = Math.max(
+    280,
+    BOARD_MOBILE_VIEWPORT.widthPx -
+      BOARD_MOBILE_VIEWPORT.outerPaddingXPx * 2 -
+      frameWidthPx * 2 -
+      BOARD_MOBILE_VIEWPORT.frameBorderTotalPx -
+      BOARD_MOBILE_FIELD_BORDER_TOTAL_PX
+  );
+
+  // Monotonic height/width ratio for Mobile: 0.62 at 35%, 0.86 at 55%, ~1.36 at 97%
+  const pctRatio =
+    (pct - b.boardMaxHeightPercent.min) /
+    (b.boardMaxHeightPercent.max - b.boardMaxHeightPercent.min);
+  const mobileHeightToWidth = 0.62 + pctRatio * 0.78;
+  const mobileFieldHeightPx = Math.round(referenceFieldWidthPx * mobileHeightToWidth);
+  const mobileWidthToHeight = 1 / mobileHeightToWidth;
+
   const fieldHeightPx =
     device === 'mobile'
-      ? Math.round(280 + pct * 3.4)
+      ? mobileFieldHeightPx
       : Math.round(230 + pct * 3.1);
 
   const numberRailsOverheadPx = showPointNumbers ? 36 : 0;
   const frameOverheadPx = frameWidthPx * 2 + 4 + numberRailsOverheadPx;
   const frameHeightPx = fieldHeightPx + frameOverheadPx;
-  const fieldAspectRatio = `${BOARD_REFERENCE_MOBILE_FIELD_WIDTH_PX} / ${fieldHeightPx}`;
+  const fieldAspectRatio =
+    device === 'mobile'
+      ? `${mobileWidthToHeight.toFixed(3)} / 1`
+      : `${referenceFieldWidthPx} / ${fieldHeightPx}`;
   const boardHeightCss = isMaxHeightMode ? '100%' : `${frameHeightPx}px`;
   const desktopMainMaxHeightCss = isMaxHeightMode
     ? '98dvh'
     : `min(98dvh, ${Math.round(420 + pct * 5)}px)`;
 
   return {
+    referenceFieldWidthPx,
     fieldHeightPx,
     fieldAspectRatio,
     frameHeightPx,
@@ -958,21 +990,23 @@ export function computeBoardLayoutMetrics(
   };
 }
 
+const BOARD_MOBILE_FIELD_BORDER_TOTAL_PX = BOARD_MOBILE_VIEWPORT.fieldBorderTotalPx;
+
 /**
- * Computes the playing-field CSS aspect-ratio (width / height) for the Admin
- * Mobile preview so it matches the compact real-phone proportions (~1.40 at
- * default 55%) instead of forcing the tall desktop-scaled pixel height.
- * Does not affect the live match screen (previewMode === false).
+ * Delegates directly to computeBoardLayoutMetrics so the Admin Mobile preview
+ * and the real phone match screen always share the exact same formula.
  */
 export function computeMobilePreviewAspectRatio(
   boardMaxHeightPercent: number
 ): string {
-  const b = BOARD_THEME_BOUNDS.boardMaxHeightPercent;
-  const pct = clampInt(boardMaxHeightPercent, b.min, b.max, b.defaultVal);
-  // height / width ratio: 0.56 at 35%, ~0.714 at 55% (aspect ~1.40), 1.06 at 100%
-  const heightToWidth = 0.56 + ((pct - b.min) / (b.max - b.min)) * 0.5;
-  const widthToHeight = 1 / heightToWidth;
-  return `${widthToHeight.toFixed(3)} / 1`;
+  return computeBoardLayoutMetrics(
+    {
+      boardMaxHeightPercent,
+      frameWidthPx: DEFAULT_BOARD_THEME.frameWidthPx,
+      showPointNumbers: false,
+    },
+    'mobile'
+  ).fieldAspectRatio;
 }
 
 /**

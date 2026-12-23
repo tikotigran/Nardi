@@ -9,6 +9,7 @@ import {
   areBoardThemeProfilesEqual,
   areBoardThemesEqual,
   buildThemePreviewBoardState,
+  computeBoardLayoutMetrics,
   computeMobilePreviewAspectRatio,
   deriveAppThemeCssVars,
   deriveBoardSurfaceCssVars,
@@ -437,9 +438,11 @@ test('desktop and mobile board theme profiles serialize independently without du
   assert.ok(customizerSrc.includes('design-device-toggle'));
   assert.ok(customizerSrc.includes('design-device-desktop'));
   assert.ok(customizerSrc.includes('design-device-mobile'));
-  assert.ok(customizerSrc.includes('data-preview-device={activeDevice}'));
+  assert.ok(customizerSrc.includes('data-preview-device="mobile"'));
+  assert.ok(customizerSrc.includes('data-preview-device="desktop"'));
   assert.ok(customizerSrc.includes('skinAssets={skinAssets}'));
-  assert.ok(customizerSrc.includes('layoutMode={activeDevice}'));
+  assert.ok(customizerSrc.includes('layoutMode="mobile"'));
+  assert.ok(customizerSrc.includes('layoutMode="desktop"'));
   assert.ok(customizerSrc.includes('preferThemeBarWidth'));
   assert.ok(customizerSrc.includes('mergeWithLatest: true'));
 
@@ -468,24 +471,68 @@ test('firestore.rules keeps config/boardTheme validation compact and under the 1
   assert.ok(rulesSrc.includes("('desktop' in data && 'mobile' in data) || isValidBoardThemeProfileMap(data)"));
 });
 
-test('computeMobilePreviewAspectRatio matches compact phone proportions and scales smoothly with slider', () => {
+test('mobile board height/aspect formula is unified 1-to-1 between Admin preview, live phone, and Firestore round-trip', () => {
   const parse = (css: string) => Number(css.split('/')[0].trim());
-  const atMin = parse(computeMobilePreviewAspectRatio(10));
-  const at35 = parse(computeMobilePreviewAspectRatio(35));
-  const at55 = parse(computeMobilePreviewAspectRatio(55));
-  const at75 = parse(computeMobilePreviewAspectRatio(75));
-  const at100 = parse(computeMobilePreviewAspectRatio(100));
-  const atOver = parse(computeMobilePreviewAspectRatio(150));
+  const m = (pct: number, frameWidthPx = 10) =>
+    computeBoardLayoutMetrics(
+      { boardMaxHeightPercent: pct, frameWidthPx, showPointNumbers: false },
+      'mobile'
+    );
 
-  assert.equal(atMin, at35);
-  assert.equal(atOver, at100);
-  // Real phone screenshot measures ~1.41 width/height at default 55%
-  assert.ok(at55 >= 1.35 && at55 <= 1.45, `expected ~1.40 at 55%, got ${at55}`);
-  // Increasing boardMaxHeightPercent makes the field taller (lower width/height ratio)
-  assert.ok(at35 > at55 && at55 > at75 && at75 > at100);
+  const mMin = m(10);
+  const m35 = m(35);
+  const m55 = m(55);
+  const m75 = m(75);
+  const m95 = m(95);
+  const m100 = m(100);
+  const mOver = m(150);
 
+  assert.equal(mMin.fieldHeightPx, m35.fieldHeightPx);
+  assert.equal(mOver.fieldHeightPx, m100.fieldHeightPx);
+  // computeMobilePreviewAspectRatio delegates to the exact same formula
+  assert.equal(computeMobilePreviewAspectRatio(55), m55.fieldAspectRatio);
+  assert.equal(computeMobilePreviewAspectRatio(75), m75.fieldAspectRatio);
+
+  // Strictly monotonic: larger slider value => taller board (lower width/height ratio), no sign flip
+  assert.ok(m35.fieldHeightPx < m55.fieldHeightPx);
+  assert.ok(m55.fieldHeightPx < m75.fieldHeightPx);
+  assert.ok(m75.fieldHeightPx < m95.fieldHeightPx);
+  assert.ok(m95.fieldHeightPx < m100.fieldHeightPx);
+  assert.ok(
+    parse(m35.fieldAspectRatio) > parse(m55.fieldAspectRatio) &&
+      parse(m55.fieldAspectRatio) > parse(m75.fieldAspectRatio) &&
+      parse(m75.fieldAspectRatio) > parse(m95.fieldAspectRatio) &&
+      parse(m95.fieldAspectRatio) > parse(m100.fieldAspectRatio)
+  );
+  assert.equal(m95.isMaxHeightMode, false);
+  assert.equal(m100.isMaxHeightMode, true);
+  assert.equal(m100.cssVars['--board-height'], '100%');
+
+  // Verify unified sizing path in BackgammonBoard, App, and 390x844 frame in BoardDesignCustomizer
   const boardSrc = fs.readFileSync('src/components/BackgammonBoard.tsx', 'utf8');
-  assert.ok(boardSrc.includes('computeMobilePreviewAspectRatio('));
-  assert.ok(boardSrc.includes("previewMode && isForcedMobile ? 'flex-none min-h-[200px]' : 'flex-1'"));
+  assert.ok(boardSrc.includes('const useMobileUnifiedSizing = isForcedMobile;'));
+  assert.equal(boardSrc.includes('computeMobilePreviewAspectRatio('), false);
+  assert.ok(boardSrc.includes('aspectRatio: layoutMetrics.fieldAspectRatio'));
+
+  const appSrc = fs.readFileSync('src/App.tsx', 'utf8');
+  assert.ok(appSrc.includes('layoutMode={activeBoardDevice}'));
+
+  const customizerSrc = fs.readFileSync('src/components/BoardDesignCustomizer.tsx', 'utf8');
+  assert.ok(customizerSrc.includes('aspect-[390/844]'));
+  assert.ok(customizerSrc.includes('max-w-[394px]'));
+
+  // Verify Firestore round-trip preserves mobile.boardMaxHeightPercent independently of desktop
+  for (const pct of [35, 55, 78, 95, 100]) {
+    const serialized = serializeBoardThemeProfilesForFirestore(
+      {
+        desktop: { ...DEFAULT_BOARD_THEME, boardMaxHeightPercent: 55 },
+        mobile: { ...DEFAULT_MOBILE_BOARD_THEME, boardMaxHeightPercent: pct },
+      },
+      'admin_test'
+    );
+    const hydrated = extractBoardThemeProfiles(serialized);
+    assert.equal(hydrated.desktop.boardMaxHeightPercent, 55);
+    assert.equal(hydrated.mobile.boardMaxHeightPercent, pct);
+  }
 });
 
