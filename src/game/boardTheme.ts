@@ -884,23 +884,41 @@ export function deriveBoardSurfaceCssVars(
 export const BOARD_MOBILE_VIEWPORT = {
   widthPx: 390,
   heightPx: 844,
-  outerPaddingXPx: 4, // matches <main className="px-1 py-1">
-  frameBorderTotalPx: 2, // border (1px left + 1px right)
-  fieldBorderTotalPx: 4, // border-2 (2px left + 2px right)
+  outerPaddingXPx: 4, // matches <main className="px-1">
+  outerPaddingTopPx: 4, // matches <main className="py-1">
+  outerPaddingBottomPx: 16, // matches <main className="py-1"> + shell pb-3 (12px)
+  topBarHeightPx: 128, // mobile side-by-side player cards + center score/pot
+  actionBarHeightPx: 36, // mobile quick action bar (mute, auto-roll, undo, surrender)
+  bottomBarHeightPx: 28, // mobile subtle tap-to-roll hint
+  bearOffTraysTotalPx: 28, // single thin horizontal wood bear-off strip + 2px gap
+  verticalGapsTotalPx: 16, // flex vertical gaps between sections
+  frameBorderTotalPx: 2, // border (1px left/right & top/bottom)
+  fieldBorderTotalPx: 4, // border-2 (2px left/right)
 } as const;
+
+export const BOARD_MOBILE_CHROME_OVERHEAD_PX =
+  BOARD_MOBILE_VIEWPORT.outerPaddingTopPx +
+  BOARD_MOBILE_VIEWPORT.outerPaddingBottomPx +
+  BOARD_MOBILE_VIEWPORT.topBarHeightPx +
+  BOARD_MOBILE_VIEWPORT.actionBarHeightPx +
+  BOARD_MOBILE_VIEWPORT.bottomBarHeightPx +
+  BOARD_MOBILE_VIEWPORT.bearOffTraysTotalPx +
+  BOARD_MOBILE_VIEWPORT.verticalGapsTotalPx;
 
 export const BOARD_REFERENCE_MOBILE_FIELD_WIDTH_PX = 368;
 
 export interface BoardLayoutMetrics {
   /** Reference playing-field width on a standard 390px phone viewport. */
   referenceFieldWidthPx: number;
-  /** Playing-field height in pixels derived from boardMaxHeightPercent. */
+  /** Canonical available playing-field height on mobile (reference height minus header, bottom bar, trays, and frame). */
+  availableFieldHeightPx: number;
+  /** Playing-field height in pixels derived from boardMaxHeightPercent (independent of 100vh/dvh/Telegram viewportHeight). */
   fieldHeightPx: number;
-  /** CSS aspect-ratio value (width / height) shared 1-to-1 by preview and phone. */
+  /** CSS aspect-ratio value (width / height) derived from the same canonical mobile dimensions. */
   fieldAspectRatio: string;
-  /** Outer wooden frame height in pixels (field + top/bottom frame padding + borders + optional rails). */
+  /** Outer wooden frame height in pixels (field + top/bottom frame padding + border + optional rails). */
   frameHeightPx: number;
-  /** True when boardMaxHeightPercent is in 98..100% full-screen height mode. */
+  /** True when boardMaxHeightPercent is in 98..100% max-height mode. */
   isMaxHeightMode: boolean;
   /** Desktop <main> max-height CSS value. */
   desktopMainMaxHeightCss: string;
@@ -915,9 +933,11 @@ export interface BoardLayoutMetrics {
 }
 
 /**
- * Single shared board height/proportion formula used by BOTH the Admin
- * Mobile/Desktop preview and the live match screen so proportions match 1-to-1.
- * Larger boardMaxHeightPercent strictly increases board height (no inversion).
+ * Single shared board height/proportion formula used by the regular mobile
+ * website, Telegram Mini App, and Admin Mobile/Desktop preview.
+ * Mobile height is derived strictly from the canonical available height
+ * (reference viewport minus header, bottom bar, trays, and paddings), so it
+ * never drifts between 100vh, 100dvh, and Telegram WebApp viewportHeight.
  */
 export function computeBoardLayoutMetrics(
   theme: Pick<BoardThemeConfig, 'boardMaxHeightPercent' | 'frameWidthPx' | 'showPointNumbers'>,
@@ -945,36 +965,54 @@ export function computeBoardLayoutMetrics(
       BOARD_MOBILE_VIEWPORT.outerPaddingXPx * 2 -
       frameWidthPx * 2 -
       BOARD_MOBILE_VIEWPORT.frameBorderTotalPx -
-      BOARD_MOBILE_FIELD_BORDER_TOTAL_PX
+      BOARD_MOBILE_VIEWPORT.fieldBorderTotalPx
   );
 
-  // Monotonic height/width ratio for Mobile: 0.62 at 35%, 0.86 at 55%, ~1.36 at 97%
-  const pctRatio =
-    (pct - b.boardMaxHeightPercent.min) /
-    (b.boardMaxHeightPercent.max - b.boardMaxHeightPercent.min);
-  const mobileHeightToWidth = 0.62 + pctRatio * 0.78;
-  const mobileFieldHeightPx = Math.round(referenceFieldWidthPx * mobileHeightToWidth);
-  const mobileWidthToHeight = 1 / mobileHeightToWidth;
+  const numberRailsOverheadPx = showPointNumbers ? 36 : 0;
+  // Frame vertical overhead (border-box): top+bottom frame padding + 1px borders + optional rails
+  const frameOverheadPx =
+    frameWidthPx * 2 +
+    BOARD_MOBILE_VIEWPORT.frameBorderTotalPx +
+    numberRailsOverheadPx;
+
+  const availableFieldHeightPx = Math.max(
+    260,
+    BOARD_MOBILE_VIEWPORT.heightPx -
+      BOARD_MOBILE_CHROME_OVERHEAD_PX -
+      frameOverheadPx
+  );
+
+  // Monotonic height directly proportional to canonical available height (no 100vh/dvh/TG drift)
+  const mobileFieldHeightPx = Math.max(
+    200,
+    Math.round((availableFieldHeightPx * pct) / 100)
+  );
 
   const fieldHeightPx =
     device === 'mobile'
       ? mobileFieldHeightPx
       : Math.round(230 + pct * 3.1);
 
-  const numberRailsOverheadPx = showPointNumbers ? 36 : 0;
-  const frameOverheadPx = frameWidthPx * 2 + 4 + numberRailsOverheadPx;
   const frameHeightPx = fieldHeightPx + frameOverheadPx;
   const fieldAspectRatio =
     device === 'mobile'
-      ? `${mobileWidthToHeight.toFixed(3)} / 1`
+      ? `${(referenceFieldWidthPx / mobileFieldHeightPx).toFixed(3)} / 1`
       : `${referenceFieldWidthPx} / ${fieldHeightPx}`;
-  const boardHeightCss = isMaxHeightMode ? '100%' : `${frameHeightPx}px`;
+
+  // Mobile always uses deterministic px height (never '100%' tied to 100dvh/viewportHeight)
+  const boardHeightCss =
+    device === 'mobile'
+      ? `${frameHeightPx}px`
+      : isMaxHeightMode
+        ? '100%'
+        : `${frameHeightPx}px`;
   const desktopMainMaxHeightCss = isMaxHeightMode
     ? '98dvh'
     : `min(98dvh, ${Math.round(420 + pct * 5)}px)`;
 
   return {
     referenceFieldWidthPx,
+    availableFieldHeightPx,
     fieldHeightPx,
     fieldAspectRatio,
     frameHeightPx,
@@ -989,8 +1027,6 @@ export function computeBoardLayoutMetrics(
     },
   };
 }
-
-const BOARD_MOBILE_FIELD_BORDER_TOTAL_PX = BOARD_MOBILE_VIEWPORT.fieldBorderTotalPx;
 
 /**
  * Delegates directly to computeBoardLayoutMetrics so the Admin Mobile preview

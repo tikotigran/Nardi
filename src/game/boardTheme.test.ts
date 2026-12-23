@@ -506,13 +506,18 @@ test('mobile board height/aspect formula is unified 1-to-1 between Admin preview
   );
   assert.equal(m95.isMaxHeightMode, false);
   assert.equal(m100.isMaxHeightMode, true);
-  assert.equal(m100.cssVars['--board-height'], '100%');
+  // Mobile always uses deterministic px height (never '100%' tied to 100vh/100dvh/Telegram viewportHeight)
+  assert.equal(m100.cssVars['--board-height'], `${m100.frameHeightPx}px`);
+  assert.equal(m100.fieldHeightPx, m100.availableFieldHeightPx);
+  assert.equal(m55.fieldHeightPx, Math.round(m55.availableFieldHeightPx * 0.55));
+  assert.equal(m75.fieldHeightPx, Math.round(m75.availableFieldHeightPx * 0.75));
 
   // Verify unified sizing path in BackgammonBoard, App, and 390x844 frame in BoardDesignCustomizer
   const boardSrc = fs.readFileSync('src/components/BackgammonBoard.tsx', 'utf8');
   assert.ok(boardSrc.includes('const useMobileUnifiedSizing = isForcedMobile;'));
   assert.equal(boardSrc.includes('computeMobilePreviewAspectRatio('), false);
-  assert.ok(boardSrc.includes('aspectRatio: layoutMetrics.fieldAspectRatio'));
+  assert.ok(boardSrc.includes("height: 'var(--board-field-height)'"));
+  assert.ok(boardSrc.includes("'flex-none w-full min-h-[200px] max-h-full'"));
 
   const appSrc = fs.readFileSync('src/App.tsx', 'utf8');
   assert.ok(appSrc.includes('layoutMode={activeBoardDevice}'));

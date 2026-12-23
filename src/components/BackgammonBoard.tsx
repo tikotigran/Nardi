@@ -1585,112 +1585,121 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     );
   };
 
-  const renderHorizontalBearOffTray = (
-    side: Player,
-    position: 'top' | 'bottom'
-  ) => {
-    const canBearOffSide = Boolean(bearOffOption && currentPlayer === side);
-    const count = borneOff[side];
-    const sideLabel = side === 'white' ? t('whiteShort') : t('blackShort');
-    const countColor = side === 'white' ? 'text-[#f3ead8]' : 'text-[#c7b192]';
-    const sideOuter =
-      side === 'white'
+  const renderCombinedMobileBearOffStrip = () => {
+    const canBearWhite = Boolean(bearOffOption && currentPlayer === 'white');
+    const canBearBlack = Boolean(bearOffOption && currentPlayer === 'black');
+    const displayedCount = canBearWhite
+      ? borneOff.white
+      : canBearBlack
+      ? borneOff.black
+      : borneOff[viewerSide];
+    const visibilityClass =
+      layoutMode === 'desktop'
+        ? 'hidden'
+        : layoutMode === 'mobile'
+        ? 'flex'
+        : 'flex md:hidden';
+
+    const renderRibs = (side: Player, count: number) => {
+      const isWhite = side === 'white';
+      const outer = isWhite
         ? resolvedTheme.whiteCheckerColor
         : resolvedTheme.blackCheckerColor;
-    const sideInner =
-      side === 'white'
+      const inner = isWhite
         ? resolvedTheme.whiteCheckerInnerColor
         : resolvedTheme.blackCheckerInnerColor;
-    const checkerEdgeStyle: React.CSSProperties = {
-      background: `linear-gradient(180deg, ${adjustHexColor(
-        sideOuter,
-        side === 'white' ? 12 : 16
-      )} 0%, ${sideInner} 52%, ${adjustHexColor(sideOuter, -28)} 100%)`,
-      border: `1px solid ${adjustHexColor(sideOuter, side === 'white' ? -42 : 32)}`,
-    };
-    const ariaPrefix = side === 'white' ? t('white') : t('black');
 
-    return (
-      <button
-        key={`bearoff-mobile-${side}`}
-        type="button"
-        disabled={!canBearOffSide}
-        onClick={() =>
-          canBearOffSide && bearOffOption && onExecuteOption(bearOffOption)
-        }
-        data-testid={`bearoff-mobile-${side}`}
-        data-tray-position={position}
-        aria-label={`${ariaPrefix}: ${count}/15${
-          canBearOffSide && bearOffOption
-            ? ` (+${bearOffOption.totalDieValue})`
-            : ''
-        }`}
-        style={
-          canBearOffSide
-            ? {
-                backgroundColor: hexToRgba(effectiveCheckerGlowColor, glowFactor > 0.01 ? 0.16 + 0.1 * glowFactor : 0.1),
-                borderColor: hexToRgba(effectiveCheckerGlowColor, glowFactor > 0.01 ? 0.55 + 0.3 * glowFactor : 0.42),
-                boxShadow:
-                  glowFactor > 0.01
-                    ? `0 0 10px ${hexToRgba(effectiveCheckerGlowColor, 0.25 * glowFactor)}`
-                    : undefined,
-              }
-            : undefined
-        }
-        className={`${
-          layoutMode === 'desktop'
-            ? 'hidden'
-            : layoutMode === 'mobile'
-              ? 'flex'
-              : 'flex md:hidden'
-        } w-full min-h-[28px] px-2 py-0.5 rounded-lg border items-center justify-between gap-2 shrink-0 transition-colors ${
-          canBearOffSide
-            ? 'cursor-pointer hover:brightness-110'
-            : 'bg-[var(--board-tray-bg,#1b1009)]/95 border-[color:var(--board-tray-border,#4b311d)] cursor-default'
-        }`}
-      >
-        <span className="inline-flex items-center gap-1 shrink-0">
-          <span
-            className="w-2 h-2 rounded-full shrink-0"
-            style={{
-              backgroundColor: sideOuter,
-              border: `1px solid ${adjustHexColor(sideOuter, side === 'white' ? -42 : 32)}`,
-            }}
-          />
-          <span
-            className={`text-[10px] font-semibold whitespace-nowrap ${
-              canBearOffSide ? 'text-[#f3ead8]' : 'text-[#bfa98a]'
-            }`}
-          >
-            {canBearOffSide && bearOffOption
-              ? t('boardBearOffN', { n: bearOffOption.totalDieValue })
-              : sideLabel}
-          </span>
-        </span>
-
+      return (
         <div
-          className="flex-1 min-w-0 flex items-center justify-center gap-[2px]"
+          className={`flex items-center ${
+            isWhite ? 'justify-start' : 'justify-end'
+          } gap-[1px] h-[16px] w-full overflow-hidden`}
           aria-hidden="true"
         >
-          {Array.from({ length: 15 }).map((_, i) => (
-            <div
+          {Array.from({ length: count }).map((_, i) => (
+            <span
               key={i}
-              style={i < count ? checkerEdgeStyle : undefined}
-              className={`flex-1 max-w-[10px] h-2.5 rounded-[2px] transition-colors ${
-                i < count
-                  ? ''
-                  : 'bg-[var(--board-tray-bg,#120a05)] border border-[color:var(--board-tray-border,#322013)]/70'
-              }`}
+              style={{
+                background: isWhite
+                  ? `linear-gradient(180deg, ${adjustHexColor(outer, 14)} 0%, ${inner} 50%, ${adjustHexColor(outer, -32)} 100%)`
+                  : `linear-gradient(180deg, ${adjustHexColor(outer, 28)} 0%, ${inner} 48%, ${adjustHexColor(outer, -16)} 100%)`,
+                borderColor: adjustHexColor(outer, isWhite ? -46 : 38),
+                boxShadow: isWhite
+                  ? 'inset 0 1px 0 rgba(255,255,255,0.65), 1px 0 1px rgba(0,0,0,0.35)'
+                  : 'inset 0 1px 0 rgba(255,255,255,0.18), -1px 0 1px rgba(0,0,0,0.55)',
+              }}
+              className="w-[6.5px] max-w-[6.5px] min-w-[4px] flex-1 h-[15px] rounded-[2px] border shrink"
             />
           ))}
         </div>
+      );
+    };
+
+    const renderSlot = (side: Player, canBear: boolean) => {
+      const count = borneOff[side];
+      const ariaPrefix = side === 'white' ? t('white') : t('black');
+      const alignClass = side === 'white' ? 'justify-start' : 'justify-end';
+
+      return (
+        <button
+          type="button"
+          disabled={!canBear}
+          onClick={() => canBear && bearOffOption && onExecuteOption(bearOffOption)}
+          data-testid={`bearoff-mobile-${side}`}
+          data-tray-position="bottom"
+          aria-label={`${ariaPrefix}: ${count}/15${
+            canBear && bearOffOption ? ` (+${bearOffOption.totalDieValue})` : ''
+          }`}
+          style={
+            canBear
+              ? {
+                  borderColor: hexToRgba(
+                    effectiveCheckerGlowColor,
+                    glowFactor > 0.01 ? 0.65 + 0.25 * glowFactor : 0.55
+                  ),
+                  boxShadow: `0 0 8px ${hexToRgba(
+                    effectiveCheckerGlowColor,
+                    glowFactor > 0.01 ? 0.35 * glowFactor : 0.22
+                  )}, inset 0 1px 4px rgba(0,0,0,0.65)`,
+                }
+              : {
+                  boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.72), inset 0 -1px 0 rgba(255,215,175,0.08)',
+                }
+          }
+          className={`flex-1 min-w-0 h-[18px] px-[2px] rounded-[3px] border border-[#1d0f06]/90 bg-[#170c06]/88 flex items-center ${alignClass} transition-all ${
+            canBear ? 'cursor-pointer hover:brightness-110' : 'cursor-default'
+          }`}
+        >
+          {renderRibs(side, count)}
+        </button>
+      );
+    };
+
+    return (
+      <div
+        data-testid="bearoff-mobile-strip"
+        style={{
+          background:
+            'linear-gradient(180deg, #5d3a21 0%, #3d2413 38%, #28160a 84%, #1a0d05 100%)',
+          boxShadow:
+            'inset 0 1px 0 rgba(255,215,170,0.22), inset 0 -1px 0 rgba(0,0,0,0.55), 0 4px 12px rgba(0,0,0,0.55)',
+          borderBottomLeftRadius: `${Math.max(4, Math.min(10, resolvedTheme.boardBorderRadiusPx))}px`,
+          borderBottomRightRadius: `${Math.max(4, Math.min(10, resolvedTheme.boardBorderRadiusPx))}px`,
+        }}
+        className={`${visibilityClass} w-full h-[26px] px-1.5 border border-[#764b2c]/65 border-t-[#8a5935]/50 items-center justify-between gap-2 shrink-0`}
+      >
+        {renderSlot('white', canBearWhite)}
 
         <span
-          className={`font-mono-tabular text-[11px] font-bold shrink-0 ${countColor}`}
+          className={`text-[10.5px] font-medium tracking-[0.01em] whitespace-nowrap shrink-0 leading-none ${
+            canBearWhite || canBearBlack ? 'text-[#f6e2b3] font-semibold' : 'text-[#dcc6ab]/90'
+          }`}
         >
-          {count}/15
+          {t('boardBorneOffLabel', { count: displayedCount })}
         </span>
-      </button>
+
+        {renderSlot('black', canBearBlack)}
+      </div>
     );
   };
 
@@ -1789,17 +1798,15 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   const isLongMode = config.mode === 'long';
 
   const rootGapClass = isForcedMobile
-    ? 'gap-1'
+    ? 'gap-[2px]'
     : isForcedDesktop
       ? 'gap-0'
-      : 'gap-1 md:gap-0';
+      : 'gap-[2px] md:gap-0';
   const useMobileUnifiedSizing = isForcedMobile;
   const rootFlexClass =
     previewMode && isForcedDesktop ? '' : 'flex-1 min-h-0 justify-center';
   const frameFlexClass = useMobileUnifiedSizing
-    ? layoutMetrics.isMaxHeightMode
-      ? 'flex-1 min-h-0 max-h-full'
-      : 'flex-none min-h-0 max-h-full'
+    ? 'flex-none min-h-0 max-h-full'
     : previewMode
       ? ''
       : 'flex-1 min-h-0';
@@ -1826,20 +1833,16 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       ? 'flex'
       : 'hidden md:flex';
   const fieldHeightStyle: React.CSSProperties | undefined = useMobileUnifiedSizing
-    ? layoutMetrics.isMaxHeightMode
-      ? undefined
-      : {
-          aspectRatio: layoutMetrics.fieldAspectRatio,
-          width: '100%',
-          height: 'auto',
-        }
+    ? {
+        height: 'var(--board-field-height)',
+        maxHeight: '100%',
+        width: '100%',
+      }
     : previewMode
       ? { minHeight: 'var(--board-field-height)' }
       : undefined;
   const fieldHeightClass = useMobileUnifiedSizing
-    ? layoutMetrics.isMaxHeightMode
-      ? 'flex-1 min-h-[200px]'
-      : 'flex-none w-full min-h-[200px] max-h-full'
+    ? 'flex-none w-full min-h-[200px] max-h-full'
     : previewMode
       ? 'flex-1'
       : 'flex-1 min-h-[200px] md:min-h-[340px] lg:min-h-0';
@@ -1861,9 +1864,6 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         oddColor={effectiveOddPointColor}
         evenColor={effectiveEvenPointColor}
       />
-
-      {/* Mobile Top Horizontal Bear-off Tray (< 768px) */}
-      {renderHorizontalBearOffTray(boardLayout.topBearOffSide, 'top')}
 
       {/* Wooden Board Frame */}
       <div
@@ -1889,7 +1889,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           {/* Playing Field Container */}
           <div
             className={`flex flex-col ${
-              useMobileUnifiedSizing && !layoutMetrics.isMaxHeightMode ? '' : 'h-full'
+              useMobileUnifiedSizing ? '' : 'h-full'
             } min-h-0`}
           >
             {resolvedTheme.showPointNumbers && (
@@ -2120,8 +2120,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         </div>
       </div>
 
-      {/* Mobile Bottom Horizontal Bear-off Tray (< 768px) */}
-      {renderHorizontalBearOffTray(boardLayout.bottomBearOffSide, 'bottom')}
+      {/* Mobile Single Thin Horizontal Wood Bear-off Strip (< 768px) */}
+      {renderCombinedMobileBearOffStrip()}
 
       {/* Persistent 30-Checker Layer: all 30 <img> elements stay mounted forever and move via GPU transform */}
       <div

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Banknote,
+  Dices,
   Flag,
   LogOut,
   Undo2,
@@ -40,6 +41,22 @@ function formatSeconds(sec: number | null): string | null {
   const m = Math.floor(clamped / 60);
   const s = clamped % 60;
   return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+function formatRingSeconds(sec: number | null): string | null {
+  if (sec === null) return null;
+  const clamped = Math.max(0, Math.floor(sec));
+  if (clamped < 100) return `${clamped}s`;
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+function splitPlayerDisplayName(name: string): { main: string; sub: string | null } {
+  const trimmed = name.trim();
+  const m = trimmed.match(/^(.+?)\s*(\([^)]+\))$/);
+  if (!m) return { main: trimmed, sub: null };
+  return { main: m[1].trim(), sub: m[2].trim() };
 }
 
 export const GameSidebar: React.FC<GameSidebarProps> = ({
@@ -308,16 +325,227 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     );
   };
 
-  const topTimerText = getSideTimerText(topSide);
-  const bottomTimerText = getSideTimerText(bottomSide);
-  const topReserveText =
-    isPaidMatch && !isWaitingForOpponent
-      ? formatSeconds(getReserveSec(topSide))
-      : null;
-  const bottomReserveText =
-    isPaidMatch && !isWaitingForOpponent
-      ? formatSeconds(getReserveSec(bottomSide))
-      : null;
+  const mobileLeftSide: Player = localSide;
+  const mobileRightSide: Player = localSide === 'white' ? 'black' : 'white';
+  const baseTurnSec = Math.max(5, Math.round(room.turnDurationSec || 45));
+  const centerReserveSec = Math.max(
+    0,
+    Math.round(
+      ((room.reserveBankMs?.[mobileLeftSide] ??
+        room.reserveBankMs?.[mobileRightSide] ??
+        0) as number) / 1000
+    )
+  );
+  const showTurnPlusReserve = isPaidMatch || centerReserveSec > 0;
+  const centerTimerSummary = showTurnPlusReserve
+    ? `${t('sideSecondsShort', { s: baseTurnSec })} + ${t('sideSecondsShort', { s: centerReserveSec })}`
+    : t('sideSecondsShort', { s: baseTurnSec });
+
+  const renderMobilePlayerCard = (side: Player) => {
+    const player = players[side];
+    const isLocal = side === localSide;
+    const isTurn = getSideIsTurn(side);
+    const isClockActive = getSideClockActive(side);
+    const isLowClock = getSideLowClock(side);
+    const isDisconnected =
+      isOnline &&
+      (room.status === 'playing' || room.status === 'round_over') &&
+      !isLocal &&
+      Boolean(room.disconnectedAt?.[side]);
+
+    if (isWaitingForOpponent && !isLocal) {
+      return (
+        <div
+          className="waiting-opponent-slot rounded-xl border border-dashed border-[var(--color-accent)]/45 bg-[#101c19]/80 px-2 py-2 flex flex-col items-center justify-center gap-1.5 min-h-[118px]"
+          data-testid="mobile-waiting-opponent-slot"
+          aria-live="polite"
+        >
+          <div className="relative w-[56px] h-[56px] rounded-full border border-dashed border-[var(--color-accent)]/55 bg-emerald-950/35 flex items-center justify-center">
+            <span
+              className="absolute inset-0 rounded-full border border-[var(--color-accent)]/30 animate-waiting-ring pointer-events-none"
+              aria-hidden="true"
+            />
+            <UserRound
+              className="w-6 h-6 text-[var(--color-accent)]/85 animate-pulse"
+              aria-hidden="true"
+            />
+          </div>
+          <div className="text-[11.5px] font-semibold text-[var(--color-accent-bright)] text-center leading-tight">
+            {t('waitSlotTitle')}
+          </div>
+          <div className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300/85">
+            <span
+              className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"
+              aria-hidden="true"
+            />
+            <span className="truncate">{t('waitTableOpen')}</span>
+          </div>
+        </div>
+      );
+    }
+
+    const activeSeconds =
+      paidTimerDisplay && paidTimerDisplay.turnSecondsLeft !== null
+        ? paidTimerDisplay.inReserve
+          ? paidTimerDisplay.reserveSecondsLeft[side]
+          : paidTimerDisplay.turnSecondsLeft
+        : secondsLeft;
+    const rawRingSec = isClockActive
+      ? activeSeconds ?? baseTurnSec
+      : baseTurnSec;
+    const ringText = isWaitingForOpponent
+      ? formatRingSeconds(baseTurnSec)
+      : formatRingSeconds(rawRingSec);
+    const totalForArc =
+      isClockActive && paidTimerDisplay?.inReserve
+        ? Math.max(1, centerReserveSec || 90)
+        : Math.max(1, baseTurnSec);
+    const arcFraction = isClockActive
+      ? Math.max(0, Math.min(1, rawRingSec / totalForArc))
+      : 1;
+    const ringRadius = 27.5;
+    const ringCircumference = 2 * Math.PI * ringRadius;
+    const ringDashOffset = ringCircumference * (1 - arcFraction);
+    const ringStrokeColor = !isClockActive
+      ? 'rgba(255, 255, 255, 0.16)'
+      : isLowClock
+      ? '#f87171'
+      : '#e7c374';
+    const trackStrokeColor = isClockActive
+      ? 'rgba(231, 195, 116, 0.2)'
+      : 'rgba(255, 255, 255, 0.08)';
+    const { main: nameMain, sub: nameSub } = splitPlayerDisplayName(player.name);
+
+    return (
+      <button
+        key={isOnline && !isLocal ? `m-opp-${player.id}` : `m-side-${side}`}
+        type="button"
+        onClick={isLocal ? onOpenProfile : onOpenOpponentProfile}
+        aria-label={
+          isLocal
+            ? `Открыть свой профиль: ${player.name}`
+            : `Открыть профиль соперника: ${player.name}`
+        }
+        className={`w-full rounded-xl border px-1.5 py-1.5 flex flex-col items-center justify-between gap-1 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] cursor-pointer ${
+          isOnline && !isLocal ? 'animate-opponent-reveal ' : ''
+        }${
+          isTurn
+            ? 'border-[#dfc078]/85 bg-[#15241f]/92 shadow-[0_0_16px_rgba(223,192,120,0.28),inset_0_1px_0_rgba(255,235,180,0.18)]'
+            : 'border-white/[0.11] bg-[#101c19]/82'
+        }`}
+      >
+        {/* Circular Avatar with SVG Timer Ring & Inner Time Badge */}
+        <div className="relative w-[60px] h-[60px] flex items-center justify-center shrink-0">
+          <svg
+            viewBox="0 0 60 60"
+            className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
+            aria-hidden="true"
+          >
+            <circle
+              cx="30"
+              cy="30"
+              r={ringRadius}
+              fill="none"
+              stroke={trackStrokeColor}
+              strokeWidth="2.4"
+            />
+            <circle
+              cx="30"
+              cy="30"
+              r={ringRadius}
+              fill="none"
+              stroke={ringStrokeColor}
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeDasharray={ringCircumference}
+              strokeDashoffset={ringDashOffset}
+              style={
+                isClockActive && !isLowClock
+                  ? { filter: 'drop-shadow(0 0 3px rgba(231,195,116,0.65))' }
+                  : isClockActive && isLowClock
+                  ? { filter: 'drop-shadow(0 0 3px rgba(248,113,113,0.65))' }
+                  : undefined
+              }
+            />
+          </svg>
+          <div className="relative w-[49px] h-[49px] rounded-full overflow-hidden border border-white/[0.12] bg-[#0a1310]">
+            <AvatarDisplay
+              avatar={player.avatar}
+              name={player.name}
+              size="lg"
+              className="!w-full !h-full !rounded-full !border-0"
+            />
+            <div
+              className="absolute inset-0 flex items-center justify-center pointer-events-none"
+              style={{
+                background: isClockActive
+                  ? 'radial-gradient(circle, rgba(8,14,12,0.52) 0%, rgba(8,14,12,0.22) 100%)'
+                  : 'radial-gradient(circle, rgba(8,14,12,0.62) 0%, rgba(8,14,12,0.4) 100%)',
+              }}
+            >
+              {ringText && (
+                <span
+                  data-testid={`turn-timer-${side}`}
+                  className={`font-mono-tabular text-[15px] font-bold leading-none tracking-tight ${
+                    isLowClock
+                      ? 'text-[#fca5a5] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]'
+                      : isClockActive
+                      ? 'text-[#f8e7be] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]'
+                      : 'text-white/55 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]'
+                  }`}
+                >
+                  {ringText}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Name (1-2 clean compact lines, no stars/ratings) */}
+        <div className="w-full px-0.5 min-h-[28px] flex flex-col items-center justify-center">
+          <div
+            className={`text-[12.5px] font-semibold leading-[1.15] truncate max-w-full ${
+              isDisconnected ? 'text-amber-300' : 'text-[#f4f1ea]'
+            }`}
+          >
+            {nameMain}
+          </div>
+          {nameSub ? (
+            <div className="text-[11px] font-normal leading-[1.1] text-white/65 truncate max-w-full">
+              {nameSub}
+            </div>
+          ) : isDisconnected ? (
+            <div className="text-[10px] font-medium leading-[1.1] text-amber-400 truncate max-w-full">
+              Нет связи
+            </div>
+          ) : null}
+        </div>
+
+        {/* Small Glossy Side Checker Marker */}
+        <span
+          aria-hidden="true"
+          className="w-[21px] h-[21px] rounded-full shrink-0 block"
+          style={
+            side === 'white'
+              ? {
+                  background:
+                    'radial-gradient(circle at 34% 30%, #ffffff 0%, #ede4d1 46%, #c7b99e 82%, #8e8068 100%)',
+                  boxShadow:
+                    'inset 0 1px 1.5px rgba(255,255,255,0.9), inset 0 -2px 3px rgba(90,74,50,0.38), 0 2px 5px rgba(0,0,0,0.45)',
+                  border: '1px solid rgba(255,250,235,0.65)',
+                }
+              : {
+                  background:
+                    'radial-gradient(circle at 34% 30%, #4b4e52 0%, #27292c 48%, #141517 85%, #090a0b 100%)',
+                  boxShadow:
+                    'inset 0 1px 1.5px rgba(255,255,255,0.22), inset 0 -2px 3px rgba(0,0,0,0.75), 0 2px 5px rgba(0,0,0,0.55)',
+                  border: '1px solid rgba(160,165,170,0.35)',
+                }
+          }
+        />
+      </button>
+    );
+  };
 
   return (
     <>
@@ -474,249 +702,141 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         {renderDesktopPlayerCard(bottomSide, 'player-card')}
       </aside>
 
-      {/* Mobile / Telegram Mini App Compact Top Strip */}
+      {/* Mobile / Telegram Mini App Redesigned Top Panel + Quick Action Bar */}
       <div
-        className="lg:hidden flex items-center justify-between gap-1.5 px-2 py-1 rounded-xl emerald-panel shrink-0"
+        className="lg:hidden flex flex-col gap-1.5 shrink-0"
         data-testid="mobile-top-hud"
       >
-        {isWaitingForOpponent && topSide !== localSide ? (
-          <div
-            className="waiting-opponent-slot flex items-center gap-2 min-w-0 flex-1 rounded-lg px-2 py-1"
-            data-testid="mobile-waiting-opponent-slot"
-            aria-live="polite"
-          >
-            <div className="relative w-7 h-7 rounded-lg border border-dashed border-[var(--color-accent)]/45 bg-emerald-950/40 flex items-center justify-center shrink-0">
-              <UserRound className="w-3.5 h-3.5 text-[var(--color-accent)]/85 animate-pulse" aria-hidden="true" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-baseline gap-0.5 text-xs font-semibold text-[var(--color-accent-bright)] leading-tight">
-                <span className="truncate">{t('waitSlotTitle')}</span>
-                <span className="inline-flex items-center gap-[1.5px] shrink-0" aria-hidden="true">
-                  <span className="w-[3px] h-[3px] rounded-full bg-[var(--color-accent-bright)] animate-waiting-dot" />
-                  <span
-                    className="w-[3px] h-[3px] rounded-full bg-[var(--color-accent-bright)] animate-waiting-dot"
-                    style={{ animationDelay: '0.18s' }}
-                  />
-                  <span
-                    className="w-[3px] h-[3px] rounded-full bg-[var(--color-accent-bright)] animate-waiting-dot"
-                    style={{ animationDelay: '0.36s' }}
-                  />
-                </span>
+        {/* Row 1: Side-by-side Player Cards + Center Score / Stake / Pot */}
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-2 px-0.5">
+          {renderMobilePlayerCard(mobileLeftSide)}
+
+          <div className="flex flex-col items-center justify-center gap-1.5 min-w-[88px] max-w-[108px]">
+            <div className="w-full rounded-xl border border-white/[0.11] bg-[#0e1a17]/88 px-2.5 py-2 flex flex-col items-center justify-center text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+              <div
+                className="flex items-baseline justify-center gap-1 font-mono-tabular text-[22px] font-bold leading-none tracking-[0.04em] text-white"
+                data-testid="mobile-match-score"
+              >
+                <span>{scores.white}</span>
+                <span className="text-white/55 text-[18px]">:</span>
+                <span>{scores.black}</span>
+                {targetScore > 1 && (
+                  <span className="text-[10px] font-normal text-white/45 ml-0.5">
+                    /{targetScore}
+                  </span>
+                )}
               </div>
-              <div className="flex items-center gap-1 text-[10px] font-medium text-emerald-300/90 leading-tight">
-                <span
-                  className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"
+
+              <div className="mt-1.5 text-[10.5px] font-medium text-white/75 leading-tight whitespace-nowrap">
+                {stake > 0
+                  ? t('sideStakeLabel', { stake: formatCreditsAmount(stake) })
+                  : mode === 'short'
+                  ? t('lobbyFilterShort')
+                  : t('lobbyFilterLong')}
+              </div>
+
+              <div className="mt-0.5 font-mono-tabular text-[10px] text-white/55 leading-tight whitespace-nowrap">
+                {centerTimerSummary}
+              </div>
+            </div>
+
+            {stake > 0 && (
+              <div
+                className="inline-flex items-center justify-center gap-1.5 font-mono-tabular text-[13px] font-bold text-[#dceba1] leading-none"
+                data-testid="mobile-stake-pot"
+                title={formatCreditsAmount(pot)}
+                aria-label={formatCreditsAmount(pot)}
+              >
+                <span>{formatCreditsAmount(pot)}</span>
+                <Banknote
+                  className="w-4 h-4 text-[#6ec25a] shrink-0"
                   aria-hidden="true"
                 />
-                <span className="truncate">{t('waitTableOpen')}</span>
               </div>
-            </div>
-          </div>
-        ) : (
-          <button
-            type="button"
-            key={isOnline && topSide !== localSide ? `m-opp-${players[topSide].id}` : `m-side-${topSide}`}
-            onClick={localSide === topSide ? onOpenProfile : onOpenOpponentProfile}
-            aria-label={
-              localSide === topSide
-                ? `Открыть свой профиль: ${players[topSide].name}`
-                : `Открыть профиль соперника: ${players[topSide].name}`
-            }
-            className={`flex items-center gap-1.5 min-w-0 flex-1 text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] cursor-pointer ${
-              isOnline && topSide !== localSide ? 'animate-opponent-reveal' : ''
-            }`}
-          >
-            <AvatarDisplay
-              avatar={players[topSide].avatar}
-              name={players[topSide].name}
-              size="sm"
-              activeRing={getSideIsTurn(topSide)}
-            />
-            <div className="min-w-0 flex-1">
-              <div className="text-xs font-bold text-[var(--color-text)] truncate leading-tight">
-                {players[topSide].name}
-                {isOnline && localSide === topSide ? t('sideYouTag') : ''}
-              </div>
-              <div className="flex items-center gap-1.5 text-[11px] leading-tight min-w-0">
-                <span
-                  className={`truncate ${
-                    isOnline &&
-                    (room.status === 'playing' || room.status === 'round_over') &&
-                    topSide !== localSide &&
-                    Boolean(room.disconnectedAt?.[topSide])
-                      ? 'text-amber-400 font-semibold'
-                      : getSideIsTurn(topSide)
-                      ? 'text-[var(--color-accent)] font-semibold'
-                      : 'text-[var(--color-text-muted)]'
-                  }`}
-                >
-                  {getSideStatusText(topSide)}
-                </span>
-                {topTimerText && (
-                  <span
-                    className={`font-mono-tabular font-semibold shrink-0 px-1 rounded bg-[var(--color-surface-elevated)] ${
-                      getSideLowClock(topSide)
-                        ? 'text-[#f87171]'
-                        : 'text-[var(--color-accent)]'
-                    }`}
-                    data-testid={`turn-timer-${topSide}`}
-                  >
-                    {topTimerText}
-                  </span>
-                )}
-                {topReserveText && (
-                  <span
-                    className="font-mono-tabular text-[10px] text-[var(--color-text-secondary)] shrink-0"
-                    data-testid={`reserve-timer-${topSide}`}
-                  >
-                    {t('sideReserveShort', { time: topReserveText })}
-                  </span>
-                )}
-              </div>
-            </div>
-          </button>
-        )}
-
-        <div className="flex items-center gap-1 shrink-0">
-          {isPaidMatch && (
-            <div
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-emerald-400/30 bg-emerald-950/35 font-mono-tabular text-[11px] font-bold text-emerald-200 shrink-0"
-              data-testid="mobile-stake-pot"
-              title={`На кону: ${formatCreditsAmount(pot)}`}
-              aria-label={`На кону: ${formatCreditsAmount(pot)}`}
-            >
-              <Banknote className="w-3 h-3 text-emerald-400 shrink-0" aria-hidden="true" />
-              <span>{formatCreditsAmount(pot)}</span>
-            </div>
-          )}
-
-          <div
-            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--color-surface-elevated)] border border-[var(--color-border)] font-mono-tabular text-xs font-bold text-[var(--color-text)] shrink-0"
-            data-testid="mobile-match-score"
-          >
-            <span>{scores.white}</span>
-            <span className="text-[var(--color-text-dim)]">:</span>
-            <span>{scores.black}</span>
-            {targetScore > 1 && (
-              <span className="text-[10px] font-normal text-[var(--color-text-muted)]">
-                / {targetScore}
-              </span>
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={onToggleMute}
-            aria-label={muted ? t('sideMuteOn') : t('sideMuteOff')}
-            className="p-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text-secondary)] cursor-pointer"
-          >
-            {muted ? (
-              <VolumeX className="w-3.5 h-3.5 text-[var(--color-text-dim)]" />
-            ) : (
-              <Volume2 className="w-3.5 h-3.5 text-[var(--color-accent)]" />
-            )}
-          </button>
+          {renderMobilePlayerCard(mobileRightSide)}
         </div>
-      </div>
 
-      {/* Mobile / Telegram Mini App Compact Bottom Local Player Strip */}
-      <div
-        className="lg:hidden order-last flex items-center justify-between gap-1.5 px-2 py-1 rounded-xl emerald-panel shrink-0"
-        data-testid="mobile-bottom-hud"
-      >
-        <button
-          type="button"
-          onClick={localSide === bottomSide ? onOpenProfile : onOpenOpponentProfile}
-          aria-label={
-            localSide === bottomSide
-              ? `Открыть свой профиль: ${players[bottomSide].name}`
-              : `Открыть профиль соперника: ${players[bottomSide].name}`
-          }
-          className="flex items-center gap-1.5 min-w-0 flex-1 text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] cursor-pointer"
-        >
-          <AvatarDisplay
-            avatar={players[bottomSide].avatar}
-            name={players[bottomSide].name}
-            size="sm"
-            activeRing={getSideIsTurn(bottomSide)}
-          />
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-bold text-[var(--color-text)] truncate leading-tight">
-              {players[bottomSide].name}
-              {isOnline && localSide === bottomSide ? t('sideYouTag') : ''}
-            </div>
-            <div className="flex items-center gap-1.5 text-[11px] leading-tight min-w-0">
-              <span
-                className={`truncate ${
-                  getSideIsTurn(bottomSide)
-                    ? 'text-[var(--color-accent)] font-semibold'
-                    : 'text-[var(--color-text-muted)]'
-                }`}
-              >
-                {getSideStatusText(bottomSide)}
-              </span>
-              {bottomTimerText && (
-                <span
-                  className={`font-mono-tabular font-semibold shrink-0 px-1 rounded bg-[var(--color-surface-elevated)] ${
-                    getSideLowClock(bottomSide)
-                      ? 'text-[#f87171]'
-                      : 'text-[var(--color-accent)]'
-                  }`}
-                  data-testid={`turn-timer-${bottomSide}`}
-                >
-                  {bottomTimerText}
-                </span>
-              )}
-              {bottomReserveText && (
-                <span
-                  className="font-mono-tabular text-[10px] text-[var(--color-text-secondary)] shrink-0"
-                  data-testid={`reserve-timer-${bottomSide}`}
-                >
-                  {t('sideReserveShort', { time: bottomReserveText })}
-                </span>
-              )}
-            </div>
-          </div>
-        </button>
-
-        <div className="flex items-center gap-1 shrink-0">
-          {isWaitingForOpponent ? (
+        {/* Row 2: Quick Action Bar (Mute + Auto-roll left, Undo + Surrender right; no Settings icon) */}
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onCancelWaiting}
-              disabled={waitingBusy || !onCancelWaiting}
-              data-testid="mobile-cancel-waiting-table-btn"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#6b342e]/85 bg-[#2a1513]/85 disabled:opacity-50 text-[#fca5a5] text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+              onClick={onToggleMute}
+              aria-label={muted ? t('sideMuteOn') : t('sideMuteOff')}
+              title={muted ? t('sideMuteOn') : t('sideMuteOff')}
+              className="w-9 h-9 rounded-lg border border-white/[0.12] bg-[#14231f]/88 hover:bg-[#1b2e29] flex items-center justify-center transition-colors cursor-pointer"
             >
-              <LogOut className="w-3 h-3 text-[#f87171]" />
-              <span>{t('waitCloseTable')}</span>
+              {muted ? (
+                <VolumeX className="w-[17px] h-[17px] text-white/60" />
+              ) : (
+                <Volume2 className="w-[17px] h-[17px] text-[#e7c374]" />
+              )}
             </button>
-          ) : (
-            <>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoRoll}
+              onClick={onToggleAutoRoll}
+              aria-label={t('sideAutoRoll')}
+              title={t('sideAutoRoll')}
+              data-testid="mobile-autoroll-toggle"
+              className={`w-9 h-9 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                autoRoll
+                  ? 'border-[#dfc078]/75 bg-[#2a2818]/90 text-[#f1d58c] shadow-[0_0_10px_rgba(223,192,120,0.2)]'
+                  : 'border-white/[0.12] bg-[#14231f]/88 hover:bg-[#1b2e29] text-white/75'
+              }`}
+            >
+              <Dices className="w-[17px] h-[17px]" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {isWaitingForOpponent ? (
               <button
                 type="button"
-                role="switch"
-                aria-checked={autoRoll}
-                onClick={onToggleAutoRoll}
-                className={`px-2 py-1 rounded-md border text-[11px] font-semibold whitespace-nowrap ${
-                  autoRoll
-                    ? 'border-[var(--color-accent)] bg-[var(--color-surface-active)] text-[var(--color-text)]'
-                    : 'border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text-muted)]'
-                }`}
+                onClick={onCancelWaiting}
+                disabled={waitingBusy || !onCancelWaiting}
+                data-testid="mobile-cancel-waiting-table-btn"
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-[#6b342e]/85 bg-[#2a1513]/85 disabled:opacity-50 text-[#fca5a5] text-[12px] font-semibold whitespace-nowrap cursor-pointer"
               >
-                {autoRoll ? t('sideAutoMobileOn') : t('sideAutoMobileOff')}
+                <LogOut className="w-3.5 h-3.5 text-[#f87171]" />
+                <span>{t('waitCloseTable')}</span>
               </button>
-              <button
-                type="button"
-                onClick={onSurrender}
-                disabled={!canSurrender}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#562925] bg-[#2a1513] disabled:opacity-40 text-[#f3cbc6] text-[11px] font-semibold"
-              >
-                <Flag className="w-3 h-3 text-[#f87171]" />
-                <span>{t('sideSurrender')}</span>
-              </button>
-            </>
-          )}
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={onUndo}
+                  disabled={!canUndo}
+                  aria-label={t('sideUndo')}
+                  title={t('sideUndo')}
+                  data-testid="mobile-undo-btn"
+                  className="w-9 h-9 rounded-lg border border-white/[0.12] bg-[#14231f]/88 hover:bg-[#1b2e29] disabled:opacity-40 flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <Undo2
+                    className={`w-[17px] h-[17px] ${
+                      canUndo ? 'text-[#e7c374]' : 'text-white/50'
+                    }`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onSurrender}
+                  disabled={!canSurrender}
+                  data-testid="mobile-surrender-btn"
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-white/[0.13] bg-[#14231f]/88 hover:bg-[#231918] hover:border-[#6b342e]/75 disabled:opacity-40 text-[12.5px] font-semibold text-[#f1f0eb] whitespace-nowrap transition-colors cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <Flag className="w-3.5 h-3.5 text-white/75" />
+                  <span>{t('sideSurrender')}</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </>

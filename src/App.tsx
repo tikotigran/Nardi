@@ -5186,27 +5186,15 @@ export default function App() {
               onCheckerLanded={handleCheckerLanded}
             />
 
-            {/* Compact Action Bar */}
-            <div className="w-full max-w-[820px] shrink-0 flex flex-col">
+            {/* Desktop Action Bar */}
+            <div className="hidden lg:flex w-full max-w-[820px] shrink-0 flex-col">
               <div className="w-full flex items-center justify-end gap-1.5 px-2 py-1 rounded-lg bg-[var(--color-surface)]/95 border border-[var(--color-border)] shadow-md">
-                {gameState.turnPhase !== 'opening_roll' && (
-                  <button
-                    type="button"
-                    onClick={handleUndo}
-                    disabled={!isHumanTurn || isBoardAnimating || gameState.undoStack.length === 0}
-                    className="lg:hidden inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:bg-[var(--color-surface-hover)] disabled:opacity-40 text-[var(--color-text)] font-semibold text-xs transition-colors whitespace-nowrap"
-                  >
-                    <Undo2 className="w-3.5 h-3.5" />
-                    <span>{t('boardUndoShort')}</span>
-                  </button>
-                )}
-
                 <button
                   type="button"
                   onClick={handleRollDice}
                   disabled={!canRollNow || isLocalDiceRolling || isBoardAnimating}
                   data-testid="roll-dice-btn"
-                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-1 sm:py-1.5 rounded-md bg-[var(--color-accent)] hover:brightness-110 disabled:bg-[var(--color-surface-elevated)] disabled:text-[var(--color-text-dim)] text-[var(--color-accent-text)] font-bold text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--color-accent)] hover:brightness-110 disabled:bg-[var(--color-surface-elevated)] disabled:text-[var(--color-text-dim)] text-[var(--color-accent-text)] font-bold text-sm transition-all whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Dices className="w-4 h-4" />
                   <span>
@@ -5218,6 +5206,29 @@ export default function App() {
                   </span>
                 </button>
               </div>
+            </div>
+
+            {/* Mobile / Telegram Mini App Subtle Bottom Tap-to-Roll Hint */}
+            <div
+              className="lg:hidden w-full max-w-[820px] shrink-0 min-h-[28px] flex items-center justify-center pb-0.5"
+              data-testid="mobile-bottom-hint"
+            >
+              {room.opponent === 'online' && room.status === 'lobby' ? (
+                <span className="text-[12px] text-white/45 tracking-[0.01em] text-center">
+                  {t('turnWaitOpp')}
+                </span>
+              ) : canRollNow && !isLocalDiceRolling && !isBoardAnimating ? (
+                <button
+                  type="button"
+                  onClick={handleRollDice}
+                  data-testid="mobile-tap-roll-hint"
+                  className="w-full py-1 text-[12px] font-medium text-white/60 hover:text-white/85 active:scale-[0.99] transition-all text-center cursor-pointer"
+                >
+                  {t('boardTapScreenToRoll')}
+                </button>
+              ) : (
+                <span className="text-[12px] text-white/30 select-none">&nbsp;</span>
+              )}
             </div>
           </div>
         </main>

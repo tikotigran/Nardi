@@ -2052,32 +2052,60 @@ export const BoardDesignCustomizer = forwardRef<
                 {/* Inner viewport is 390×844 CSS px (max-w-[394px] accounts for border-2) */}
                 <div
                   style={previewEnvCssVars as React.CSSProperties}
-                  className="wood-table-bg w-full max-w-[394px] aspect-[390/844] mx-auto rounded-[28px] border-2 border-[var(--color-accent-border)]/60 p-1 shadow-[0_18px_40px_rgba(0,0,0,0.5)] flex flex-col justify-between gap-1 overflow-hidden touch-none"
+                  className="wood-table-bg w-full max-w-[394px] aspect-[390/844] mx-auto rounded-[28px] border-2 border-[var(--color-accent-border)]/60 p-1 pb-4 shadow-[0_18px_40px_rgba(0,0,0,0.5)] flex flex-col justify-between gap-1 overflow-hidden touch-none"
                   data-testid="design-live-preview-wrapper"
                   data-preview-device="mobile"
                 >
-                  {/* Mock mobile opponent header bar matching GameSidebar height */}
-                  <div
-                    className="shrink-0 h-[44px] rounded-xl border px-2.5 flex items-center justify-between gap-2 text-[11px]"
-                    style={{
-                      backgroundColor: draftTheme.panelBgColor,
-                      borderColor: previewEnvCssVars['--app-panel-border'],
-                    }}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-7 h-7 rounded-lg bg-[var(--color-surface-elevated)] border border-[var(--color-border)] shrink-0" />
-                      <div className="min-w-0">
-                        <div className="font-semibold text-[var(--color-text)] truncate leading-tight">
-                          Соперник
+                  {/* Mock mobile top HUD matching GameSidebar height & layout */}
+                  <div className="shrink-0 flex flex-col gap-1.5">
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-2 px-0.5">
+                      <div className="rounded-xl border border-[#dfc078]/85 bg-[#15241f]/92 px-1.5 py-1.5 flex flex-col items-center justify-between gap-1 shadow-[0_0_12px_rgba(223,192,120,0.25)]">
+                        <div className="w-[60px] h-[60px] rounded-full border-2 border-[#e7c374] bg-[#0d1915] flex items-center justify-center font-mono-tabular text-[15px] font-bold text-[#f8e7be]">
+                          38s
                         </div>
-                        <div className="text-[10px] text-[var(--color-text-muted)] leading-tight">
-                          Ход игры
+                        <div className="text-[12px] font-semibold text-[#f4f1ea] leading-tight">
+                          Вы
+                        </div>
+                        <span className="w-[21px] h-[21px] rounded-full bg-[#efe5d1] border border-white/60 shrink-0" />
+                      </div>
+
+                      <div className="flex flex-col items-center justify-center gap-1.5 min-w-[88px] max-w-[108px]">
+                        <div className="w-full rounded-xl border border-white/[0.11] bg-[#0e1a17]/88 px-2.5 py-2 flex flex-col items-center text-center">
+                          <div className="font-mono-tabular text-[22px] font-bold leading-none text-white">
+                            0 : 0
+                          </div>
+                          <div className="mt-1.5 text-[10px] text-white/75 leading-tight">
+                            Фишки: {draftTheme.checkerAnimationDurationMs}мс
+                          </div>
+                          <div className="mt-0.5 font-mono-tabular text-[10px] text-white/55 leading-tight">
+                            Зары: {draftTheme.diceAnimationDurationMs}мс
+                          </div>
                         </div>
                       </div>
+
+                      <div className="rounded-xl border border-white/[0.11] bg-[#101c19]/82 px-1.5 py-1.5 flex flex-col items-center justify-between gap-1">
+                        <div className="w-[60px] h-[60px] rounded-full border-2 border-white/20 bg-[#0d1915] flex items-center justify-center font-mono-tabular text-[15px] font-bold text-white/55">
+                          45s
+                        </div>
+                        <div className="text-[12px] font-semibold text-[#f4f1ea] leading-tight">
+                          Соперник
+                        </div>
+                        <span className="w-[21px] h-[21px] rounded-full bg-[#1d2023] border border-white/25 shrink-0" />
+                      </div>
                     </div>
-                    <span className="font-mono-tabular text-[11px] font-bold px-2 py-0.5 rounded-md border border-[var(--color-border)] text-[var(--color-text)] shrink-0">
-                      0 : 0
-                    </span>
+
+                    <div className="flex items-center justify-between gap-2 px-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="w-9 h-9 rounded-lg border border-white/[0.12] bg-[#14231f]/88" />
+                        <span className="w-9 h-9 rounded-lg border border-white/[0.12] bg-[#14231f]/88" />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="w-9 h-9 rounded-lg border border-white/[0.12] bg-[#14231f]/88" />
+                        <span className="h-9 px-3 rounded-lg border border-white/[0.13] bg-[#14231f]/88 inline-flex items-center text-[11px] font-semibold text-white/80">
+                          {t('sideSurrender')}
+                        </span>
+                      </div>
+                    </div>
                   </div>
 
                   {/* Real BackgammonBoard in the exact same flex-1 min-h-0 justify-center slot as App.tsx */}
@@ -2107,50 +2135,14 @@ export const BoardDesignCustomizer = forwardRef<
                     />
                   </div>
 
-                  {/* Bottom action bar + player footer matching App.tsx / GameSidebar */}
-                  <div className="shrink-0 flex flex-col gap-1">
-                    <div
-                      className="w-full h-[38px] flex items-center justify-end gap-1.5 px-2 rounded-lg border"
-                      style={{
-                        backgroundColor: draftTheme.panelBgColor,
-                        borderColor: previewEnvCssVars['--app-panel-border'],
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={handleTestDiceRoll}
-                        className="w-full h-[28px] rounded-md text-xs font-bold cursor-pointer hover:brightness-110 transition-all"
-                        style={{
-                          backgroundColor: draftTheme.accentColor,
-                          color: previewEnvCssVars['--app-accent-text'],
-                        }}
-                      >
-                        {t('boardRollBtnNormal')}
-                      </button>
-                    </div>
-                    <div
-                      className="w-full h-[46px] rounded-xl border px-2.5 flex items-center justify-between gap-2 text-[11px]"
-                      style={{
-                        backgroundColor: draftTheme.panelBgColor,
-                        borderColor: previewEnvCssVars['--app-panel-border'],
-                      }}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-7 h-7 rounded-lg bg-[var(--color-surface-elevated)] border border-[var(--color-accent-border)] shrink-0" />
-                        <div className="min-w-0">
-                          <div className="font-semibold text-[var(--color-text)] truncate leading-tight">
-                            Вы
-                          </div>
-                          <div className="text-[10px] text-[var(--color-text-muted)] leading-tight">
-                            Фишки: {draftTheme.checkerAnimationDurationMs} мс
-                          </div>
-                        </div>
-                      </div>
-                      <span className="text-[10px] text-[var(--color-text-muted)] font-mono-tabular shrink-0">
-                        Зары: {draftTheme.diceAnimationDurationMs} мс
-                      </span>
-                    </div>
-                  </div>
+                  {/* Subtle bottom tap-to-roll hint matching live mobile screen */}
+                  <button
+                    type="button"
+                    onClick={handleTestDiceRoll}
+                    className="shrink-0 w-full min-h-[28px] py-1 text-[12px] font-medium text-white/60 hover:text-white/90 text-center cursor-pointer"
+                  >
+                    {t('boardTapScreenToRoll')}
+                  </button>
                 </div>
               </div>
             ) : (
