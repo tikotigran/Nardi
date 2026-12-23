@@ -2056,52 +2056,51 @@ export const BoardDesignCustomizer = forwardRef<
                   data-testid="design-live-preview-wrapper"
                   data-preview-device="mobile"
                 >
-                  {/* Mock mobile top HUD matching GameSidebar height & layout */}
-                  <div className="shrink-0 flex flex-col gap-1.5">
-                    <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-2 px-0.5">
-                      <div className="rounded-xl border border-[#dfc078]/85 bg-[#15241f]/92 px-1.5 py-1.5 flex flex-col items-center justify-between gap-1 shadow-[0_0_12px_rgba(223,192,120,0.25)]">
-                        <div className="w-[60px] h-[60px] rounded-full border-2 border-[#e7c374] bg-[#0d1915] flex items-center justify-center font-mono-tabular text-[15px] font-bold text-[#f8e7be]">
-                          38s
+                  {/* Mock mobile minimalist top HUD matching GameSidebar height & layout */}
+                  <div className="shrink-0 flex flex-col gap-2 pt-1">
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 px-1">
+                      <div className="flex flex-col items-center gap-1.5 pt-0.5">
+                        <div className="relative w-[64px] h-[64px] rounded-full border-2 border-[#ebd08a] bg-[#0d1915] flex items-center justify-center shadow-[0_0_8px_rgba(235,208,138,0.3)]">
+                          <span className="absolute -top-0.5 -right-2.5 font-mono-tabular text-[11px] font-bold leading-none px-1.5 py-[3px] rounded-full border border-[#dfc078]/70 bg-[#2a2416]/95 text-[#f8e7be]">
+                            38s
+                          </span>
                         </div>
-                        <div className="text-[12px] font-semibold text-[#f4f1ea] leading-tight">
-                          Вы
-                        </div>
-                        <span className="w-[21px] h-[21px] rounded-full bg-[#efe5d1] border border-white/60 shrink-0" />
-                      </div>
-
-                      <div className="flex flex-col items-center justify-center gap-1.5 min-w-[88px] max-w-[108px]">
-                        <div className="w-full rounded-xl border border-white/[0.11] bg-[#0e1a17]/88 px-2.5 py-2 flex flex-col items-center text-center">
-                          <div className="font-mono-tabular text-[22px] font-bold leading-none text-white">
-                            0 : 0
-                          </div>
-                          <div className="mt-1.5 text-[10px] text-white/75 leading-tight">
-                            Фишки: {draftTheme.checkerAnimationDurationMs}мс
-                          </div>
-                          <div className="mt-0.5 font-mono-tabular text-[10px] text-white/55 leading-tight">
-                            Зары: {draftTheme.diceAnimationDurationMs}мс
-                          </div>
+                        <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#f8f5ef] leading-tight">
+                          <span>Вы</span>
+                          <span className="w-[11px] h-[11px] rounded-full bg-[#efe5d1] border border-white/70 shrink-0" />
                         </div>
                       </div>
 
-                      <div className="rounded-xl border border-white/[0.11] bg-[#101c19]/82 px-1.5 py-1.5 flex flex-col items-center justify-between gap-1">
-                        <div className="w-[60px] h-[60px] rounded-full border-2 border-white/20 bg-[#0d1915] flex items-center justify-center font-mono-tabular text-[15px] font-bold text-white/55">
-                          45s
+                      <div className="flex flex-col items-center justify-center pt-2 min-w-[96px] text-center">
+                        <div className="font-mono-tabular text-[26px] font-bold leading-none text-white">
+                          0 : 0
                         </div>
-                        <div className="text-[12px] font-semibold text-[#f4f1ea] leading-tight">
-                          Соперник
+                        <div className="mt-1.5 text-[10.5px] text-white/65 leading-tight whitespace-nowrap">
+                          {draftTheme.checkerAnimationDurationMs}мс • {draftTheme.diceAnimationDurationMs}мс
                         </div>
-                        <span className="w-[21px] h-[21px] rounded-full bg-[#1d2023] border border-white/25 shrink-0" />
+                      </div>
+
+                      <div className="flex flex-col items-center gap-1.5 pt-0.5">
+                        <div className="relative w-[64px] h-[64px] rounded-full border-2 border-white/20 bg-[#0d1915] flex items-center justify-center">
+                          <span className="absolute -top-0.5 -right-2.5 font-mono-tabular text-[11px] font-bold leading-none px-1.5 py-[3px] rounded-full border border-white/15 bg-[#101c19]/92 text-white/75">
+                            45s
+                          </span>
+                        </div>
+                        <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-white/90 leading-tight">
+                          <span>Соперник</span>
+                          <span className="w-[11px] h-[11px] rounded-full bg-[#242629] border border-white/35 shrink-0" />
+                        </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 px-0.5">
+                    <div className="flex items-center justify-between gap-2 px-1">
                       <div className="flex items-center gap-2">
-                        <span className="w-9 h-9 rounded-lg border border-white/[0.12] bg-[#14231f]/88" />
-                        <span className="w-9 h-9 rounded-lg border border-white/[0.12] bg-[#14231f]/88" />
+                        <span className="w-9 h-[34px] rounded-lg border border-white/[0.11] bg-[#14231f]/75" />
+                        <span className="w-9 h-[34px] rounded-lg border border-white/[0.11] bg-[#14231f]/75" />
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="w-9 h-9 rounded-lg border border-white/[0.12] bg-[#14231f]/88" />
-                        <span className="h-9 px-3 rounded-lg border border-white/[0.13] bg-[#14231f]/88 inline-flex items-center text-[11px] font-semibold text-white/80">
+                        <span className="w-9 h-[34px] rounded-lg border border-white/[0.11] bg-[#14231f]/75" />
+                        <span className="h-[34px] px-3 rounded-lg border border-white/[0.12] bg-[#14231f]/75 inline-flex items-center text-[11.5px] font-semibold text-white/85">
                           {t('sideSurrender')}
                         </span>
                       </div>

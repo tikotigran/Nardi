@@ -356,29 +356,29 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     if (isWaitingForOpponent && !isLocal) {
       return (
         <div
-          className="waiting-opponent-slot rounded-xl border border-dashed border-[var(--color-accent)]/45 bg-[#101c19]/80 px-2 py-2 flex flex-col items-center justify-center gap-1.5 min-h-[118px]"
+          className="waiting-opponent-slot flex flex-col items-center justify-start gap-1.5 px-1 pt-0.5"
           data-testid="mobile-waiting-opponent-slot"
           aria-live="polite"
         >
-          <div className="relative w-[56px] h-[56px] rounded-full border border-dashed border-[var(--color-accent)]/55 bg-emerald-950/35 flex items-center justify-center">
+          <div className="relative w-[64px] h-[64px] rounded-full border border-dashed border-[var(--color-accent)]/50 bg-emerald-950/25 flex items-center justify-center">
             <span
-              className="absolute inset-0 rounded-full border border-[var(--color-accent)]/30 animate-waiting-ring pointer-events-none"
+              className="absolute inset-0 rounded-full border border-[var(--color-accent)]/25 animate-waiting-ring pointer-events-none"
               aria-hidden="true"
             />
             <UserRound
-              className="w-6 h-6 text-[var(--color-accent)]/85 animate-pulse"
+              className="w-6 h-6 text-[var(--color-accent)]/80 animate-pulse"
               aria-hidden="true"
             />
           </div>
-          <div className="text-[11.5px] font-semibold text-[var(--color-accent-bright)] text-center leading-tight">
+          <div className="text-[12px] font-medium text-[var(--color-accent-bright)] text-center leading-tight">
             {t('waitSlotTitle')}
           </div>
-          <div className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300/85">
+          <div className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300/80">
             <span
               className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"
               aria-hidden="true"
             />
-            <span className="truncate">{t('waitTableOpen')}</span>
+            <span>{t('waitTableOpen')}</span>
           </div>
         </div>
       );
@@ -403,18 +403,32 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     const arcFraction = isClockActive
       ? Math.max(0, Math.min(1, rawRingSec / totalForArc))
       : 1;
-    const ringRadius = 27.5;
+    const ringRadius = 29.5;
     const ringCircumference = 2 * Math.PI * ringRadius;
     const ringDashOffset = ringCircumference * (1 - arcFraction);
     const ringStrokeColor = !isClockActive
-      ? 'rgba(255, 255, 255, 0.16)'
+      ? 'rgba(255, 255, 255, 0.22)'
       : isLowClock
       ? '#f87171'
-      : '#e7c374';
+      : '#ebd08a';
     const trackStrokeColor = isClockActive
-      ? 'rgba(231, 195, 116, 0.2)'
+      ? 'rgba(235, 208, 138, 0.22)'
       : 'rgba(255, 255, 255, 0.08)';
     const { main: nameMain, sub: nameSub } = splitPlayerDisplayName(player.name);
+    const checkerDotStyle: React.CSSProperties =
+      side === 'white'
+        ? {
+            background:
+              'radial-gradient(circle at 34% 30%, #ffffff 0%, #ede4d1 55%, #b9aa8f 100%)',
+            border: '1px solid rgba(255,250,235,0.75)',
+            boxShadow: '0 1px 2px rgba(0,0,0,0.4)',
+          }
+        : {
+            background:
+              'radial-gradient(circle at 34% 30%, #4e5155 0%, #242629 55%, #111214 100%)',
+            border: '1px solid rgba(190,195,200,0.38)',
+            boxShadow: '0 1px 2px rgba(0,0,0,0.55)',
+          };
 
     return (
       <button
@@ -426,123 +440,106 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             ? `Открыть свой профиль: ${player.name}`
             : `Открыть профиль соперника: ${player.name}`
         }
-        className={`w-full rounded-xl border px-1.5 py-1.5 flex flex-col items-center justify-between gap-1 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] cursor-pointer ${
-          isOnline && !isLocal ? 'animate-opponent-reveal ' : ''
-        }${
-          isTurn
-            ? 'border-[#dfc078]/85 bg-[#15241f]/92 shadow-[0_0_16px_rgba(223,192,120,0.28),inset_0_1px_0_rgba(255,235,180,0.18)]'
-            : 'border-white/[0.11] bg-[#101c19]/82'
+        className={`w-full min-w-0 bg-transparent border-0 px-0.5 pt-0.5 pb-0 flex flex-col items-center justify-start gap-1.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] rounded-xl cursor-pointer ${
+          isOnline && !isLocal ? 'animate-opponent-reveal' : ''
         }`}
       >
-        {/* Circular Avatar with SVG Timer Ring & Inner Time Badge */}
-        <div className="relative w-[60px] h-[60px] flex items-center justify-center shrink-0">
+        {/* Minimalist Circular Avatar with Thin Timer Ring & Top-Right Seconds Pill */}
+        <div className="relative w-[64px] h-[64px] flex items-center justify-center shrink-0">
           <svg
-            viewBox="0 0 60 60"
+            viewBox="0 0 64 64"
             className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
             aria-hidden="true"
           >
             <circle
-              cx="30"
-              cy="30"
+              cx="32"
+              cy="32"
               r={ringRadius}
               fill="none"
               stroke={trackStrokeColor}
-              strokeWidth="2.4"
+              strokeWidth="2.3"
             />
             <circle
-              cx="30"
-              cy="30"
+              cx="32"
+              cy="32"
               r={ringRadius}
               fill="none"
               stroke={ringStrokeColor}
-              strokeWidth="2.4"
+              strokeWidth="2.3"
               strokeLinecap="round"
               strokeDasharray={ringCircumference}
               strokeDashoffset={ringDashOffset}
               style={
                 isClockActive && !isLowClock
-                  ? { filter: 'drop-shadow(0 0 3px rgba(231,195,116,0.65))' }
+                  ? { filter: 'drop-shadow(0 0 4px rgba(235,208,138,0.55))' }
                   : isClockActive && isLowClock
-                  ? { filter: 'drop-shadow(0 0 3px rgba(248,113,113,0.65))' }
+                  ? { filter: 'drop-shadow(0 0 4px rgba(248,113,113,0.6))' }
                   : undefined
               }
             />
           </svg>
-          <div className="relative w-[49px] h-[49px] rounded-full overflow-hidden border border-white/[0.12] bg-[#0a1310]">
+
+          <div
+            className={`relative w-[54px] h-[54px] rounded-full overflow-hidden bg-[#0a1310] transition-all ${
+              isTurn
+                ? 'brightness-[1.08] contrast-[1.03]'
+                : 'brightness-[0.82] opacity-90'
+            }`}
+          >
             <AvatarDisplay
               avatar={player.avatar}
               name={player.name}
               size="lg"
               className="!w-full !h-full !rounded-full !border-0"
             />
-            <div
-              className="absolute inset-0 flex items-center justify-center pointer-events-none"
-              style={{
-                background: isClockActive
-                  ? 'radial-gradient(circle, rgba(8,14,12,0.52) 0%, rgba(8,14,12,0.22) 100%)'
-                  : 'radial-gradient(circle, rgba(8,14,12,0.62) 0%, rgba(8,14,12,0.4) 100%)',
-              }}
-            >
-              {ringText && (
-                <span
-                  data-testid={`turn-timer-${side}`}
-                  className={`font-mono-tabular text-[15px] font-bold leading-none tracking-tight ${
-                    isLowClock
-                      ? 'text-[#fca5a5] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]'
-                      : isClockActive
-                      ? 'text-[#f8e7be] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]'
-                      : 'text-white/55 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]'
-                  }`}
-                >
-                  {ringText}
-                </span>
-              )}
-            </div>
           </div>
+
+          {ringText && (
+            <span
+              data-testid={`turn-timer-${side}`}
+              className={`absolute -top-0.5 -right-2.5 font-mono-tabular text-[11px] font-bold leading-none px-1.5 py-[3px] rounded-full border shadow-[0_2px_6px_rgba(0,0,0,0.45)] ${
+                isLowClock
+                  ? 'bg-[#2e1413]/95 border-[#f87171]/65 text-[#fca5a5]'
+                  : isClockActive
+                  ? 'bg-[#2a2416]/95 border-[#dfc078]/70 text-[#f8e7be]'
+                  : 'bg-[#101c19]/92 border-white/15 text-white/75'
+              }`}
+            >
+              {ringText}
+            </span>
+          )}
         </div>
 
-        {/* Name (1-2 clean compact lines, no stars/ratings) */}
-        <div className="w-full px-0.5 min-h-[28px] flex flex-col items-center justify-center">
-          <div
-            className={`text-[12.5px] font-semibold leading-[1.15] truncate max-w-full ${
-              isDisconnected ? 'text-amber-300' : 'text-[#f4f1ea]'
-            }`}
-          >
-            {nameMain}
+        {/* Full Player Name + Tiny Inline Checker Color Indicator */}
+        <div className="w-full min-w-0 flex flex-col items-center justify-center px-0.5">
+          <div className="inline-flex items-center justify-center gap-1.5 max-w-full">
+            <span
+              className={`text-[13px] font-semibold leading-[1.15] whitespace-normal break-words ${
+                isDisconnected
+                  ? 'text-amber-300'
+                  : isTurn
+                  ? 'text-[#f8f5ef]'
+                  : 'text-white/90'
+              }`}
+            >
+              {nameMain}
+            </span>
+            <span
+              aria-hidden="true"
+              style={checkerDotStyle}
+              className="w-[11px] h-[11px] rounded-full shrink-0 inline-block"
+            />
           </div>
           {nameSub ? (
-            <div className="text-[11px] font-normal leading-[1.1] text-white/65 truncate max-w-full">
+            <div className="text-[11px] font-normal leading-[1.15] text-white/55 whitespace-normal break-words max-w-full">
               {nameSub}
             </div>
           ) : isDisconnected ? (
-            <div className="text-[10px] font-medium leading-[1.1] text-amber-400 truncate max-w-full">
+            <div className="text-[10px] font-medium leading-[1.1] text-amber-400">
               Нет связи
             </div>
           ) : null}
         </div>
-
-        {/* Small Glossy Side Checker Marker */}
-        <span
-          aria-hidden="true"
-          className="w-[21px] h-[21px] rounded-full shrink-0 block"
-          style={
-            side === 'white'
-              ? {
-                  background:
-                    'radial-gradient(circle at 34% 30%, #ffffff 0%, #ede4d1 46%, #c7b99e 82%, #8e8068 100%)',
-                  boxShadow:
-                    'inset 0 1px 1.5px rgba(255,255,255,0.9), inset 0 -2px 3px rgba(90,74,50,0.38), 0 2px 5px rgba(0,0,0,0.45)',
-                  border: '1px solid rgba(255,250,235,0.65)',
-                }
-              : {
-                  background:
-                    'radial-gradient(circle at 34% 30%, #4b4e52 0%, #27292c 48%, #141517 85%, #090a0b 100%)',
-                  boxShadow:
-                    'inset 0 1px 1.5px rgba(255,255,255,0.22), inset 0 -2px 3px rgba(0,0,0,0.75), 0 2px 5px rgba(0,0,0,0.55)',
-                  border: '1px solid rgba(160,165,170,0.35)',
-                }
-          }
-        />
       </button>
     );
   };
@@ -702,54 +699,46 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         {renderDesktopPlayerCard(bottomSide, 'player-card')}
       </aside>
 
-      {/* Mobile / Telegram Mini App Redesigned Top Panel + Quick Action Bar */}
+      {/* Mobile / Telegram Mini App Minimalist Top Avatar Row + Quick Action Bar */}
       <div
-        className="lg:hidden flex flex-col gap-1.5 shrink-0"
+        className="lg:hidden flex flex-col gap-2 shrink-0 pt-1"
         data-testid="mobile-top-hud"
       >
-        {/* Row 1: Side-by-side Player Cards + Center Score / Stake / Pot */}
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-2 px-0.5">
+        {/* Row 1: Borderless Avatars + Center Score / Mode & Time / Pot */}
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 px-1">
           {renderMobilePlayerCard(mobileLeftSide)}
 
-          <div className="flex flex-col items-center justify-center gap-1.5 min-w-[88px] max-w-[108px]">
-            <div className="w-full rounded-xl border border-white/[0.11] bg-[#0e1a17]/88 px-2.5 py-2 flex flex-col items-center justify-center text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-              <div
-                className="flex items-baseline justify-center gap-1 font-mono-tabular text-[22px] font-bold leading-none tracking-[0.04em] text-white"
-                data-testid="mobile-match-score"
-              >
-                <span>{scores.white}</span>
-                <span className="text-white/55 text-[18px]">:</span>
-                <span>{scores.black}</span>
-                {targetScore > 1 && (
-                  <span className="text-[10px] font-normal text-white/45 ml-0.5">
-                    /{targetScore}
-                  </span>
-                )}
-              </div>
+          <div className="flex flex-col items-center justify-center pt-2 min-w-[96px] text-center">
+            <div
+              className="flex items-baseline justify-center gap-1.5 font-mono-tabular text-[26px] font-bold leading-none tracking-[0.04em] text-white"
+              data-testid="mobile-match-score"
+            >
+              <span>{scores.white}</span>
+              <span className="text-white/55 text-[21px]">:</span>
+              <span>{scores.black}</span>
+              {targetScore > 1 && (
+                <span className="text-[11px] font-normal text-white/45 ml-0.5">
+                  /{targetScore}
+                </span>
+              )}
+            </div>
 
-              <div className="mt-1.5 text-[10.5px] font-medium text-white/75 leading-tight whitespace-nowrap">
-                {stake > 0
-                  ? t('sideStakeLabel', { stake: formatCreditsAmount(stake) })
-                  : mode === 'short'
-                  ? t('lobbyFilterShort')
-                  : t('lobbyFilterLong')}
-              </div>
-
-              <div className="mt-0.5 font-mono-tabular text-[10px] text-white/55 leading-tight whitespace-nowrap">
-                {centerTimerSummary}
-              </div>
+            <div className="mt-1.5 text-[11px] font-medium text-white/65 leading-tight whitespace-nowrap">
+              {mode === 'short' ? t('lobbyFilterShort') : t('lobbyFilterLong')}
+              <span className="mx-1 text-white/35">•</span>
+              <span className="font-mono-tabular">{centerTimerSummary}</span>
             </div>
 
             {stake > 0 && (
               <div
-                className="inline-flex items-center justify-center gap-1.5 font-mono-tabular text-[13px] font-bold text-[#dceba1] leading-none"
+                className="mt-1.5 inline-flex items-center justify-center gap-1.5 font-mono-tabular text-[13.5px] font-bold text-[#65df83] leading-none"
                 data-testid="mobile-stake-pot"
                 title={formatCreditsAmount(pot)}
                 aria-label={formatCreditsAmount(pot)}
               >
                 <span>{formatCreditsAmount(pot)}</span>
                 <Banknote
-                  className="w-4 h-4 text-[#6ec25a] shrink-0"
+                  className="w-4 h-4 text-[#65df83] shrink-0"
                   aria-hidden="true"
                 />
               </div>
@@ -759,20 +748,20 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
           {renderMobilePlayerCard(mobileRightSide)}
         </div>
 
-        {/* Row 2: Quick Action Bar (Mute + Auto-roll left, Undo + Surrender right; no Settings icon) */}
-        <div className="flex items-center justify-between gap-2 px-0.5">
+        {/* Row 2: Thin Action Row (Mute + Auto-roll left, Undo + White Flag Surrender right) */}
+        <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onToggleMute}
               aria-label={muted ? t('sideMuteOn') : t('sideMuteOff')}
               title={muted ? t('sideMuteOn') : t('sideMuteOff')}
-              className="w-9 h-9 rounded-lg border border-white/[0.12] bg-[#14231f]/88 hover:bg-[#1b2e29] flex items-center justify-center transition-colors cursor-pointer"
+              className="w-9 h-[34px] rounded-lg border border-white/[0.11] bg-[#14231f]/75 hover:bg-[#1b2e29] flex items-center justify-center transition-colors cursor-pointer"
             >
               {muted ? (
-                <VolumeX className="w-[17px] h-[17px] text-white/60" />
+                <VolumeX className="w-[16px] h-[16px] text-white/55" />
               ) : (
-                <Volume2 className="w-[17px] h-[17px] text-[#e7c374]" />
+                <Volume2 className="w-[16px] h-[16px] text-[#e7c374]" />
               )}
             </button>
 
@@ -784,13 +773,13 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               aria-label={t('sideAutoRoll')}
               title={t('sideAutoRoll')}
               data-testid="mobile-autoroll-toggle"
-              className={`w-9 h-9 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+              className={`w-9 h-[34px] rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
                 autoRoll
-                  ? 'border-[#dfc078]/75 bg-[#2a2818]/90 text-[#f1d58c] shadow-[0_0_10px_rgba(223,192,120,0.2)]'
-                  : 'border-white/[0.12] bg-[#14231f]/88 hover:bg-[#1b2e29] text-white/75'
+                  ? 'border-[#dfc078]/70 bg-[#282416]/85 text-[#f1d58c]'
+                  : 'border-white/[0.11] bg-[#14231f]/75 hover:bg-[#1b2e29] text-white/70'
               }`}
             >
-              <Dices className="w-[17px] h-[17px]" />
+              <Dices className="w-[16px] h-[16px]" />
             </button>
           </div>
 
@@ -801,7 +790,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                 onClick={onCancelWaiting}
                 disabled={waitingBusy || !onCancelWaiting}
                 data-testid="mobile-cancel-waiting-table-btn"
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-[#6b342e]/85 bg-[#2a1513]/85 disabled:opacity-50 text-[#fca5a5] text-[12px] font-semibold whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-[34px] px-3 rounded-lg border border-[#6b342e]/85 bg-[#2a1513]/85 disabled:opacity-50 text-[#fca5a5] text-[12px] font-semibold whitespace-nowrap cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5 text-[#f87171]" />
                 <span>{t('waitCloseTable')}</span>
@@ -815,10 +804,10 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                   aria-label={t('sideUndo')}
                   title={t('sideUndo')}
                   data-testid="mobile-undo-btn"
-                  className="w-9 h-9 rounded-lg border border-white/[0.12] bg-[#14231f]/88 hover:bg-[#1b2e29] disabled:opacity-40 flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  className="w-9 h-[34px] rounded-lg border border-white/[0.11] bg-[#14231f]/75 hover:bg-[#1b2e29] disabled:opacity-40 flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Undo2
-                    className={`w-[17px] h-[17px] ${
+                    className={`w-[16px] h-[16px] ${
                       canUndo ? 'text-[#e7c374]' : 'text-white/50'
                     }`}
                   />
@@ -829,9 +818,9 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                   onClick={onSurrender}
                   disabled={!canSurrender}
                   data-testid="mobile-surrender-btn"
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-white/[0.13] bg-[#14231f]/88 hover:bg-[#231918] hover:border-[#6b342e]/75 disabled:opacity-40 text-[12.5px] font-semibold text-[#f1f0eb] whitespace-nowrap transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  className="inline-flex items-center justify-center gap-1.5 h-[34px] px-3 rounded-lg border border-white/[0.12] bg-[#14231f]/75 hover:bg-[#231918] hover:border-[#6b342e]/75 disabled:opacity-40 text-[12.5px] font-semibold text-[#f1f0eb] whitespace-nowrap transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
-                  <Flag className="w-3.5 h-3.5 text-white/75" />
+                  <Flag className="w-3.5 h-3.5 text-white/95" />
                   <span>{t('sideSurrender')}</span>
                 </button>
               </>
