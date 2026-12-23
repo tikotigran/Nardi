@@ -9,6 +9,7 @@ import {
   areBoardThemeProfilesEqual,
   areBoardThemesEqual,
   buildThemePreviewBoardState,
+  computeMobilePreviewAspectRatio,
   deriveAppThemeCssVars,
   deriveBoardSurfaceCssVars,
   detectBoardThemeDevice,
@@ -466,3 +467,25 @@ test('firestore.rules keeps config/boardTheme validation compact and under the 1
   assert.ok(rulesSrc.includes("(!('mobile' in data) || isValidBoardThemeProfileMap(data.mobile))"));
   assert.ok(rulesSrc.includes("('desktop' in data && 'mobile' in data) || isValidBoardThemeProfileMap(data)"));
 });
+
+test('computeMobilePreviewAspectRatio matches compact phone proportions and scales smoothly with slider', () => {
+  const parse = (css: string) => Number(css.split('/')[0].trim());
+  const atMin = parse(computeMobilePreviewAspectRatio(10));
+  const at35 = parse(computeMobilePreviewAspectRatio(35));
+  const at55 = parse(computeMobilePreviewAspectRatio(55));
+  const at75 = parse(computeMobilePreviewAspectRatio(75));
+  const at100 = parse(computeMobilePreviewAspectRatio(100));
+  const atOver = parse(computeMobilePreviewAspectRatio(150));
+
+  assert.equal(atMin, at35);
+  assert.equal(atOver, at100);
+  // Real phone screenshot measures ~1.41 width/height at default 55%
+  assert.ok(at55 >= 1.35 && at55 <= 1.45, `expected ~1.40 at 55%, got ${at55}`);
+  // Increasing boardMaxHeightPercent makes the field taller (lower width/height ratio)
+  assert.ok(at35 > at55 && at55 > at75 && at75 > at100);
+
+  const boardSrc = fs.readFileSync('src/components/BackgammonBoard.tsx', 'utf8');
+  assert.ok(boardSrc.includes('computeMobilePreviewAspectRatio('));
+  assert.ok(boardSrc.includes("previewMode && isForcedMobile ? 'flex-none min-h-[200px]' : 'flex-1'"));
+});
+

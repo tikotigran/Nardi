@@ -32,6 +32,7 @@ import {
   areBoardThemeProfilesEqual,
   areBoardThemesEqual,
   buildThemePreviewBoardState,
+  computeBoardLayoutMetrics,
   deriveAppThemeCssVars,
   getDefaultBoardThemeForDevice,
   isValidCheckerSoundUrl,
@@ -650,9 +651,17 @@ export const BoardDesignCustomizer = forwardRef<
     }, durationMs);
   };
 
-  const previewEnvCssVars = useMemo(
-    () => deriveAppThemeCssVars(draftTheme),
-    [draftTheme]
+  const previewLayoutMetrics = useMemo(
+    () => computeBoardLayoutMetrics(draftTheme, activeDevice),
+    [draftTheme, activeDevice]
+  );
+
+  const previewEnvCssVars = useMemo<Record<string, string>>(
+    () => ({
+      ...deriveAppThemeCssVars(draftTheme),
+      ...previewLayoutMetrics.cssVars,
+    }),
+    [draftTheme, previewLayoutMetrics]
   );
 
   const handleDiceSoundUrlChange = (rawUrl: string) => {
@@ -2032,7 +2041,7 @@ export const BoardDesignCustomizer = forwardRef<
               style={previewEnvCssVars as React.CSSProperties}
               className={`wood-table-bg flex flex-col gap-2 overflow-hidden transition-all duration-200 ${
                 activeDevice === 'mobile'
-                  ? 'w-full max-w-[380px] mx-auto rounded-[28px] border-2 border-[var(--color-accent-border)]/60 p-2 shadow-[0_18px_40px_rgba(0,0,0,0.5)]'
+                  ? 'w-full max-w-[404px] mx-auto rounded-[28px] border-2 border-[var(--color-accent-border)]/60 p-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.5)]'
                   : 'w-full rounded-xl border border-[var(--color-border-subtle)]/80 p-2 sm:p-3'
               }`}
               data-testid="design-live-preview-wrapper"

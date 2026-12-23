@@ -881,6 +881,100 @@ export function deriveBoardSurfaceCssVars(
   };
 }
 
+export const BOARD_REFERENCE_MOBILE_FIELD_WIDTH_PX = 340;
+
+export interface BoardLayoutMetrics {
+  /** Playing-field height in pixels derived from boardMaxHeightPercent. */
+  fieldHeightPx: number;
+  /** CSS aspect-ratio value matching the mobile preview proportions (width / height). */
+  fieldAspectRatio: string;
+  /** Outer wooden frame height in pixels (field + top/bottom frame padding + borders + optional rails). */
+  frameHeightPx: number;
+  /** True when boardMaxHeightPercent is in 98..100% full-screen height mode. */
+  isMaxHeightMode: boolean;
+  /** Desktop <main> max-height CSS value. */
+  desktopMainMaxHeightCss: string;
+  /** Shared CSS custom properties for both Admin preview and live game containers. */
+  cssVars: {
+    '--board-height': string;
+    '--board-field-height': string;
+    '--board-aspect': string;
+    '--board-max-h': string;
+    '--main-lg-max-h': string;
+  };
+}
+
+/**
+ * Single shared board height/proportion formula used by both the Admin
+ * Mobile/Desktop preview and the live match screen so proportions match 1-to-1.
+ */
+export function computeBoardLayoutMetrics(
+  theme: Pick<BoardThemeConfig, 'boardMaxHeightPercent' | 'frameWidthPx' | 'showPointNumbers'>,
+  device: BoardThemeDevice = 'mobile'
+): BoardLayoutMetrics {
+  const b = BOARD_THEME_BOUNDS;
+  const pct = clampInt(
+    theme.boardMaxHeightPercent,
+    b.boardMaxHeightPercent.min,
+    b.boardMaxHeightPercent.max,
+    b.boardMaxHeightPercent.defaultVal
+  );
+  const frameWidthPx = clampInt(
+    theme.frameWidthPx,
+    b.frameWidthPx.min,
+    b.frameWidthPx.max,
+    b.frameWidthPx.defaultVal
+  );
+  const showPointNumbers = Boolean(theme.showPointNumbers);
+  const isMaxHeightMode = pct >= 98;
+
+  const fieldHeightPx =
+    device === 'mobile'
+      ? Math.round(280 + pct * 3.4)
+      : Math.round(230 + pct * 3.1);
+
+  const numberRailsOverheadPx = showPointNumbers ? 36 : 0;
+  const frameOverheadPx = frameWidthPx * 2 + 4 + numberRailsOverheadPx;
+  const frameHeightPx = fieldHeightPx + frameOverheadPx;
+  const fieldAspectRatio = `${BOARD_REFERENCE_MOBILE_FIELD_WIDTH_PX} / ${fieldHeightPx}`;
+  const boardHeightCss = isMaxHeightMode ? '100%' : `${frameHeightPx}px`;
+  const desktopMainMaxHeightCss = isMaxHeightMode
+    ? '98dvh'
+    : `min(98dvh, ${Math.round(420 + pct * 5)}px)`;
+
+  return {
+    fieldHeightPx,
+    fieldAspectRatio,
+    frameHeightPx,
+    isMaxHeightMode,
+    desktopMainMaxHeightCss,
+    cssVars: {
+      '--board-height': boardHeightCss,
+      '--board-field-height': `${fieldHeightPx}px`,
+      '--board-aspect': fieldAspectRatio,
+      '--board-max-h': boardHeightCss,
+      '--main-lg-max-h': desktopMainMaxHeightCss,
+    },
+  };
+}
+
+/**
+ * Computes the playing-field CSS aspect-ratio (width / height) for the Admin
+ * Mobile preview so it matches the compact real-phone proportions (~1.40 at
+ * default 55%) instead of forcing the tall desktop-scaled pixel height.
+ * Does not affect the live match screen (previewMode === false).
+ */
+export function computeMobilePreviewAspectRatio(
+  boardMaxHeightPercent: number
+): string {
+  const b = BOARD_THEME_BOUNDS.boardMaxHeightPercent;
+  const pct = clampInt(boardMaxHeightPercent, b.min, b.max, b.defaultVal);
+  // height / width ratio: 0.56 at 35%, ~0.714 at 55% (aspect ~1.40), 1.06 at 100%
+  const heightToWidth = 0.56 + ((pct - b.min) / (b.max - b.min)) * 0.5;
+  const widthToHeight = 1 / heightToWidth;
+  return `${widthToHeight.toFixed(3)} / 1`;
+}
+
 /**
  * Deterministic showcase board state for the Admin Live Preview:
  * - Point 24 (top-right): 15 white checkers (full Long Narde head stack)

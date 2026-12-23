@@ -53,6 +53,7 @@ import {
 import { chooseAITurnMoves } from './game/ai';
 import {
   DEFAULT_BOARD_THEME,
+  computeBoardLayoutMetrics,
   deriveAppThemeCssVars,
 } from './game/boardTheme';
 import {
@@ -492,6 +493,10 @@ export default function App() {
   const activeSkinAssets = useMemo(
     () => resolveEquippedSkinAssets(equippedSkins, ownedSkinIds, shopCatalog),
     [equippedSkins, ownedSkinIds, shopCatalog]
+  );
+  const boardLayoutMetrics = useMemo(
+    () => computeBoardLayoutMetrics(effectiveBoardTheme, activeBoardDevice),
+    [effectiveBoardTheme, activeBoardDevice]
   );
   const lastCloudEquippedRef = useRef<{
     actorId: string;
@@ -5110,14 +5115,8 @@ export default function App() {
         />
       ) : (
         <main
-          style={
-            {
-              '--main-lg-max-h':
-                boardTheme.boardMaxHeightPercent >= 98
-                  ? '98dvh'
-                  : `min(98dvh, ${Math.round(420 + boardTheme.boardMaxHeightPercent * 5)}px)`,
-            } as React.CSSProperties
-          }
+          style={boardLayoutMetrics.cssVars as React.CSSProperties}
+          data-board-height-mode={boardLayoutMetrics.isMaxHeightMode ? 'max' : 'custom'}
           className="relative flex-1 min-h-0 w-full max-w-[1140px] mx-auto px-1 py-1 sm:px-2 sm:py-1.5 md:p-3 lg:max-h-[var(--main-lg-max-h,695px)] lg:my-auto flex flex-col lg:flex-row items-stretch gap-1 md:gap-2 lg:gap-4 touch-none overscroll-none"
         >
           {/* Left Desktop Sidebar + Mobile Top/Bottom Panels */}
