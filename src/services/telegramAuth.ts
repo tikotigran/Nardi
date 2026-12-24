@@ -26,6 +26,8 @@ export interface TelegramWebAppLike {
   version?: string;
   isExpanded?: boolean;
   isFullscreen?: boolean;
+  viewportHeight?: number;
+  viewportStableHeight?: number;
   safeAreaInset?: TelegramSafeAreaInsets;
   contentSafeAreaInset?: TelegramSafeAreaInsets;
   ready?: () => void;
@@ -302,6 +304,23 @@ export function syncTelegramSafeAreaCssVars(
       '--tg-js-fullscreen-min-top',
       needsFullscreenFallbackTop ? '44px' : '0px'
     );
+
+    const tgViewportHeight =
+      typeof webApp.viewportHeight === 'number' &&
+      Number.isFinite(webApp.viewportHeight) &&
+      webApp.viewportHeight > 0
+        ? webApp.viewportHeight
+        : typeof webApp.viewportStableHeight === 'number' &&
+            Number.isFinite(webApp.viewportStableHeight) &&
+            webApp.viewportStableHeight > 0
+          ? webApp.viewportStableHeight
+          : null;
+    if (tgViewportHeight !== null) {
+      rootStyle.setProperty(
+        '--tg-viewport-height',
+        `${Math.round(tgViewportHeight)}px`
+      );
+    }
   } catch {
     // Ignore DOM styling errors
   }

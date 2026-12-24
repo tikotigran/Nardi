@@ -649,7 +649,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
           className="w-full min-w-0 bg-transparent border-0 px-0.5 pt-0.5 pb-0 flex flex-col items-center justify-start gap-1.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] rounded-xl cursor-pointer"
         >
           {/* Minimalist Circular Avatar with Thin Timer Ring & Top-Right Seconds Pill */}
-          <div className="relative w-[80px] h-[80px] flex items-center justify-center shrink-0">
+          <div className="mobile-avatar-ring relative flex items-center justify-center shrink-0">
             <svg
               viewBox="0 0 80 80"
               className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
@@ -684,12 +684,12 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             </svg>
 
             <div
-              className={`relative rounded-full bg-[#0a1713] flex items-center justify-center transition-all ${
+              className={`mobile-avatar-inner relative rounded-full bg-[#0a1713] flex items-center justify-center transition-all ${
                 activeEmoji
-                  ? 'w-[66px] h-[66px] overflow-visible z-30'
+                  ? 'overflow-visible z-30'
                   : isTurn
-                  ? 'w-[66px] h-[66px] overflow-hidden brightness-[1.08] contrast-[1.03]'
-                  : 'w-[66px] h-[66px] overflow-hidden brightness-[0.82] opacity-90'
+                  ? 'overflow-hidden brightness-[1.08] contrast-[1.03]'
+                  : 'overflow-hidden brightness-[0.82] opacity-90'
               }`}
             >
               <AvatarDisplay
@@ -745,7 +745,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         <div className="w-full min-w-0 flex flex-col items-center justify-center px-0.5">
           <div className="inline-flex items-center justify-center gap-1.5 max-w-full">
             <span
-              className={`text-[13px] font-semibold leading-[1.15] whitespace-normal break-words ${
+              className={`mobile-hud-name font-semibold leading-[1.15] whitespace-normal break-words ${
                 isDisconnected
                   ? 'text-amber-300'
                   : isTurn
@@ -934,20 +934,20 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
 
       {/* Mobile / Telegram Mini App Minimalist Top Avatar Row + Quick Action Bar */}
       <div
-        className="lg:hidden flex flex-col gap-2 shrink-0 pt-1"
+        className="mobile-top-hud lg:hidden flex flex-col shrink-0"
         data-testid="mobile-top-hud"
       >
         {/* Row 1: Borderless Avatars + Center Score / Mode & Time / Pot */}
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 px-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 px-3 shrink-0">
           {renderMobilePlayerCard(mobileLeftSide)}
 
-          <div className="flex flex-col items-center justify-center pt-3 min-w-[92px] text-center">
+          <div className="mobile-hud-center flex flex-col items-center justify-center min-w-[88px] text-center">
             <div
-              className="flex items-baseline justify-center gap-1.5 font-mono-tabular text-[26px] font-bold leading-none tracking-[0.04em] text-white"
+              className="mobile-hud-score flex items-baseline justify-center gap-1.5 font-mono-tabular font-bold leading-none tracking-[0.04em] text-white"
               data-testid="mobile-match-score"
             >
               <span>{scores.white}</span>
-              <span className="text-white/55 text-[21px]">:</span>
+              <span className="text-white/55 text-[0.8em]">:</span>
               <span>{scores.black}</span>
               {targetScore > 1 && (
                 <span className="text-[11px] font-normal text-white/45 ml-0.5">
@@ -956,7 +956,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               )}
             </div>
 
-            <div className="mt-1.5 text-[11px] font-medium text-white/65 leading-tight whitespace-nowrap">
+            <div className="mobile-hud-meta mt-1.5 text-[11px] font-medium text-white/65 leading-tight whitespace-nowrap">
               {mode === 'short' ? t('lobbyFilterShort') : t('lobbyFilterLong')}
               <span className="mx-1 text-white/35">•</span>
               <span className="font-mono-tabular">{centerTimerSummary}</span>
@@ -964,7 +964,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
 
             {stake > 0 && (
               <div
-                className="mt-1.5 inline-flex items-center justify-center gap-1.5 font-mono-tabular text-[13.5px] font-bold text-[#65df83] leading-none"
+                className="mobile-hud-pot mt-1.5 inline-flex items-center justify-center gap-1.5 font-mono-tabular text-[13.5px] font-bold text-[#65df83] leading-none"
                 data-testid="mobile-stake-pot"
                 title={formatCreditsAmount(pot)}
                 aria-label={formatCreditsAmount(pot)}
@@ -982,14 +982,14 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         </div>
 
         {/* Row 2: Thin Action Row (Mute + Auto-roll left, Undo + White Flag icon right) */}
-        <div className="flex items-center justify-between gap-2 px-3.5">
+        <div className="flex items-center justify-between gap-2 px-3.5 shrink-0">
           <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={onToggleMute}
               aria-label={muted ? t('sideMuteOn') : t('sideMuteOff')}
               title={muted ? t('sideMuteOn') : t('sideMuteOff')}
-              className="w-10 h-[36px] rounded-lg border border-white/[0.12] bg-[#14231f]/75 hover:bg-[#1b2e29] flex items-center justify-center transition-colors cursor-pointer"
+              className="mobile-hud-btn rounded-lg border border-white/[0.12] bg-[#14231f]/75 hover:bg-[#1b2e29] flex items-center justify-center transition-colors cursor-pointer"
             >
               {muted ? (
                 <VolumeX className="w-[17px] h-[17px] text-white/55" />
@@ -1006,7 +1006,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
               aria-label={t('sideAutoRoll')}
               title={t('sideAutoRoll')}
               data-testid="mobile-autoroll-toggle"
-              className={`w-10 h-[36px] rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+              className={`mobile-hud-btn rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
                 autoRoll
                   ? 'border-[#dfc078]/70 bg-[#282416]/85 text-[#f1d58c]'
                   : 'border-white/[0.12] bg-[#14231f]/75 hover:bg-[#1b2e29] text-white/70'
@@ -1037,7 +1037,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                   aria-label={t('sideUndo')}
                   title={t('sideUndo')}
                   data-testid="mobile-undo-btn"
-                  className="w-10 h-[36px] rounded-lg border border-white/[0.12] bg-[#14231f]/75 hover:bg-[#1b2e29] disabled:opacity-40 flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  className="mobile-hud-btn rounded-lg border border-white/[0.12] bg-[#14231f]/75 hover:bg-[#1b2e29] disabled:opacity-40 flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Undo2
                     className={`w-[17px] h-[17px] ${
@@ -1053,7 +1053,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                   aria-label={t('sideSurrender')}
                   title={t('sideSurrender')}
                   data-testid="mobile-surrender-btn"
-                  className="w-10 h-[36px] rounded-lg border border-white/[0.14] bg-[#14231f]/75 hover:bg-[#231918] hover:border-[#6b342e]/75 disabled:opacity-40 flex items-center justify-center text-white/95 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  className="mobile-hud-btn rounded-lg border border-white/[0.14] bg-[#14231f]/75 hover:bg-[#231918] hover:border-[#6b342e]/75 disabled:opacity-40 flex items-center justify-center text-white/95 transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Flag className="w-[17px] h-[17px] text-white/95" />
                 </button>

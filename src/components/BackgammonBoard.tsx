@@ -906,6 +906,10 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     height: 250,
   });
   const [boardSlotRects, setBoardSlotRects] = useState<BoardSlotRects | null>(null);
+  const [containerBounds, setContainerBounds] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
 
   const boardLayout = getBoardViewLayout(state.config.mode, viewerSide);
   const topSide: Player = boardLayout.topBearOffSide;
@@ -986,17 +990,43 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   }, []);
 
   useLayoutEffect(() => {
+    const updateContainerBounds = () => {
+      if (previewMode) return;
+      const parent = boardRootRef.current?.parentElement;
+      if (!parent) return;
+      const w = parent.clientWidth;
+      const h = parent.clientHeight;
+      if (w > 0 && h > 0) {
+        setContainerBounds((prev) =>
+          prev && Math.abs(prev.width - w) < 1 && Math.abs(prev.height - h) < 1
+            ? prev
+            : { width: w, height: h }
+        );
+      }
+    };
+
+    updateContainerBounds();
     measureBoardGeometry();
 
     if (typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(() => measureBoardGeometry());
+      const ro = new ResizeObserver(() => {
+        updateContainerBounds();
+        measureBoardGeometry();
+      });
       if (boardRootRef.current) ro.observe(boardRootRef.current);
+      if (boardRootRef.current?.parentElement) {
+        ro.observe(boardRootRef.current.parentElement);
+      }
       if (quadrantTopLeftRef.current) ro.observe(quadrantTopLeftRef.current);
       return () => ro.disconnect();
     }
 
-    window.addEventListener('resize', measureBoardGeometry);
-    return () => window.removeEventListener('resize', measureBoardGeometry);
+    const onResize = () => {
+      updateContainerBounds();
+      measureBoardGeometry();
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   }, [
     measureBoardGeometry,
     boardLayout.rotated,
@@ -1630,7 +1660,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     );
   };
 
-  const renderCombinedMobileBearOffStrip = () => {
+  const renderCombinedMobileBearOffStrip = (trayHeightOverride?: number | null) => {
     const canBearWhite = Boolean(bearOffOption && currentPlayer === 'white');
     const canBearBlack = Boolean(bearOffOption && currentPlayer === 'black');
     const opponentSide: Player = viewerSide === 'white' ? 'black' : 'white';
@@ -1648,10 +1678,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         ? 'flex'
         : 'flex md:hidden';
 
-    const trayHeight = Math.max(
+    const baseTrayHeight = Math.max(
       24,
       Math.min(72, Math.round(resolvedTheme.borneOffTrayHeight ?? 40))
     );
+    const trayHeight = trayHeightOverride ?? baseTrayHeight;
     const slotHeight = Math.max(16, trayHeight - 10);
     const ribHeight = Math.max(12, slotHeight - 4);
     const ribWidth = Math.max(4, Math.min(8.5, Math.round(ribHeight * 0.28 * 10) / 10));
@@ -1854,14 +1885,91 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     [resolvedTheme, isForcedDesktop]
   );
 
+  const liveFit = useMemo(() => {
+    if (previewMode || !containerBounds) return null;
+    const availW = containerBounds.width;
+    const availH = containerBounds.height;
+    if (availW <= 0 || availH <= 0) return null;
+
+    if (isForcedMobile) {
+      const baseTray = Math.max(
+        24,
+        Math.min(72, Math.round(resolvedTheme.borneOffTrayHeight ?? 40))
+      );
+      const gapPx = 2;
+      const frameOverheadPx =
+        resolvedTheme.frameWidthPx * 2 +
+        2 +
+        (resolvedTheme.showPointNumbers ? 36 : 0);
+      const idealTotalH = layoutMetrics.frameHeightPx + gapPx + baseTray;
+      if (availH >= idealTotalH) {
+        return {
+          maxWidthPx: Math.min(820, availW),
+          heightPx: null as number | null,
+          mobileFieldHeightPx: null as number | null,
+          mobileTrayHeightPx: baseTray,
+        };
+      }
+      const scale = Math.max(0.55, Math.min(1, availH / idealTotalH));
+      const fittedTray = Math.max(24, Math.round(baseTray * scale));
+      const fittedFieldH = Math.max(
+        180,
+        Math.floor(availH - gapPx - fittedTray - frameOverheadPx)
+      );
+      const widthCapForAspect = Math.round(
+        fittedFieldH * 1.62 + resolvedTheme.frameWidthPx * 2 + 6
+      );
+      return {
+        maxWidthPx: Math.min(820, availW, Math.max(260, widthCapForAspect)),
+        heightPx: availH,
+        mobileFieldHeightPx: fittedFieldH,
+        mobileTrayHeightPx: fittedTray,
+      };
+    }
+
+    // Desktop / tablet layout (with right-side bear-off trays): fit width & height simultaneously
+    const maxWFromHeight = Math.round(availH * 1.62);
+    const maxWidthPx = Math.min(820, availW, Math.max(320, maxWFromHeight));
+    const heightPx = Math.min(availH, Math.round(maxWidthPx / 1.38));
+    return {
+      maxWidthPx,
+      heightPx,
+      mobileFieldHeightPx: null as number | null,
+      mobileTrayHeightPx: null as number | null,
+    };
+  }, [
+    containerBounds,
+    isForcedMobile,
+    layoutMetrics.frameHeightPx,
+    previewMode,
+    resolvedTheme.borneOffTrayHeight,
+    resolvedTheme.frameWidthPx,
+    resolvedTheme.showPointNumbers,
+  ]);
+
+  const liveMobileTrayHeight = liveFit?.mobileTrayHeightPx ?? null;
+
   const boardContainerStyle = useMemo(
     () =>
       ({
         ...boardCssVars,
         ...layoutMetrics.cssVars,
         '--board-bar-w': `${effectiveBarWidth}px`,
+        ...(liveFit?.mobileFieldHeightPx !== null &&
+        liveFit?.mobileFieldHeightPx !== undefined
+          ? { '--board-field-height': `${liveFit.mobileFieldHeightPx}px` }
+          : {}),
+        ...(liveFit
+          ? {
+              maxWidth: `${liveFit.maxWidthPx}px`,
+              maxHeight: '100%',
+              ...(liveFit.heightPx !== null
+                ? { height: `${liveFit.heightPx}px` }
+                : {}),
+            }
+          : {}),
       }) as React.CSSProperties,
-    [boardCssVars, effectiveBarWidth, layoutMetrics.cssVars]
+    [boardCssVars, effectiveBarWidth, layoutMetrics.cssVars, liveFit]
   );
 
   const whiteCheckerImage = checkerWhiteImageUrl ?? checkerImageUrl;
@@ -1878,19 +1986,21 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       : 'gap-[2px] md:gap-0';
   const useMobileUnifiedSizing = isForcedMobile;
   const rootFlexClass =
-    previewMode && isForcedDesktop ? '' : 'flex-1 min-h-0 justify-center';
+    previewMode && isForcedDesktop
+      ? ''
+      : liveFit && !isForcedMobile
+        ? 'flex-none min-h-0 max-h-full justify-center'
+        : 'flex-1 min-h-0 max-h-full justify-center';
   const frameFlexClass = useMobileUnifiedSizing
     ? 'flex-none min-h-0 max-h-full'
     : previewMode
       ? ''
-      : 'flex-1 min-h-0';
+      : 'flex-1 min-h-0 max-h-full';
   const frameMaxHeightClass = useMobileUnifiedSizing
     ? ''
     : previewMode
       ? ''
-      : isForcedDesktop
-        ? 'max-h-none'
-        : 'max-h-[var(--board-height)] md:max-h-none';
+      : 'max-h-full';
   const frameGridClass = isForcedMobile
     ? 'grid-cols-1'
     : isForcedDesktop
@@ -1919,7 +2029,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     ? 'flex-none w-full min-h-[200px] max-h-full'
     : previewMode
       ? 'flex-1'
-      : 'flex-1 min-h-[200px] md:min-h-[340px] lg:min-h-0';
+      : 'flex-1 min-h-0';
 
   return (
     <div
@@ -2167,8 +2277,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           {/* Desktop/Tablet Right Side Bear-off Trays (>= 768px or forced desktop) */}
           <div
             className={`${desktopTrayVisibilityClass} flex-col gap-2 h-full ${
-              previewMode ? 'min-h-[290px]' : 'min-h-[380px]'
-            } lg:min-h-0 ${
+              previewMode ? 'min-h-[290px]' : 'min-h-0'
+            } ${
               resolvedTheme.showPointNumbers
                 ? isForcedDesktop
                   ? 'py-[18px]'
@@ -2183,7 +2293,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       </div>
 
       {/* Mobile Single Thin Horizontal Wood Bear-off Strip (< 768px) */}
-      {renderCombinedMobileBearOffStrip()}
+      {renderCombinedMobileBearOffStrip(liveMobileTrayHeight)}
 
       {/* Persistent 30-Checker Layer: all 30 <img> elements stay mounted forever and move via GPU transform */}
       <div

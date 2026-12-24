@@ -43,15 +43,16 @@ export function computePointCheckerGeometry(
       : null;
 
   // Default 82% caps at 44px on wide boards; higher theme sizes scale smoothly up to 105% of column width.
-  const maxCap = sizePct > 82 ? Math.round(44 * (sizePct / 82)) : 44;
-  const widthCap = sizePct > 98 ? Math.round(safeW * (sizePct / 100)) : Math.floor(safeW - 2);
-  const rawDiameter = Math.min(safeW * (sizePct / 100), safeH * 0.28, maxCap);
-  const checkerDiameter = Math.max(14, Math.min(widthCap, Math.round(rawDiameter)));
   const basePad = offsetPx;
   const rawMaxStackHeight =
     maxStackPct !== null
       ? Math.floor(safeH * (maxStackPct / 100) - basePad)
       : Math.floor(safeH - basePad - 6);
+  const maxCap = sizePct > 82 ? Math.round(44 * (sizePct / 82)) : 44;
+  const widthCap = sizePct > 98 ? Math.round(safeW * (sizePct / 100)) : Math.floor(safeW - 2);
+  const fiveStackCap = Math.max(14, Math.floor(rawMaxStackHeight / 5));
+  const rawDiameter = Math.min(safeW * (sizePct / 100), safeH * 0.28, fiveStackCap, maxCap);
+  const checkerDiameter = Math.max(14, Math.min(widthCap, Math.round(rawDiameter)));
   const maxStackHeight = Math.max(checkerDiameter, rawMaxStackHeight);
 
   return {

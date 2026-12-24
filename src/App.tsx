@@ -5216,11 +5216,11 @@ export default function App() {
       <div
         className={
           screen === 'playing'
-            ? 'h-[100dvh] max-h-[100dvh] overflow-hidden overscroll-none touch-none select-none w-full wood-table-bg text-[var(--color-text)] flex flex-col pt-[var(--app-safe-top)] pb-[calc(0.75rem+var(--app-safe-bottom))] lg:pb-0'
+            ? 'match-playing-shell h-[var(--tg-viewport-height,100dvh)] max-h-[var(--tg-viewport-height,100dvh)] overflow-hidden overscroll-none touch-none select-none w-full wood-table-bg text-[var(--color-text)] flex flex-col pt-[var(--app-safe-top)] lg:pb-0'
             : isLobbyViewportLocked
-              ? 'h-[100dvh] max-h-[100dvh] overflow-hidden overscroll-none w-full wood-table-bg text-[var(--color-text)] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
+              ? 'h-[var(--tg-viewport-height,100dvh)] max-h-[var(--tg-viewport-height,100dvh)] overflow-hidden overscroll-none w-full wood-table-bg text-[var(--color-text)] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
               : inMiniApp
-                ? 'h-[100dvh] max-h-[100dvh] overflow-y-auto overscroll-contain touch-pan-y w-full wood-table-bg text-[var(--color-text)] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
+                ? 'h-[var(--tg-viewport-height,100dvh)] max-h-[var(--tg-viewport-height,100dvh)] overflow-y-auto overscroll-contain touch-pan-y w-full wood-table-bg text-[var(--color-text)] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
                 : 'min-h-screen w-full wood-table-bg text-[var(--color-text)] flex flex-col pt-[var(--app-safe-top)] pb-[var(--app-safe-bottom)]'
         }
       >
@@ -5398,33 +5398,35 @@ export default function App() {
                 </div>
               </div>
             )}
-            <BackgammonBoard
-              state={gameState}
-              viewerSide={room.localSide ?? 'white'}
-              theme={effectiveBoardTheme}
-              skinAssets={activeSkinAssets}
-              layoutMode={activeBoardDevice}
-              preferThemeBarWidth={
-                boardThemeProfiles.desktop.barWidthPx !==
-                  boardThemeProfiles.mobile.barWidthPx ||
-                boardTheme.barWidthPx !== DEFAULT_BOARD_THEME.barWidthPx
-              }
-              legalSteps={legalSteps}
-              moveOptionsForSelected={moveOptionsForSelected}
-              selectedSource={selectedSource}
-              isHumanTurn={isHumanTurn}
-              diceRolling={diceRolling}
-              diceRollNonce={diceRollNonce}
-              roundResetNonce={roundResetNonce}
-              openingDiceRolling={openingDiceRolling}
-              openingDiceNonce={openingDiceNonce}
-              canClickBoardToRoll={canClickBoardToRoll}
-              onSelectSource={handleSelectSource}
-              onExecuteOption={handleExecuteOption}
-              onBoardRoll={handleRollDice}
-              onAnimatingChange={setIsBoardAnimating}
-              onCheckerLanded={handleCheckerLanded}
-            />
+            <div className="flex-1 min-h-0 min-w-0 w-full flex items-center justify-center">
+              <BackgammonBoard
+                state={gameState}
+                viewerSide={room.localSide ?? 'white'}
+                theme={effectiveBoardTheme}
+                skinAssets={activeSkinAssets}
+                layoutMode={activeBoardDevice}
+                preferThemeBarWidth={
+                  boardThemeProfiles.desktop.barWidthPx !==
+                    boardThemeProfiles.mobile.barWidthPx ||
+                  boardTheme.barWidthPx !== DEFAULT_BOARD_THEME.barWidthPx
+                }
+                legalSteps={legalSteps}
+                moveOptionsForSelected={moveOptionsForSelected}
+                selectedSource={selectedSource}
+                isHumanTurn={isHumanTurn}
+                diceRolling={diceRolling}
+                diceRollNonce={diceRollNonce}
+                roundResetNonce={roundResetNonce}
+                openingDiceRolling={openingDiceRolling}
+                openingDiceNonce={openingDiceNonce}
+                canClickBoardToRoll={canClickBoardToRoll}
+                onSelectSource={handleSelectSource}
+                onExecuteOption={handleExecuteOption}
+                onBoardRoll={handleRollDice}
+                onAnimatingChange={setIsBoardAnimating}
+                onCheckerLanded={handleCheckerLanded}
+              />
+            </div>
 
             {/* Desktop Action Bar */}
             <div className="hidden lg:flex w-full max-w-[820px] shrink-0 flex-col">
@@ -5462,7 +5464,7 @@ export default function App() {
 
             {/* Mobile / Telegram Mini App Subtle Bottom Tap-to-Roll Hint */}
             <div
-              className="lg:hidden w-full max-w-[820px] shrink-0 min-h-[28px] flex items-center justify-center pb-0.5"
+              className="mobile-bottom-hint lg:hidden w-full max-w-[820px] shrink-0 flex items-center justify-center pb-0.5"
               data-testid="mobile-bottom-hint"
             >
               {noMovesNoticeVisible ? (
