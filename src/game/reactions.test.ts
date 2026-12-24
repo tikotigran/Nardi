@@ -18,14 +18,14 @@ import {
 } from '../services/matchService';
 import { createDefaultProfile } from '../services/profileService';
 
-test('createPlayerReaction creates bounded expiry window around 1.5-2s', () => {
+test('createPlayerReaction creates bounded expiry window around 1.5-2.6s', () => {
   const now = 1_700_000_000_000;
   const r = createPlayerReaction('🔥', now);
   assert.equal(r.emoji, '🔥');
   assert.equal(r.sentAtMs, now);
   assert.equal(r.expiresAtMs, now + REACTION_DURATION_MS);
-  assert.ok(REACTION_DURATION_MS >= 1500 && REACTION_DURATION_MS <= 2000);
-  assert.ok(REACTION_EMOJIS.length >= 6);
+  assert.ok(REACTION_DURATION_MS >= 1500 && REACTION_DURATION_MS <= 2600);
+  assert.equal(REACTION_EMOJIS.length, 24);
   for (const emoji of REACTION_EMOJIS) {
     assert.ok(getReactionStickerUrl(emoji)?.endsWith('.webp'), `Missing sticker for ${emoji}`);
   }

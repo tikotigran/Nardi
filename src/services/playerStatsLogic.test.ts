@@ -293,7 +293,14 @@ test('firestore.rules allows marsWins, marsLosses, roundsPlayed, and seriesNumbe
   assert.match(rules, /function expectedSeriesMarsCount\(/);
   assert.match(rules, /function expectedMatchRatingKey\(/);
   assert.match(rules, /function existingStatsInt\(/);
+  assert.match(rules, /function existingRatingInt\(/);
+  assert.match(rules, /function isCallerParticipantOfRoom\(/);
+  assert.match(rules, /function isCallerParticipantOfMatchKey\(/);
+  assert.match(rules, /function isValidOnlineMatchReceiptRoomBinding\(/);
   assert.match(rules, /function isModeEntryUnchanged\(/);
+  assert.match(rules, /isSelf \|\| isCallerParticipantOfRoom\(room\)/);
+  assert.match(rules, /!\('activeMatchId' in incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\)/);
+  assert.match(rules, /isActorOwner\(userId\) \|\| isAdmin\(\) \|\| isCallerParticipantOfMatchKey\(matchKey\)/);
 });
 
 test('resolveScoringModeForTarget disables mars scoring for 1-game matches and enables it for To-5 series', () => {

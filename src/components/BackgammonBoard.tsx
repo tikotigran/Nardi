@@ -1947,18 +1947,6 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         }}
         className={`relative w-full ${frameFlexClass} ${frameMaxHeightClass} wood-frame shadow-[0_24px_65px_rgba(0,0,0,0.72)] border flex flex-col`}
       >
-        {state.turnPhase === 'no_moves' && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="pointer-events-none absolute inset-0 z-[40] flex items-center justify-center p-4"
-          >
-            <div className="emerald-modal-frameless px-5 py-3 rounded-2xl text-[var(--color-text)] font-semibold text-sm sm:text-base">
-              {t('boardNoMovesBanner')}
-            </div>
-          </div>
-        )}
-
         <div className={`flex-1 min-h-0 grid ${frameGridClass}`}>
           {/* Playing Field Container */}
           <div

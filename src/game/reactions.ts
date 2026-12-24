@@ -8,28 +8,60 @@ export interface PlayerReaction {
 
 export type RoomReactionsMap = Partial<Record<Player, PlayerReaction | null>>;
 
-export const REACTION_DURATION_MS = 1800;
+export const REACTION_DURATION_MS = 2400;
 
 export const REACTION_EMOJIS = [
-  '👍',
-  '😂',
+  '😎',
+  '🎲',
+  '😊',
+  '🤩',
   '😮',
-  '😡',
+  '🪙',
+  '🤔',
   '🔥',
+  '😂',
+  '😵',
+  '⏳',
   '👏',
-  '🤝',
-  '🍀',
+  '😢',
+  '🥱',
+  '😤',
+  '😈',
+  '😡',
+  '🤭',
+  '🤯',
+  '⭐',
+  '👑',
+  '😒',
+  '🤦',
+  '🥳',
 ] as const;
 
 export const REACTION_STICKER_URLS: Record<string, string> = {
-  '👍': '/assets/reactions/thumbs_up.webp',
-  '😂': '/assets/reactions/laugh.webp',
-  '😮': '/assets/reactions/wow.webp',
-  '😡': '/assets/reactions/angry.webp',
+  '😎': '/assets/reactions/cool.webp',
+  '🎲': '/assets/reactions/blow_dice.webp',
+  '😊': '/assets/reactions/shy_smile.webp',
+  '🤩': '/assets/reactions/dice_eyes.webp',
+  '😮': '/assets/reactions/shocked.webp',
+  '🪙': '/assets/reactions/coin.webp',
+  '🤔': '/assets/reactions/thinking.webp',
   '🔥': '/assets/reactions/fire.webp',
-  '👏': '/assets/reactions/clap.webp',
-  '🤝': '/assets/reactions/handshake.webp',
-  '🍀': '/assets/reactions/luck.webp',
+  '😂': '/assets/reactions/laugh.webp',
+  '😵': '/assets/reactions/dizzy.webp',
+  '⏳': '/assets/reactions/hourglass.webp',
+  '👏': '/assets/reactions/gg.webp',
+  '😢': '/assets/reactions/cry.webp',
+  '🥱': '/assets/reactions/yawn.webp',
+  '😤': '/assets/reactions/steam.webp',
+  '😈': '/assets/reactions/evil.webp',
+  '😡': '/assets/reactions/angry.webp',
+  '🤭': '/assets/reactions/giggle.webp',
+  '🤯': '/assets/reactions/mindblown.webp',
+  '⭐': '/assets/reactions/stars.webp',
+  '👑': '/assets/reactions/crown.webp',
+  '😒': '/assets/reactions/skeptic.webp',
+  '🤦': '/assets/reactions/facepalm.webp',
+  '🥳': '/assets/reactions/party.webp',
 };
 
 export function getReactionStickerUrl(emoji: string): string | null {

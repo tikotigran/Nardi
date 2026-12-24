@@ -194,6 +194,7 @@ import {
   recordOnlineMatchOutcomeInFirestore,
   saveCloudUserProfile,
   setCloudUserActiveMatchId,
+  subscribeToCloudUserProfile,
 } from './services/userProfileService';
 import { DEFAULT_ECONOMY_CONFIG } from './services/adminLogic';
 import {
@@ -417,6 +418,7 @@ export default function App() {
     null
   );
   const [diceRolling, setDiceRolling] = useState(false);
+  const [noMovesNoticeVisible, setNoMovesNoticeVisible] = useState(false);
   const [diceRollNonce, setDiceRollNonce] = useState(0);
   const [openingDiceRolling, setOpeningDiceRolling] = useState<{
     white: boolean;
@@ -1044,6 +1046,90 @@ export default function App() {
       unsub();
     };
   }, [authenticateInTelegramMiniApp, resetLocalProfileStateForAuth, syncProfileLanguage]);
+
+  // Keep user profile rating and match statistics synchronized in real time via onSnapshot.
+  useEffect(() => {
+    if (!firebaseEnabled || !authUser || authLoading || !cloudProfileLoaded || !currentActorId) {
+      return;
+    }
+    let active = true;
+    const targetId = currentActorId;
+    const unsub = subscribeToCloudUserProfile(
+      targetId,
+      (cloudProfile) => {
+        if (!active || !cloudProfile) return;
+        const prev = profileRef.current;
+        const merged: PlayerProfile = {
+          ...prev,
+          ...cloudProfile,
+          id: targetId,
+        };
+        profileRef.current = merged;
+        savePlayerProfile(merged);
+        const tgUser = getTelegramUserContext();
+        if (tgUser && isTelegramActorId(targetId)) {
+          saveTelegramLocalProfile(tgUser.id, merged);
+        }
+        setProfile(merged);
+        setCloudProfileError(null);
+        setCloudProfileSynced(true);
+      },
+      (err) => {
+        if (!active) return;
+        setCloudProfileError(
+          isPermissionDeniedError(err) ? 'permission-denied' : 'sync-error'
+        );
+      }
+    );
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [firebaseEnabled, authUser, authLoading, cloudProfileLoaded, currentActorId]);
+
+  // Also refresh cloud profile whenever the user opens the Account page or Profile modal.
+  useEffect(() => {
+    if (
+      !firebaseEnabled ||
+      !authUser ||
+      authLoading ||
+      !currentActorId ||
+      (screen !== 'account' && !playerProfileModalOpen)
+    ) {
+      return;
+    }
+    let active = true;
+    const targetId = currentActorId;
+    void fetchCloudUserProfile(targetId)
+      .then((freshProfile) => {
+        if (!active || !freshProfile) return;
+        profileRef.current = freshProfile;
+        savePlayerProfile(freshProfile);
+        const tgUser = getTelegramUserContext();
+        if (tgUser && isTelegramActorId(targetId)) {
+          saveTelegramLocalProfile(tgUser.id, freshProfile);
+        }
+        setProfile(freshProfile);
+        setCloudProfileError(null);
+        setCloudProfileSynced(true);
+      })
+      .catch((err) => {
+        if (!active) return;
+        console.error('[profileRefresh] Failed to fetch profile on open:', {
+          path: `users/${targetId}`,
+          uid: targetId,
+          authUid: auth.currentUser?.uid ?? null,
+          code: isPermissionDeniedError(err) ? 'permission-denied' : 'sync-error',
+          message: err instanceof Error ? err.message : String(err),
+        });
+        setCloudProfileError(
+          isPermissionDeniedError(err) ? 'permission-denied' : 'sync-error'
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [firebaseEnabled, authUser, authLoading, currentActorId, screen, playerProfileModalOpen]);
 
   // Subscribe to global platform economy config (rake %, initial bonus, faucet)
   useEffect(() => {
@@ -2604,6 +2690,26 @@ export default function App() {
               marsLossesDelta: res.marsLossesDelta,
               roundsPlayedDelta: res.roundsPlayedDelta,
             });
+            // Best-effort: if opponent is a Telegram profile (readable without leaking PII),
+            // also record their match outcome atomically in case they surrendered/left early.
+            const oppUid =
+              room.hostUid === actorIdForMatch
+                ? room.guestUid
+                : room.guestUid === actorIdForMatch
+                ? room.hostUid
+                : null;
+            if (oppUid && oppUid !== actorIdForMatch && isTelegramActorId(oppUid)) {
+              void recordOnlineMatchOutcomeInFirestore(oppUid, code, {
+                clearActiveMatchId: false,
+              }).catch((oppErr) => {
+                console.warn('[matchRating] Opponent outcome sync skipped:', {
+                  roomCode: code,
+                  oppUid,
+                  code: isPermissionDeniedError(oppErr) ? 'permission-denied' : 'write-failed',
+                  message: oppErr instanceof Error ? oppErr.message : String(oppErr),
+                });
+              });
+            }
           })
           .catch((err) => {
             const isPermDenied = isPermissionDeniedError(err);
@@ -4915,15 +5021,20 @@ export default function App() {
     screen,
   ]);
 
-  // Auto-pass when no_moves right after dice roll
+  // Auto-pass when no_moves — strictly AFTER dice roll animation finishes.
+  // Shows the notice in the bottom hint line for 1.35s (1.2-1.5s range), then passes turn.
   useEffect(() => {
     if (
       screen !== 'playing' ||
       room.status !== 'playing' ||
-      gameState.turnPhase !== 'no_moves'
+      gameState.turnPhase !== 'no_moves' ||
+      diceRolling
     ) {
+      setNoMovesNoticeVisible(false);
       return;
     }
+
+    setNoMovesNoticeVisible(true);
     const shouldCommitAutoPass =
       room.opponent !== 'online' ||
       gameState.currentPlayer === (room.localSide ?? 'white');
@@ -4932,17 +5043,26 @@ export default function App() {
       playNoMovesSound(muted);
     }
 
-    if (!shouldCommitAutoPass) return;
+    if (!shouldCommitAutoPass) {
+      return () => {
+        setNoMovesNoticeVisible(false);
+      };
+    }
 
     const id = window.setTimeout(() => {
+      setNoMovesNoticeVisible(false);
       setSelectedSource(null);
       applyBoardUpdate((prev) =>
         prev.turnPhase === 'no_moves' ? confirmTurn(prev) : prev
       );
-    }, 1150);
-    return () => window.clearTimeout(id);
+    }, 1350);
+    return () => {
+      window.clearTimeout(id);
+      setNoMovesNoticeVisible(false);
+    };
   }, [
     applyBoardUpdate,
+    diceRolling,
     gameState.currentPlayer,
     gameState.turnPhase,
     muted,
@@ -5308,7 +5428,19 @@ export default function App() {
 
             {/* Desktop Action Bar */}
             <div className="hidden lg:flex w-full max-w-[820px] shrink-0 flex-col">
-              <div className="w-full flex items-center justify-end gap-1.5 px-2 py-1 rounded-lg bg-[var(--color-surface)]/95 border border-[var(--color-border)] shadow-md">
+              <div className="w-full flex items-center justify-between gap-2 px-3 py-1 rounded-lg bg-[var(--color-surface)]/95 border border-[var(--color-border)] shadow-md">
+                <div className="min-w-0 flex-1 text-left">
+                  {noMovesNoticeVisible ? (
+                    <span
+                      role="status"
+                      aria-live="polite"
+                      data-testid="desktop-no-moves-hint"
+                      className="text-xs font-semibold text-amber-300"
+                    >
+                      {t('boardNoMovesBanner')}
+                    </span>
+                  ) : null}
+                </div>
                 <button
                   type="button"
                   onClick={handleRollDice}
@@ -5333,7 +5465,16 @@ export default function App() {
               className="lg:hidden w-full max-w-[820px] shrink-0 min-h-[28px] flex items-center justify-center pb-0.5"
               data-testid="mobile-bottom-hint"
             >
-              {room.opponent === 'online' && room.status === 'lobby' ? (
+              {noMovesNoticeVisible ? (
+                <span
+                  role="status"
+                  aria-live="polite"
+                  data-testid="no-moves-bottom-hint"
+                  className="w-full py-1 text-[12px] font-semibold text-amber-300 tracking-[0.01em] text-center"
+                >
+                  {t('boardNoMovesBanner')}
+                </span>
+              ) : room.opponent === 'online' && room.status === 'lobby' ? (
                 <span className="text-[12px] text-white/45 tracking-[0.01em] text-center">
                   {t('turnWaitOpp')}
                 </span>

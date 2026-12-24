@@ -3,6 +3,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  onSnapshot,
   runTransaction,
   serverTimestamp,
   setDoc,
@@ -398,6 +399,48 @@ export async function fetchCloudUserProfile(
   }
 
   return mapFirestoreUserDocToProfile(uid, snap.data() as FirestoreUserDoc);
+}
+
+/**
+ * Subscribes to live Firestore updates on `users/{uid}` so rating and match
+ * statistics stay synchronized in real time across lobby, account, and profile views.
+ */
+export function subscribeToCloudUserProfile(
+  uid: string,
+  onNext: (profile: PlayerProfile | null) => void,
+  onError?: (error: unknown) => void
+): () => void {
+  const cleanUid = (uid || '').trim();
+  if (!cleanUid) return () => {};
+  const path = `users/${cleanUid}`;
+  const ref = doc(db, 'users', cleanUid);
+
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onNext(null);
+        return;
+      }
+      onNext(mapFirestoreUserDocToProfile(cleanUid, snap.data() as FirestoreUserDoc));
+    },
+    (error) => {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : isPermissionDeniedError(error)
+          ? 'permission-denied'
+          : 'unknown';
+      console.error('[subscribeToCloudUserProfile] listener error:', {
+        path,
+        uid: cleanUid,
+        authUid: auth.currentUser?.uid ?? null,
+        code,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      onError?.(error);
+    }
+  );
 }
 
 /**
@@ -1019,10 +1062,12 @@ interface RoomRatingSnapshot {
  */
 export async function recordOnlineMatchOutcomeInFirestore(
   uid: string,
-  roomCode: string
+  roomCode: string,
+  options?: { clearActiveMatchId?: boolean }
 ): Promise<OnlineMatchResultUpdate | null> {
   const cleanCode = roomCode.trim().toUpperCase();
   if (!uid || !cleanCode) return null;
+  const shouldClearActiveMatchId = options?.clearActiveMatchId !== false;
 
   const userPath = `users/${uid}`;
   const roomRef = doc(db, 'rooms', cleanCode);
@@ -1034,9 +1079,12 @@ export async function recordOnlineMatchOutcomeInFirestore(
     roomCode: cleanCode,
     authUid: auth.currentUser?.uid ?? null,
     targetUid: uid,
+    clearActiveMatchId: shouldClearActiveMatchId,
   };
 
   try {
+    await waitForAuthReadyWithToken();
+    diagContext = { ...diagContext, authUid: auth.currentUser?.uid ?? null };
     return await runTransaction(db, async (tx) => {
       diagContext = { ...diagContext, stage: 'read_room_and_user' };
       const [roomSnap, userSnap] = await Promise.all([
@@ -1184,7 +1232,7 @@ export async function recordOnlineMatchOutcomeInFirestore(
         roundsPlayedDelta,
       });
 
-      const updatePayload = {
+      const updatePayload: Record<string, unknown> = {
         rating: next.rating,
         gamesPlayed: next.gamesPlayed,
         wins: next.wins,
@@ -1195,9 +1243,11 @@ export async function recordOnlineMatchOutcomeInFirestore(
         modeStats: next.modeStats,
         lastRatedRoomCode: cleanCode,
         lastRatedMatchKey: matchKey,
-        activeMatchId: null,
         updatedAt: serverTimestamp(),
       };
+      if (shouldClearActiveMatchId) {
+        updatePayload.activeMatchId = null;
+      }
 
       diagContext = {
         ...diagContext,

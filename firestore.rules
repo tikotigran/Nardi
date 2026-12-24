@@ -1230,6 +1230,31 @@ service cloud.firestore {
         : 0;
     }
 
+    function existingRatingInt(data) {
+      return ('rating' in data && data.rating is int && data.rating >= 0 && data.rating <= 10000)
+        ? data.rating
+        : 1000;
+    }
+
+    function isCallerParticipantOfRoom(room) {
+      return room is map
+        && 'hostUid' in room
+        && 'guestUid' in room
+        && room.guestUid != null
+        && (
+          isActorOwner(room.hostUid)
+          || isActorOwner(room.guestUid)
+        );
+    }
+
+    function isCallerParticipantOfMatchKey(matchKey) {
+      let parts = matchKey.split('_');
+      let roomCode = parts.size() >= 2 ? parts[0] : '';
+      return isValidRoomCode(roomCode)
+        && exists(/databases/$(database)/documents/rooms/$(roomCode))
+        && isCallerParticipantOfRoom(get(/databases/$(database)/documents/rooms/$(roomCode)).data);
+    }
+
     function existingModeEntry(data, mode) {
       return ('modeStats' in data && data.modeStats is map && mode in data.modeStats && data.modeStats[mode] is map)
         ? data.modeStats[mode]
@@ -1326,6 +1351,7 @@ service cloud.firestore {
     function isValidUserOnlineMatchResultUpdate(userId) {
       let roomCode = ('lastRatedRoomCode' in incoming() && incoming().lastRatedRoomCode is string) ? incoming().lastRatedRoomCode : '';
       let matchKey = ('lastRatedMatchKey' in incoming() && incoming().lastRatedMatchKey is string) ? incoming().lastRatedMatchKey : '';
+      let isSelf = isUserDocOwnedByCaller(existing(), userId);
       let room = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
       let userSide = userId == room.hostUid
         ? room.hostSide
@@ -1335,10 +1361,10 @@ service cloud.firestore {
       let marsWonDelta = expectedSeriesMarsCount(room, userSide);
       let marsLostDelta = expectedSeriesMarsCount(room, oppSide);
       let roundsDelta = (room.roundNumber is int && room.roundNumber >= 1 && room.roundNumber <= 100) ? room.roundNumber : 1;
-      return isUserDocOwnedByCaller(existing(), userId)
-        && isValidRoomCode(roomCode)
+      return isValidRoomCode(roomCode)
         && isValidId(matchKey)
         && exists(/databases/$(database)/documents/rooms/$(roomCode))
+        && (isSelf || isCallerParticipantOfRoom(room))
         && matchKey == expectedMatchRatingKey(roomCode, room)
         && room.status == 'match_over'
         && room.guestUid != null
@@ -1350,10 +1376,30 @@ service cloud.firestore {
           'rating', 'gamesPlayed', 'wins', 'losses', 'currentWinStreak', 'bestWinStreak',
           'stats', 'modeStats', 'lastRatedRoomCode', 'lastRatedMatchKey', 'activeMatchId', 'updatedAt'
         ])
-        && (!('activeMatchId' in incoming()) || incoming().activeMatchId == null)
-        && incoming().rating == expectedOnlineMatchRating(existing().rating, won)
+        && (
+          isSelf
+            ? (!('activeMatchId' in incoming()) || incoming().activeMatchId == null)
+            : !('activeMatchId' in incoming().diff(existing()).affectedKeys())
+        )
+        && incoming().rating == expectedOnlineMatchRating(existingRatingInt(existing()), won)
         && isValidOnlineMatchStatsDelta(existing(), incoming(), won, marsWonDelta, marsLostDelta, roundsDelta)
         && isValidOnlineMatchModeStatsDelta(existing(), incoming().modeStats, room.mode, won, marsWonDelta, marsLostDelta, roundsDelta);
+    }
+
+    function isValidOnlineMatchReceiptRoomBinding(userId, matchKey) {
+      let roomCode = ('roomCode' in incoming() && incoming().roomCode is string) ? incoming().roomCode : '';
+      let room = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      return isValidRoomCode(roomCode)
+        && exists(/databases/$(database)/documents/rooms/$(roomCode))
+        && room.status == 'match_over'
+        && room.guestUid != null
+        && (userId == room.hostUid || userId == room.guestUid)
+        && (isActorOwnerAfter(userId) || isCallerParticipantOfRoom(room))
+        && matchKey == expectedMatchRatingKey(roomCode, room)
+        && incoming().mode == room.mode
+        && incoming().won == didUserWinOnlineMatch(room, userId)
+        && incoming().ratingAfter == getAfter(/databases/$(database)/documents/users/$(userId)).data.rating
+        && incoming().ratingDelta == incoming().ratingAfter - incoming().ratingBefore;
     }
 
     function isValidWalletDepositConfirmUpdate(userId) {
@@ -2097,7 +2143,7 @@ service cloud.firestore {
         && (!('uid' in existing()) || incoming().uid == existing().uid)
         && (
           (!('createdAt' in existing()) || existing().createdAt == null)
-            ? incoming().createdAt == request.time
+            ? (!('createdAt' in incoming()) || incoming().createdAt == null || incoming().createdAt == request.time)
             : incoming().createdAt == existing().createdAt
         )
         && incoming().updatedAt == request.time
@@ -2180,14 +2226,18 @@ service cloud.firestore {
       allow delete: if false;
 
       match /ratedMatches/{matchKey} {
-        allow get, list: if isSignedIn()
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(matchKey)
+          && (isActorOwner(userId) || isAdmin() || isCallerParticipantOfMatchKey(matchKey));
+
+        allow list: if isSignedIn()
           && isValidId(userId)
           && (isActorOwner(userId) || isAdmin());
 
         allow create: if isSignedIn()
           && isValidId(userId)
           && isValidId(matchKey)
-          && isActorOwnerAfter(userId)
           && incoming().keys().hasAll(['matchKey', 'roomCode', 'mode', 'roundNumber', 'won', 'ratingBefore', 'ratingAfter', 'ratingDelta', 'createdAt'])
           && incoming().keys().hasOnly(['matchKey', 'roomCode', 'mode', 'roundNumber', 'won', 'ratingBefore', 'ratingAfter', 'ratingDelta', 'createdAt'])
           && incoming().matchKey == matchKey
@@ -2199,6 +2249,7 @@ service cloud.firestore {
           && incoming().ratingAfter is int && incoming().ratingAfter >= 0 && incoming().ratingAfter <= 10000
           && incoming().ratingDelta is int && incoming().ratingDelta >= -15 && incoming().ratingDelta <= 20
           && incoming().createdAt == request.time
+          && isValidOnlineMatchReceiptRoomBinding(userId, matchKey)
           && getAfter(/databases/$(database)/documents/users/$(userId)).data.lastRatedMatchKey == matchKey
           && getAfter(/databases/$(database)/documents/users/$(userId)).data.lastRatedRoomCode == incoming().roomCode
           && getAfter(/databases/$(database)/documents/users/$(userId)).data.updatedAt == request.time;

@@ -173,10 +173,10 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             ? 'mobile-reaction-popover'
             : 'desktop-reaction-popover'
         }
-        className={`absolute ${positionClass} z-50 w-[236px] rounded-2xl emerald-modal-frameless p-2.5 shadow-2xl`}
+        className={`absolute ${positionClass} z-50 w-[244px] rounded-2xl emerald-modal-frameless p-2.5 shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="grid grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-4 gap-1.5 max-h-[268px] overflow-y-auto overscroll-contain theme-scrollbar pr-0.5">
           {REACTION_EMOJIS.map((emoji) => {
             const stickerUrl = getReactionStickerUrl(emoji);
             return (
@@ -187,14 +187,14 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                 aria-label={emoji}
                 data-testid={`reaction-emoji-${emoji}`}
                 onClick={() => handlePickEmoji(emoji)}
-                className="h-12 w-full rounded-full overflow-hidden bg-[#0a1713] hover:scale-105 active:scale-95 border border-white/[0.08] hover:border-[var(--color-accent-border)] flex items-center justify-center p-0 transition-all cursor-pointer shadow-[inset_0_0_0_1px_rgba(255,255,255,0.03)]"
+                className="h-12 w-full rounded-xl bg-white/[0.03] hover:bg-emerald-900/45 hover:scale-105 active:scale-95 border border-white/[0.07] hover:border-[var(--color-accent-border)] flex items-center justify-center p-1 transition-all cursor-pointer"
               >
                 {stickerUrl ? (
                   <img
                     src={stickerUrl}
                     alt={emoji}
                     draggable={false}
-                    className="w-full h-full object-cover scale-[1.06] pointer-events-none select-none"
+                    className="w-full h-full object-contain pointer-events-none select-none"
                   />
                 ) : (
                   <span className="text-[28px] leading-none">{emoji}</span>
@@ -406,26 +406,34 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             >
               {(() => {
                 const activeEmoji = getActiveReactionEmoji(room, side, reactionTickMs);
+                const activeSentAt = room.reactions?.[side]?.sentAtMs ?? 0;
                 if (activeEmoji) {
                   const stickerUrl = getReactionStickerUrl(activeEmoji);
                   return (
                     <div
                       data-testid={`avatar-reaction-${side}`}
-                      className={`w-11 h-11 rounded-xl overflow-hidden flex items-center justify-center bg-[#0a1713] border select-none ${
-                        isTurn
-                          ? 'border-[var(--color-accent-border)] shadow-[0_0_16px_rgba(216,178,94,0.42)]'
-                          : 'border-white/[0.16]'
-                      }`}
+                      className="relative w-11 h-11 flex items-center justify-center overflow-visible select-none z-30"
                     >
+                      <AvatarDisplay
+                        avatar={player.avatar}
+                        name={player.name}
+                        size="md"
+                        activeRing={isTurn}
+                        className="opacity-25 scale-[0.98]"
+                      />
                       {stickerUrl ? (
                         <img
+                          key={`${activeEmoji}-${activeSentAt}`}
                           src={stickerUrl}
                           alt={activeEmoji}
                           draggable={false}
-                          className="animate-reaction-pop w-full h-full object-cover scale-[1.08] pointer-events-none select-none"
+                          className="animate-reaction-pop absolute inset-0 z-30 w-full h-full object-contain pointer-events-none select-none"
                         />
                       ) : (
-                        <span className="animate-reaction-pop inline-block text-[36px] leading-none">
+                        <span
+                          key={`${activeEmoji}-${activeSentAt}`}
+                          className="animate-reaction-pop absolute inset-0 z-30 inline-flex items-center justify-center text-[38px] leading-none pointer-events-none select-none"
+                        >
                           {activeEmoji}
                         </span>
                       )}
@@ -676,42 +684,45 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             </svg>
 
             <div
-              className={`relative rounded-full overflow-hidden bg-[#0a1713] flex items-center justify-center transition-all ${
+              className={`relative rounded-full bg-[#0a1713] flex items-center justify-center transition-all ${
                 activeEmoji
-                  ? 'w-[70px] h-[70px] brightness-105'
+                  ? 'w-[66px] h-[66px] overflow-visible z-30'
                   : isTurn
-                  ? 'w-[66px] h-[66px] brightness-[1.08] contrast-[1.03]'
-                  : 'w-[66px] h-[66px] brightness-[0.82] opacity-90'
+                  ? 'w-[66px] h-[66px] overflow-hidden brightness-[1.08] contrast-[1.03]'
+                  : 'w-[66px] h-[66px] overflow-hidden brightness-[0.82] opacity-90'
               }`}
             >
-              {activeEmoji ? (
+              <AvatarDisplay
+                avatar={player.avatar}
+                name={player.name}
+                size="lg"
+                className={`!w-full !h-full !rounded-full !border-0 transition-opacity ${
+                  activeEmoji ? 'opacity-20' : 'opacity-100'
+                }`}
+              />
+              {activeEmoji &&
                 (() => {
                   const stickerUrl = getReactionStickerUrl(activeEmoji);
+                  const activeSentAt = room.reactions?.[side]?.sentAtMs ?? 0;
                   return stickerUrl ? (
                     <img
+                      key={`${activeEmoji}-${activeSentAt}`}
                       src={stickerUrl}
                       alt={activeEmoji}
                       draggable={false}
                       data-testid={`mobile-avatar-reaction-${side}`}
-                      className="animate-reaction-pop w-full h-full object-cover scale-[1.08] pointer-events-none select-none"
+                      className="animate-reaction-pop absolute inset-0 z-30 w-full h-full object-contain pointer-events-none select-none"
                     />
                   ) : (
                     <span
+                      key={`${activeEmoji}-${activeSentAt}`}
                       data-testid={`mobile-avatar-reaction-${side}`}
-                      className="animate-reaction-pop inline-flex items-center justify-center text-[56px] leading-none select-none"
+                      className="animate-reaction-pop absolute inset-0 z-30 inline-flex items-center justify-center text-[58px] leading-none pointer-events-none select-none"
                     >
                       {activeEmoji}
                     </span>
                   );
-                })()
-              ) : (
-                <AvatarDisplay
-                  avatar={player.avatar}
-                  name={player.name}
-                  size="lg"
-                  className="!w-full !h-full !rounded-full !border-0"
-                />
-              )}
+                })()}
             </div>
 
           {ringText && (

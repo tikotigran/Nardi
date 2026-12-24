@@ -540,25 +540,31 @@
 
 @keyframes reaction-pop {
   0% {
-    opacity: 0;
-    transform: scale(0.35) rotate(-8deg);
+    opacity: 0.92;
+    transform: scale(1);
+    filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
   }
-  32% {
+  12% {
     opacity: 1;
-    transform: scale(1.18) rotate(5deg);
+    transform: scale(1.04);
+    filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.5));
   }
-  58% {
+  82% {
     opacity: 1;
-    transform: scale(0.96) rotate(-2deg);
+    transform: scale(1.32);
+    filter: drop-shadow(0 10px 20px rgba(0, 0, 0, 0.55));
   }
   100% {
-    opacity: 1;
-    transform: scale(1) rotate(0deg);
+    opacity: 0;
+    transform: scale(1.38);
+    filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.4));
   }
 }
 
 .animate-reaction-pop {
-  animation: reaction-pop 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: reaction-pop 2.4s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  will-change: transform, opacity;
+  transform-origin: center center;
 }
 
 @media (prefers-reduced-motion: reduce) {
