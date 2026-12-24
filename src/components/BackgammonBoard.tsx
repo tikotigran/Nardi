@@ -68,6 +68,7 @@ interface BackgammonBoardProps {
   isHumanTurn: boolean;
   diceRolling: boolean;
   diceRollNonce?: number;
+  roundResetNonce?: number;
   openingDiceRolling?: { white: boolean; black: boolean };
   openingDiceNonce?: { white: number; black: number };
   canClickBoardToRoll: boolean;
@@ -735,6 +736,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   isHumanTurn,
   diceRolling,
   diceRollNonce = 0,
+  roundResetNonce = 0,
   openingDiceRolling,
   openingDiceNonce,
   canClickBoardToRoll,
@@ -1039,6 +1041,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     batchSeq: 0,
   }));
 
+  const [reshufflePulseSeq, setReshufflePulseSeq] = useState(0);
+  const prevRoundResetNonceRef = useRef<number>(roundResetNonce);
   const prevPropStateRef = useRef<GameState>(state);
   const latestPropStateRef = useRef<GameState>(state);
   const rosterRef = useRef<CheckerPieceIdentity[]>(rosterView.roster);
@@ -1171,18 +1175,58 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   useEffect(() => {
     const prev = prevPropStateRef.current;
     prevPropStateRef.current = state;
+    const roundNonceChanged = roundResetNonce !== prevRoundResetNonceRef.current;
+    prevRoundResetNonceRef.current = roundResetNonce;
 
-    // Reset / new round / mode change -> snap deterministically without stale flights or sound keys
-    if (
+    const isResetTransition =
+      roundNonceChanged ||
       state.config.mode !== prev.config.mode ||
       state.turnNumber < prev.turnNumber ||
-      state.turnNumber - prev.turnNumber > 1
-    ) {
+      state.turnNumber - prev.turnNumber > 1;
+
+    // Reset / new round / mode change -> smoothly reshuffle on same-mode round reset
+    if (isResetTransition) {
       clearFlightTimer();
       flightQueueRef.current = [];
       isBatchRunningRef.current = false;
       lastClaimedMoveSoundKeyRef.current = null;
       lastPlayedMoveSoundKeyRef.current = null;
+
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const shouldAnimateReshuffle =
+        !prefersReducedMotion &&
+        state.config.mode === prev.config.mode &&
+        (roundNonceChanged || state.turnNumber < prev.turnNumber);
+
+      if (shouldAnimateReshuffle) {
+        const reconciled = reconcileCheckerRoster(rosterRef.current, state);
+        const reshuffleDurationMs = 560;
+        const movingIds = new Set<string>(reconciled.roster.map((p) => p.id));
+        rosterRef.current = reconciled.roster;
+        setDisplayedPiecesState(state);
+        setReshufflePulseSeq((s) => s + 1);
+        setRosterView((prevView) => ({
+          roster: reconciled.roster,
+          movingIds,
+          durationMs: reshuffleDurationMs,
+          animate: true,
+          batchSeq: prevView.batchSeq + 1,
+        }));
+        flightTimerRef.current = window.setTimeout(() => {
+          flightTimerRef.current = null;
+          setRosterView((prevView) => ({
+            ...prevView,
+            movingIds: new Set<string>(),
+            animate: false,
+            durationMs: animationDurationRef.current,
+          }));
+        }, reshuffleDurationMs + 40);
+        return;
+      }
+
       const freshRoster = createCheckerRoster(state);
       rosterRef.current = freshRoster;
       setDisplayedPiecesState(state);
@@ -1301,7 +1345,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     if (!isBatchRunningRef.current) {
       startNextQueuedBatch();
     }
-  }, [clearFlightTimer, emitCheckerLandedOnce, startNextQueuedBatch, state]);
+  }, [clearFlightTimer, emitCheckerLandedOnce, roundResetNonce, startNextQueuedBatch, state]);
 
   const isAnimating = rosterView.movingIds.size > 0;
 
@@ -2155,8 +2199,13 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
       {/* Persistent 30-Checker Layer: all 30 <img> elements stay mounted forever and move via GPU transform */}
       <div
-        className="pointer-events-none absolute inset-0 z-[15] overflow-visible"
+        className={`pointer-events-none absolute inset-0 z-[15] overflow-visible${
+          reshufflePulseSeq > 0 && rosterView.movingIds.size > 0
+            ? ' animate-board-reshuffle'
+            : ''
+        }`}
         data-testid="checker-piece-layer"
+        data-reshuffling={reshufflePulseSeq > 0 && rosterView.movingIds.size > 0 ? 'true' : 'false'}
         aria-hidden="true"
       >
         {rosterView.roster.map((piece) => {

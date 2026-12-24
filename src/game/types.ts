@@ -596,6 +596,9 @@ export interface RoomState {
   colorChoice?: TableColorChoice;
   disconnectedAt?: Partial<Record<Player, number | null>>;
   rematchOffer?: RematchOfferState | null;
+  reactions?: Partial<
+    Record<Player, { emoji: string; sentAtMs: number; expiresAtMs: number } | null>
+  >;
   adminDiceRoll?: AdminDiceRollMeta | null;
 }
 

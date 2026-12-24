@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Banknote,
   Dices,
@@ -10,6 +10,11 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { Player, RoomState } from '../game/types';
+import {
+  REACTION_EMOJIS,
+  getActiveReactionEmoji,
+  getNextReactionExpiryMs,
+} from '../game/reactions';
 import { formatCreditsAmount } from '../game/skinShop';
 import { useI18n } from '../i18n/I18nContext';
 import { PaidTimerDisplay } from '../services/walletLogic';
@@ -31,6 +36,7 @@ interface GameSidebarProps {
   onSurrender: () => void;
   onOpenProfile: () => void;
   onOpenOpponentProfile: () => void;
+  onSendReaction?: (emoji: string) => void;
   onCancelWaiting?: () => void;
   waitingBusy?: boolean;
 }
@@ -73,12 +79,123 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
   onSurrender,
   onOpenProfile,
   onOpenOpponentProfile,
+  onSendReaction,
   onCancelWaiting,
   waitingBusy = false,
 }) => {
   const { t } = useI18n();
   const { boardState, players, scores, targetScore, mode, scoringMode } = room;
   const localSide: Player = room.localSide ?? 'white';
+  const [reactionPickerOpen, setReactionPickerOpen] = useState(false);
+  const [reactionTickMs, setReactionTickMs] = useState(() => Date.now());
+  const desktopPickerRef = useRef<HTMLDivElement | null>(null);
+  const mobilePickerRef = useRef<HTMLDivElement | null>(null);
+
+  const whiteReactionExpiry = room.reactions?.white?.expiresAtMs ?? null;
+  const blackReactionExpiry = room.reactions?.black?.expiresAtMs ?? null;
+
+  useEffect(() => {
+    const now = Date.now();
+    const soonestExpiry = getNextReactionExpiryMs(room, now);
+    if (soonestExpiry === null) return;
+    const delay = Math.max(40, soonestExpiry - now + 30);
+    const timer = window.setTimeout(() => {
+      setReactionTickMs(Date.now());
+    }, delay);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [whiteReactionExpiry, blackReactionExpiry]);
+
+  useEffect(() => {
+    if (!reactionPickerOpen) return;
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (desktopPickerRef.current?.contains(target)) return;
+      if (mobilePickerRef.current?.contains(target)) return;
+      setReactionPickerOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setReactionPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown, { passive: true });
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [reactionPickerOpen]);
+
+  const handleAvatarClick = (isLocal: boolean) => {
+    if (!isLocal) {
+      onOpenOpponentProfile();
+      return;
+    }
+    if (!onSendReaction) {
+      onOpenProfile();
+      return;
+    }
+    setReactionPickerOpen((prev) => !prev);
+  };
+
+  const handlePickEmoji = (emoji: string) => {
+    setReactionPickerOpen(false);
+    setReactionTickMs(Date.now());
+    onSendReaction?.(emoji);
+  };
+
+  const renderReactionPopover = (placement: 'mobile' | 'desktop') => {
+    if (!reactionPickerOpen || !onSendReaction) return null;
+    const positionClass =
+      placement === 'mobile'
+        ? 'top-[calc(100%+6px)] left-0'
+        : 'bottom-[calc(100%+8px)] left-0';
+    return (
+      <div
+        role="menu"
+        aria-label="Выбор смайлика"
+        data-testid={
+          placement === 'mobile'
+            ? 'mobile-reaction-popover'
+            : 'desktop-reaction-popover'
+        }
+        className={`absolute ${positionClass} z-50 w-[206px] rounded-2xl emerald-modal-frameless p-2 shadow-2xl`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="grid grid-cols-4 gap-1">
+          {REACTION_EMOJIS.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              role="menuitem"
+              data-testid={`reaction-emoji-${emoji}`}
+              onClick={() => handlePickEmoji(emoji)}
+              className="h-10 w-full rounded-xl bg-white/[0.04] hover:bg-emerald-800/45 active:scale-95 border border-transparent hover:border-[var(--color-accent-border)] flex items-center justify-center text-[22px] leading-none transition-all cursor-pointer"
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setReactionPickerOpen(false);
+            onOpenProfile();
+          }}
+          data-testid="reaction-popover-profile-btn"
+          className="mt-1.5 w-full inline-flex items-center justify-center gap-1.5 h-8 rounded-xl bg-white/[0.04] hover:bg-emerald-900/45 border border-white/[0.08] text-[11.5px] font-semibold text-[var(--color-text-secondary)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+        >
+          <UserRound className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
+          <span>Профиль</span>
+        </button>
+      </div>
+    );
+  };
+
   const activePlayer: Player = boardState.currentPlayer;
   const isOnline = room.opponent === 'online';
   const isWaitingForOpponent = isOnline && room.status === 'lobby';
@@ -238,27 +355,62 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
         data-testid={testId}
       >
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={localSide === side ? onOpenProfile : onOpenOpponentProfile}
-            aria-label={
-              localSide === side
-                ? `Открыть свой профиль: ${player.name}`
-                : `Открыть профиль соперника: ${player.name}`
-            }
-            title={localSide === side ? 'Мой профиль' : 'Профиль соперника'}
-            data-testid={
-              localSide === side ? 'sidebar-player-avatar-btn' : 'sidebar-opponent-avatar-btn'
-            }
-            className="shrink-0 rounded-xl transition-transform hover:scale-[1.04] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] cursor-pointer"
+          <div
+            ref={localSide === side ? desktopPickerRef : undefined}
+            className="relative shrink-0"
           >
-            <AvatarDisplay
-              avatar={player.avatar}
-              name={player.name}
-              size="md"
-              activeRing={isTurn}
-            />
-          </button>
+            <button
+              type="button"
+              onClick={() => handleAvatarClick(localSide === side)}
+              aria-label={
+                localSide === side
+                  ? onSendReaction
+                    ? `Отправить смайлик или открыть профиль: ${player.name}`
+                    : `Открыть свой профиль: ${player.name}`
+                  : `Открыть профиль соперника: ${player.name}`
+              }
+              title={
+                localSide === side
+                  ? onSendReaction
+                    ? 'Смайлик / Профиль'
+                    : 'Мой профиль'
+                  : 'Профиль соперника'
+              }
+              data-testid={
+                localSide === side ? 'sidebar-player-avatar-btn' : 'sidebar-opponent-avatar-btn'
+              }
+              className="shrink-0 rounded-xl transition-transform hover:scale-[1.04] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] cursor-pointer"
+            >
+              {(() => {
+                const activeEmoji = getActiveReactionEmoji(room, side, reactionTickMs);
+                if (activeEmoji) {
+                  return (
+                    <div
+                      data-testid={`avatar-reaction-${side}`}
+                      className={`w-11 h-11 rounded-xl flex items-center justify-center bg-[#0d221b] border text-[28px] leading-none select-none ${
+                        isTurn
+                          ? 'border-[var(--color-accent-border)] shadow-[0_0_14px_rgba(216,178,94,0.35)]'
+                          : 'border-white/[0.14]'
+                      }`}
+                    >
+                      <span className="animate-reaction-pop inline-block">
+                        {activeEmoji}
+                      </span>
+                    </div>
+                  );
+                }
+                return (
+                  <AvatarDisplay
+                    avatar={player.avatar}
+                    name={player.name}
+                    size="md"
+                    activeRing={isTurn}
+                  />
+                );
+              })()}
+            </button>
+            {localSide === side && renderReactionPopover('desktop')}
+          </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <span
@@ -430,69 +582,91 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             boxShadow: '0 1px 2px rgba(0,0,0,0.55)',
           };
 
+    const activeEmoji = getActiveReactionEmoji(room, side, reactionTickMs);
+
     return (
-      <button
+      <div
         key={isOnline && !isLocal ? `m-opp-${player.id}` : `m-side-${side}`}
-        type="button"
-        onClick={isLocal ? onOpenProfile : onOpenOpponentProfile}
-        aria-label={
-          isLocal
-            ? `Открыть свой профиль: ${player.name}`
-            : `Открыть профиль соперника: ${player.name}`
-        }
-        className={`w-full min-w-0 bg-transparent border-0 px-0.5 pt-0.5 pb-0 flex flex-col items-center justify-start gap-1.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] rounded-xl cursor-pointer ${
+        ref={isLocal ? mobilePickerRef : undefined}
+        className={`relative w-full min-w-0 flex flex-col items-center justify-start ${
           isOnline && !isLocal ? 'animate-opponent-reveal' : ''
         }`}
       >
-        {/* Minimalist Circular Avatar with Thin Timer Ring & Top-Right Seconds Pill */}
-        <div className="relative w-[80px] h-[80px] flex items-center justify-center shrink-0">
-          <svg
-            viewBox="0 0 80 80"
-            className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
-            aria-hidden="true"
-          >
-            <circle
-              cx="40"
-              cy="40"
-              r={ringRadius}
-              fill="none"
-              stroke={trackStrokeColor}
-              strokeWidth="3.8"
-            />
-            <circle
-              cx="40"
-              cy="40"
-              r={ringRadius}
-              fill="none"
-              stroke={ringStrokeColor}
-              strokeWidth="3.8"
-              strokeLinecap="round"
-              strokeDasharray={ringCircumference}
-              strokeDashoffset={ringDashOffset}
-              style={
-                isClockActive && !isLowClock
-                  ? { filter: 'drop-shadow(0 0 5px rgba(242,211,127,0.65))' }
-                  : isClockActive && isLowClock
-                  ? { filter: 'drop-shadow(0 0 5px rgba(248,113,113,0.7))' }
-                  : undefined
-              }
-            />
-          </svg>
+        <button
+          type="button"
+          onClick={() => handleAvatarClick(isLocal)}
+          aria-label={
+            isLocal
+              ? onSendReaction
+                ? `Отправить смайлик или открыть профиль: ${player.name}`
+                : `Открыть свой профиль: ${player.name}`
+              : `Открыть профиль соперника: ${player.name}`
+          }
+          data-testid={
+            isLocal ? 'mobile-player-avatar-btn' : 'mobile-opponent-avatar-btn'
+          }
+          className="w-full min-w-0 bg-transparent border-0 px-0.5 pt-0.5 pb-0 flex flex-col items-center justify-start gap-1.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] rounded-xl cursor-pointer"
+        >
+          {/* Minimalist Circular Avatar with Thin Timer Ring & Top-Right Seconds Pill */}
+          <div className="relative w-[80px] h-[80px] flex items-center justify-center shrink-0">
+            <svg
+              viewBox="0 0 80 80"
+              className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
+              aria-hidden="true"
+            >
+              <circle
+                cx="40"
+                cy="40"
+                r={ringRadius}
+                fill="none"
+                stroke={trackStrokeColor}
+                strokeWidth="3.8"
+              />
+              <circle
+                cx="40"
+                cy="40"
+                r={ringRadius}
+                fill="none"
+                stroke={ringStrokeColor}
+                strokeWidth="3.8"
+                strokeLinecap="round"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringDashOffset}
+                style={
+                  isClockActive && !isLowClock
+                    ? { filter: 'drop-shadow(0 0 5px rgba(242,211,127,0.65))' }
+                    : isClockActive && isLowClock
+                    ? { filter: 'drop-shadow(0 0 5px rgba(248,113,113,0.7))' }
+                    : undefined
+                }
+              />
+            </svg>
 
-          <div
-            className={`relative w-[66px] h-[66px] rounded-full overflow-hidden bg-[#0a1310] transition-all ${
-              isTurn
-                ? 'brightness-[1.08] contrast-[1.03]'
-                : 'brightness-[0.82] opacity-90'
-            }`}
-          >
-            <AvatarDisplay
-              avatar={player.avatar}
-              name={player.name}
-              size="lg"
-              className="!w-full !h-full !rounded-full !border-0"
-            />
-          </div>
+            <div
+              className={`relative w-[66px] h-[66px] rounded-full overflow-hidden bg-[#0a1310] flex items-center justify-center transition-all ${
+                activeEmoji
+                  ? 'brightness-100'
+                  : isTurn
+                  ? 'brightness-[1.08] contrast-[1.03]'
+                  : 'brightness-[0.82] opacity-90'
+              }`}
+            >
+              {activeEmoji ? (
+                <span
+                  data-testid={`mobile-avatar-reaction-${side}`}
+                  className="animate-reaction-pop inline-flex items-center justify-center text-[38px] leading-none select-none"
+                >
+                  {activeEmoji}
+                </span>
+              ) : (
+                <AvatarDisplay
+                  avatar={player.avatar}
+                  name={player.name}
+                  size="lg"
+                  className="!w-full !h-full !rounded-full !border-0"
+                />
+              )}
+            </div>
 
           {ringText && (
             <span
@@ -540,7 +714,9 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             </div>
           ) : null}
         </div>
-      </button>
+        </button>
+        {isLocal && renderReactionPopover('mobile')}
+      </div>
     );
   };
 

@@ -39,6 +39,11 @@ import {
   WalletDoc,
 } from '../game/types';
 import {
+  PlayerReaction,
+  RoomReactionsMap,
+  sanitizeRoomReactions,
+} from '../game/reactions';
+import {
   OperationType,
   auth,
   db,
@@ -187,6 +192,7 @@ export interface FirestoreRoomDoc {
   expiresAtMs?: number | null;
   disconnectedAt?: Partial<Record<Player, number | null>>;
   rematchOffer?: RematchOfferState | null;
+  reactions?: RoomReactionsMap;
   lastMoveAt?: unknown;
   adminDiceRoll?: AdminDiceRollMeta | null;
   closedByAdmin?: boolean;
@@ -577,6 +583,7 @@ export function firestoreDocToRoomState(
     colorChoice: docData.colorChoice ?? 'auto',
     disconnectedAt: sanitizeDisconnectedAt(docData.disconnectedAt),
     rematchOffer: sanitizeRematchOffer(docData.rematchOffer),
+    reactions: sanitizeRoomReactions(docData.reactions),
     adminDiceRoll: docData.adminDiceRoll ?? null,
   };
 }
@@ -2540,6 +2547,27 @@ export async function pushOnlineNextRoundOrRematch(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, roomPath, payload);
+  }
+}
+
+export async function sendOnlineRoomReaction(
+  roomCode: string,
+  side: Player,
+  reaction: PlayerReaction
+): Promise<void> {
+  const cleanCode = normalizeRoomCode(roomCode);
+  const roomRef = doc(db, 'rooms', cleanCode);
+  try {
+    await updateDoc(roomRef, {
+      [`reactions.${side}`]: {
+        emoji: reaction.emoji,
+        sentAtMs: Math.round(reaction.sentAtMs),
+        expiresAtMs: Math.round(reaction.expiresAtMs),
+      },
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.warn('[sendOnlineRoomReaction] skipped:', error);
   }
 }
 

@@ -32,6 +32,8 @@ import { ReconnectMatchModal } from './components/ReconnectMatchModal';
 import { RegistrationModal } from './components/RegistrationModal';
 import { RulesModal } from './components/RulesModal';
 import { SkinShopModal } from './components/SkinShopModal';
+import { SurrenderChoiceModal } from './components/SurrenderChoiceModal';
+import { createPlayerReaction } from './game/reactions';
 import {
   cancelCoinPurchaseOrder,
   createCoinPurchaseOrder,
@@ -141,6 +143,7 @@ import {
   pushWaitingTableHeartbeat,
   reopenFreeTableToWaiting,
   resetTableOpeningTie,
+  sendTableReaction,
   setTableRematchNextRoomCode,
   submitTableOpeningDie,
   subscribeToOpenTables,
@@ -148,6 +151,7 @@ import {
   voteTableRematch,
 } from './services/lobbyService';
 import {
+  canSurrenderRoundOnly,
   createMatchRoom,
   forfeitMatchByLeave,
   startNextRoundInRoom,
@@ -536,8 +540,23 @@ export default function App() {
   const [packNotice, setPackNotice] = useState<string | null>(null);
   const [playerProfileModalOpen, setPlayerProfileModalOpen] = useState(false);
   const [opponentProfileModalOpen, setOpponentProfileModalOpen] = useState(false);
+  const [surrenderChoiceOpen, setSurrenderChoiceOpen] = useState(false);
+  const [roundResetNonce, setRoundResetNonce] = useState(0);
+  const [roundNotice, setRoundNotice] = useState<string | null>(null);
   const [economyNowMs, setEconomyNowMs] = useState(() => Date.now());
   const didPromptDailyBonusForRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!roundNotice) return;
+    const timer = window.setTimeout(() => setRoundNotice(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [roundNotice]);
+
+  useEffect(() => {
+    if (screen !== 'playing' || room.status !== 'playing') {
+      setSurrenderChoiceOpen(false);
+    }
+  }, [room.status, screen]);
 
   const timersRef = useRef<number[]>([]);
   const normalDiceTimerRef = useRef<number | null>(null);
@@ -4309,6 +4328,7 @@ export default function App() {
     setSelectedSource(null);
     const currentRoom = roomRef.current;
     const nextRoom = startNextRoundInRoom(currentRoom, Date.now());
+    setRoundResetNonce((n) => n + 1);
     roomRef.current = nextRoom;
     setRoom(nextRoom);
     setNowMs(Date.now());
@@ -4319,7 +4339,7 @@ export default function App() {
         currentRoom.roomCode,
         nextRoom
       ).catch((err) => {
-        console.error('Failed to start next online round:', err);
+        console.warn('Failed to start next online round:', err);
       });
     }
   }, [clearScheduledTimers, resetDiceRollVisuals]);
@@ -4339,6 +4359,7 @@ export default function App() {
     resetDiceRollVisuals();
     setSelectedSource(null);
     const nextRoom = startRematchInRoom(currentRoom, Date.now());
+    setRoundResetNonce((n) => n + 1);
     roomRef.current = nextRoom;
     setRoom(nextRoom);
     setNowMs(Date.now());
@@ -4349,14 +4370,15 @@ export default function App() {
         currentRoom.roomCode,
         nextRoom
       ).catch((err) => {
-        console.error('Failed to start online rematch:', err);
+        console.warn('Failed to start online rematch:', err);
       });
     }
   }, [clearScheduledTimers, resetDiceRollVisuals]);
 
-  const handleSurrender = useCallback(() => {
+  const executeSurrenderMatch = useCallback(() => {
+    setSurrenderChoiceOpen(false);
     const currentRoom = roomRef.current;
-    if (screen !== 'playing' || currentRoom.status !== 'playing') return;
+    if (currentRoom.status !== 'playing') return;
     clearScheduledTimers();
     aiRunningTurnRef.current = null;
     lastOpeningRollKeyRef.current = null;
@@ -4370,44 +4392,132 @@ export default function App() {
         ? currentRoom.boardState.currentPlayer
         : currentRoom.localSide ?? 'white';
 
+    const forfeitedBase = forfeitMatchByLeave(currentRoom, surrenderingSide);
+    const forfeited: RoomState =
+      currentRoom.opponent === 'online' && currentRoom.roomCode
+        ? {
+            ...forfeitedBase,
+            rematchOffer: {
+              votes: { white: null, black: null },
+              expiresAtMs: Date.now() + REMATCH_OFFER_TIMEOUT_MS,
+              outcome: 'pending',
+              nextRoomCode: null,
+            },
+          }
+        : forfeitedBase;
+
+    roomRef.current = forfeited;
+    setRoom(forfeited);
+    setNowMs(Date.now());
+
     if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
-      const forfeited: RoomState = {
-        ...forfeitMatchByLeave(currentRoom, surrenderingSide),
-        rematchOffer: {
-          votes: { white: null, black: null },
-          expiresAtMs: Date.now() + REMATCH_OFFER_TIMEOUT_MS,
-          outcome: 'pending',
-          nextRoomCode: null,
-        },
-      };
-      roomRef.current = forfeited;
-      setRoom(forfeited);
-      setNowMs(Date.now());
-      void pushTableRoundResolution(
-        transportRef.current,
-        currentRoom.roomCode,
-        forfeited
-      ).catch((err) => {
-        console.error('Failed to push surrender:', err);
-        if (roomRef.current === forfeited) {
-          roomRef.current = currentRoom;
-          setRoom(currentRoom);
+      void (async () => {
+        try {
+          await pushTableRoundResolution(
+            transportRef.current,
+            currentRoom.roomCode!,
+            forfeited
+          );
+        } catch (err) {
+          console.warn('Failed to push match surrender (kept result screen open):', err);
+          setOnlineError(
+            isPermissionDeniedError(err)
+              ? 'Матч завершён локально, но Firestore отклонил обновление комнаты (permission-denied).'
+              : 'Матч завершён, но не удалось синхронизировать результат с сервером.'
+          );
         }
-        setOnlineError(
-          isPermissionDeniedError(err)
-            ? 'Недостаточно прав Firestore для завершения матча (permission-denied). Опубликуйте обновлённые firestore.rules в Firebase Console (проект inardi-df7fc).'
-            : err instanceof Error
-            ? err.message
-            : 'Не удалось отправить сдачу. Проверьте соединение и попробуйте снова.'
-        );
-      });
+      })();
+    }
+  }, [clearScheduledTimers, resetDiceRollVisuals, setOnlineError]);
+
+  const executeSurrenderRound = useCallback(() => {
+    setSurrenderChoiceOpen(false);
+    const currentRoom = roomRef.current;
+    if (currentRoom.status !== 'playing') return;
+    const surrenderingSide =
+      currentRoom.opponent === 'online'
+        ? currentRoom.localSide ?? 'white'
+        : currentRoom.opponent === 'local'
+        ? currentRoom.boardState.currentPlayer
+        : currentRoom.localSide ?? 'white';
+
+    clearScheduledTimers();
+    aiRunningTurnRef.current = null;
+    lastOpeningRollKeyRef.current = null;
+    lastDiceRollKeyRef.current = null;
+    resetDiceRollVisuals();
+    setSelectedSource(null);
+
+    const roundResolution = surrenderCurrentRound(currentRoom, surrenderingSide);
+    if (roundResolution.status === 'match_over') {
+      executeSurrenderMatch();
       return;
     }
 
-    const nextRoom = surrenderCurrentRound(currentRoom, surrenderingSide);
+    const awardedPoints = roundResolution.lastRoundResult?.pointsAwarded ?? 1;
+    const nextRoom = startNextRoundInRoom(roundResolution, Date.now());
+    setRoundResetNonce((n) => n + 1);
     roomRef.current = nextRoom;
     setRoom(nextRoom);
-  }, [clearScheduledTimers, resetDiceRollVisuals, screen, setOnlineError]);
+    setNowMs(Date.now());
+    setRoundNotice(`Раунд сдан (+${awardedPoints} сопернику) · Раунд ${nextRoom.roundNumber}`);
+
+    // Never record rating/stats when surrendering a single round.
+    if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
+      void pushTableNextRoundOrRematch(
+        transportRef.current,
+        currentRoom.roomCode,
+        nextRoom
+      ).catch((err) => {
+        console.warn('Failed to sync surrendered round transition:', err);
+      });
+    }
+  }, [clearScheduledTimers, executeSurrenderMatch, resetDiceRollVisuals]);
+
+  const handleSurrender = useCallback(() => {
+    const currentRoom = roomRef.current;
+    if (screen !== 'playing' || currentRoom.status !== 'playing') return;
+    const surrenderingSide =
+      currentRoom.opponent === 'online'
+        ? currentRoom.localSide ?? 'white'
+        : currentRoom.opponent === 'local'
+        ? currentRoom.boardState.currentPlayer
+        : currentRoom.localSide ?? 'white';
+
+    if (canSurrenderRoundOnly(currentRoom, surrenderingSide)) {
+      setSurrenderChoiceOpen(true);
+      return;
+    }
+
+    executeSurrenderMatch();
+  }, [executeSurrenderMatch, screen]);
+
+  const handleSendReaction = useCallback((emoji: string) => {
+    const currentRoom = roomRef.current;
+    if (screen !== 'playing') return;
+    const localSide: Player = currentRoom.localSide ?? 'white';
+    const reaction = createPlayerReaction(emoji, Date.now());
+    const nextRoom: RoomState = {
+      ...currentRoom,
+      reactions: {
+        ...(currentRoom.reactions ?? {}),
+        [localSide]: reaction,
+      },
+    };
+    roomRef.current = nextRoom;
+    setRoom(nextRoom);
+
+    if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
+      void sendTableReaction(
+        transportRef.current,
+        currentRoom.roomCode,
+        localSide,
+        reaction
+      ).catch((err) => {
+        console.warn('Failed to send reaction:', err);
+      });
+    }
+  }, [screen]);
 
   const handleRematchVote = useCallback(
     async (vote: 'yes' | 'no') => {
@@ -5134,12 +5244,23 @@ export default function App() {
             onSurrender={handleSurrender}
             onOpenProfile={() => setPlayerProfileModalOpen(true)}
             onOpenOpponentProfile={() => setOpponentProfileModalOpen(true)}
+            onSendReaction={handleSendReaction}
             onCancelWaiting={() => void handleCancelWaitingTable()}
             waitingBusy={onlineBusy}
           />
 
           {/* Right Main Zone: Adaptive Board + Status Row + Compact Action Bar */}
           <div className="relative flex-1 min-w-0 min-h-0 flex flex-col justify-between items-center gap-1 md:gap-2">
+            {roundNotice && (
+              <div
+                data-testid="round-surrendered-notice"
+                role="status"
+                aria-live="polite"
+                className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-40 rounded-full border border-[var(--color-accent-border)] bg-[#0b1d17]/95 px-4 py-2 text-xs font-semibold text-[var(--color-accent-bright)] shadow-2xl whitespace-nowrap"
+              >
+                {roundNotice}
+              </div>
+            )}
             {onlineError && (
               <div
                 className="w-full max-w-[820px] shrink-0 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#562925] bg-[#2a1513] px-3 py-2 text-xs text-[#f3cbc6] shadow-md"
@@ -5174,6 +5295,7 @@ export default function App() {
               isHumanTurn={isHumanTurn}
               diceRolling={diceRolling}
               diceRollNonce={diceRollNonce}
+              roundResetNonce={roundResetNonce}
               openingDiceRolling={openingDiceRolling}
               openingDiceNonce={openingDiceNonce}
               canClickBoardToRoll={canClickBoardToRoll}
@@ -5343,6 +5465,13 @@ export default function App() {
         onEquipSkin={handleEquipSkin}
         onOpenCoins={handleOpenCoinsModal}
         onClose={() => setSkinShopOpen(false)}
+      />
+
+      <SurrenderChoiceModal
+        isOpen={surrenderChoiceOpen && screen === 'playing' && room.status === 'playing'}
+        onSurrenderRound={executeSurrenderRound}
+        onSurrenderMatch={executeSurrenderMatch}
+        onCancel={() => setSurrenderChoiceOpen(false)}
       />
 
       {screen === 'playing' &&

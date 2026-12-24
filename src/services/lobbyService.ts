@@ -15,6 +15,7 @@ import {
   TargetScore,
 } from '../game/types';
 import { resetOpeningTie, submitOpeningDie } from '../game/rules';
+import { PlayerReaction, sanitizeRoomReactions } from '../game/reactions';
 import { timeoutCurrentMatch } from './matchService';
 import {
   ACTIVE_ROOM_TTL_MS,
@@ -61,6 +62,7 @@ import {
   reopenFreeOnlineRoomToWaiting,
   resetOnlineOpeningTie,
   sanitizeRematchOffer,
+  sendOnlineRoomReaction,
   setOnlineRematchNextRoomCode,
   submitOnlineOpeningDie,
   subscribeToOnlineRoom,
@@ -1561,6 +1563,32 @@ export async function reopenFreeTableToWaiting(
   };
   writeLocalTableMap({ ...current, [tableId]: updated });
   return updated;
+}
+
+export async function sendTableReaction(
+  transport: LobbyTransportKind,
+  tableId: string,
+  side: Player,
+  reaction: PlayerReaction
+): Promise<void> {
+  if (transport === 'firebase') {
+    return sendOnlineRoomReaction(tableId, side, reaction);
+  }
+  const current = readLocalTableMap();
+  const existing = current[tableId];
+  if (!existing) return;
+  const prevReactions = sanitizeRoomReactions(existing.reactions);
+  writeLocalTableMap({
+    ...current,
+    [tableId]: {
+      ...existing,
+      reactions: {
+        ...prevReactions,
+        [side]: reaction,
+      },
+      updatedAtMs: Date.now(),
+    },
+  });
 }
 
 

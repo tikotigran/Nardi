@@ -451,6 +451,19 @@ export function timeoutCurrentMatch(
   };
 }
 
+export function canSurrenderRoundOnly(
+  room: RoomState,
+  surrenderingSide: Player
+): boolean {
+  if (room.status !== 'playing') return false;
+  if (room.targetScore <= 1) return false;
+  const winner: Player = surrenderingSide === 'white' ? 'black' : 'white';
+  const mars = isSurrenderMars(room, surrenderingSide);
+  const points =
+    room.scoringMode === 'wins' ? 1 : mars ? 2 : 1;
+  return room.scores[winner] + points < room.targetScore;
+}
+
 export function startNextRoundInRoom(
   room: RoomState,
   nowMs: number = Date.now()
@@ -471,6 +484,7 @@ export function startNextRoundInRoom(
     status: 'playing',
     roundNumber: room.roundNumber + 1,
     lastRoundResult: null,
+    winReason: null,
     nextRoundStarter: starter,
     boardState: createInitialGameState(gameConfig, {
       startingPlayer: starter,

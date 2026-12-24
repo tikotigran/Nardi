@@ -2536,6 +2536,12 @@ service cloud.firestore {
               || incoming().rematchOffer is map
             )
             && (
+              !incoming().diff(existing()).affectedKeys().hasAny(['reactions'])
+              || !('reactions' in incoming())
+              || incoming().reactions == null
+              || incoming().reactions is map
+            )
+            && (
               (
                 isActorOwner(existing().hostUid)
                 && existing().status == 'waiting'
@@ -2587,6 +2593,13 @@ service cloud.firestore {
             && existing().stake > 0
             && incoming().diff(existing()).affectedKeys().hasOnly(['rematchOffer', 'updatedAt'])
             && (!('rematchOffer' in incoming()) || incoming().rematchOffer == null || incoming().rematchOffer is map)
+            && incoming().updatedAt == request.time
+          )
+          || (
+            (isActorOwner(existing().hostUid) || (existing().guestUid != null && isActorOwner(existing().guestUid)))
+            && existing().status in ['waiting', 'playing', 'round_over', 'match_over']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
+            && (!('reactions' in incoming()) || incoming().reactions == null || incoming().reactions is map)
             && incoming().updatedAt == request.time
           )
           || (

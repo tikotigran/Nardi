@@ -516,6 +516,51 @@
   animation: opponent-card-reveal 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes board-reshuffle-pulse {
+  0% {
+    opacity: 0.94;
+    transform: scale(0.988);
+    filter: brightness(1.06);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.006);
+    filter: brightness(1.12);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: brightness(1);
+  }
+}
+
+.animate-board-reshuffle {
+  animation: board-reshuffle-pulse 0.58s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes reaction-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.35) rotate(-8deg);
+  }
+  32% {
+    opacity: 1;
+    transform: scale(1.18) rotate(5deg);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(0.96) rotate(-2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.animate-reaction-pop {
+  animation: reaction-pop 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-dice-roll-spin,
   .animate-dice-roll-bounce,
@@ -525,7 +570,9 @@
   .animate-splash-bar,
   .animate-waiting-dot,
   .animate-waiting-ring,
-  .animate-opponent-reveal {
+  .animate-opponent-reveal,
+  .animate-board-reshuffle,
+  .animate-reaction-pop {
     animation: none !important;
   }
 }

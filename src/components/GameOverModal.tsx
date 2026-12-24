@@ -350,7 +350,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           </div>
         )}
 
-        {isOnlineSurrenderMatchOver && (
+        {isMatchOver && room.winReason === 'surrender' && !isAbandoned && (
           <div
             className="mt-4 rounded-xl border border-[var(--color-accent-border)] bg-[var(--color-surface-elevated)] p-3.5 text-center"
             data-testid="rematch-offer-panel"
@@ -358,21 +358,23 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             <div className="text-sm font-bold text-[var(--color-text)]">
               Хотите сыграть ещё?
             </div>
-            <div className="mt-1 text-xs text-[var(--color-text-secondary)]">
-              {localRematchVote === 'yes' && oppRematchVote !== 'yes'
-                ? 'Вы согласились. Ожидание ответа соперника…'
-                : oppRematchVote === 'yes'
-                ? `${players[oppSide].name} хочет сыграть ещё!`
-                : 'Те же правила и та же ставка.'}
-              {typeof rematchSecondsLeft === 'number' && (
-                <span
-                  className="ml-1.5 font-mono-tabular font-semibold text-[var(--color-accent)]"
-                  data-testid="rematch-countdown"
-                >
-                  ({Math.max(0, rematchSecondsLeft)} с)
-                </span>
-              )}
-            </div>
+            {isOnlineSurrenderMatchOver && (
+              <div className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                {localRematchVote === 'yes' && oppRematchVote !== 'yes'
+                  ? 'Вы согласились. Ожидание ответа соперника…'
+                  : oppRematchVote === 'yes'
+                  ? `${players[oppSide].name} хочет сыграть ещё!`
+                  : 'Те же правила и та же ставка.'}
+                {typeof rematchSecondsLeft === 'number' && (
+                  <span
+                    className="ml-1.5 font-mono-tabular font-semibold text-[var(--color-accent)]"
+                    data-testid="rematch-countdown"
+                  >
+                    ({Math.max(0, rematchSecondsLeft)} с)
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
 
