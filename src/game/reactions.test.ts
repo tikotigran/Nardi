@@ -6,6 +6,7 @@ import {
   createPlayerReaction,
   getActiveReactionEmoji,
   getNextReactionExpiryMs,
+  getReactionStickerUrl,
   sanitizePlayerReaction,
   sanitizeRoomReactions,
 } from './reactions';
@@ -25,6 +26,9 @@ test('createPlayerReaction creates bounded expiry window around 1.5-2s', () => {
   assert.equal(r.expiresAtMs, now + REACTION_DURATION_MS);
   assert.ok(REACTION_DURATION_MS >= 1500 && REACTION_DURATION_MS <= 2000);
   assert.ok(REACTION_EMOJIS.length >= 6);
+  for (const emoji of REACTION_EMOJIS) {
+    assert.ok(getReactionStickerUrl(emoji)?.endsWith('.webp'), `Missing sticker for ${emoji}`);
+  }
 });
 
 test('sanitizePlayerReaction rejects malformed or expired-before-sent payloads', () => {

@@ -21,6 +21,21 @@ export const REACTION_EMOJIS = [
   '🍀',
 ] as const;
 
+export const REACTION_STICKER_URLS: Record<string, string> = {
+  '👍': '/assets/reactions/thumbs_up.webp',
+  '😂': '/assets/reactions/laugh.webp',
+  '😮': '/assets/reactions/wow.webp',
+  '😡': '/assets/reactions/angry.webp',
+  '🔥': '/assets/reactions/fire.webp',
+  '👏': '/assets/reactions/clap.webp',
+  '🤝': '/assets/reactions/handshake.webp',
+  '🍀': '/assets/reactions/luck.webp',
+};
+
+export function getReactionStickerUrl(emoji: string): string | null {
+  return REACTION_STICKER_URLS[emoji] ?? null;
+}
+
 export function isAllowedReactionEmoji(value: unknown): value is string {
   return (
     typeof value === 'string' &&
