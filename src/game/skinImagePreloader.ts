@@ -1,3 +1,4 @@
+import { REACTION_STICKER_URLS } from './reactions';
 import { ActiveSkinAssets } from './skinShop';
 
 // Module-level decoded image cache keeps active skin bitmaps hot in RAM so
@@ -102,4 +103,18 @@ export function isSkinImageCached(url?: string): boolean {
   if (!url) return false;
   const img = decodedImageCache.get(url);
   return Boolean(img && img.complete && img.naturalWidth > 0);
+}
+
+let reactionsPreloaded = false;
+
+/**
+ * Preloads and keeps all 24 reaction sticker images decoded in memory once
+ * so avatars and the reaction picker never flash blank frames during matches.
+ */
+export function preloadReactionStickersOnce(): void {
+  if (reactionsPreloaded || typeof Image === 'undefined') return;
+  reactionsPreloaded = true;
+  Object.values(REACTION_STICKER_URLS).forEach((url) => {
+    void preloadImageUrl(url);
+  });
 }

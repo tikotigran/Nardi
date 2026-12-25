@@ -118,6 +118,8 @@ const CheckerPieceComponent: React.FC<CheckerPieceProps> = ({
       : undefined),
     background: useCustomImage && dedicatedImage ? 'transparent' : outerBackground,
     boxShadow,
+    backfaceVisibility: 'hidden',
+    WebkitBackfaceVisibility: 'hidden',
     ...(isGhostHint ? { opacity: hasGlow ? 0.66 : 0.56 } : undefined),
   };
 

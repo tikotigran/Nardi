@@ -12,11 +12,11 @@ import {
 import { Player, RoomState } from '../game/types';
 import {
   REACTION_EMOJIS,
-  REACTION_STICKER_URLS,
   getActiveReactionEmoji,
   getNextReactionExpiryMs,
   getReactionStickerUrl,
 } from '../game/reactions';
+import { preloadReactionStickersOnce } from '../game/skinImagePreloader';
 import { formatCreditsAmount } from '../game/skinShop';
 import { useI18n } from '../i18n/I18nContext';
 import { PaidTimerDisplay } from '../services/walletLogic';
@@ -67,7 +67,7 @@ function splitPlayerDisplayName(name: string): { main: string; sub: string | nul
   return { main: m[1].trim(), sub: m[2].trim() };
 }
 
-export const GameSidebar: React.FC<GameSidebarProps> = ({
+const GameSidebarComponent: React.FC<GameSidebarProps> = ({
   room,
   paidTimerDisplay,
   secondsLeft,
@@ -97,11 +97,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
   const blackReactionExpiry = room.reactions?.black?.expiresAtMs ?? null;
 
   useEffect(() => {
-    if (typeof Image === 'undefined') return;
-    Object.values(REACTION_STICKER_URLS).forEach((url) => {
-      const img = new Image();
-      img.src = url;
-    });
+    preloadReactionStickersOnce();
   }, []);
 
   useEffect(() => {
@@ -187,7 +183,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                 aria-label={emoji}
                 data-testid={`reaction-emoji-${emoji}`}
                 onClick={() => handlePickEmoji(emoji)}
-                className="h-12 w-full rounded-xl bg-white/[0.03] hover:bg-emerald-900/45 hover:scale-105 active:scale-95 border border-white/[0.07] hover:border-[var(--color-accent-border)] flex items-center justify-center p-1 transition-all cursor-pointer"
+                className="h-12 w-full rounded-xl bg-white/[0.03] hover:bg-emerald-900/45 hover:scale-105 active:scale-95 border border-white/[0.07] hover:border-[var(--color-accent-border)] flex items-center justify-center p-1 transition-[transform,background-color,border-color] duration-150 cursor-pointer"
               >
                 {stickerUrl ? (
                   <img
@@ -427,6 +423,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                           src={stickerUrl}
                           alt={activeEmoji}
                           draggable={false}
+                          style={{ backfaceVisibility: 'hidden', WebkitBackfaceVisibility: 'hidden' }}
                           className="animate-reaction-pop absolute inset-0 z-30 w-full h-full object-contain pointer-events-none select-none"
                         />
                       ) : (
@@ -684,7 +681,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
             </svg>
 
             <div
-              className={`mobile-avatar-inner relative rounded-full bg-[#0a1713] flex items-center justify-center transition-all ${
+              className={`mobile-avatar-inner relative rounded-full bg-[#0a1713] flex items-center justify-center transition-[filter,opacity] duration-150 ${
                 activeEmoji
                   ? 'overflow-visible z-30'
                   : isTurn
@@ -711,6 +708,7 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
                       alt={activeEmoji}
                       draggable={false}
                       data-testid={`mobile-avatar-reaction-${side}`}
+                      style={{ backfaceVisibility: 'hidden', WebkitBackfaceVisibility: 'hidden' }}
                       className="animate-reaction-pop absolute inset-0 z-30 w-full h-full object-contain pointer-events-none select-none"
                     />
                   ) : (
@@ -1065,3 +1063,91 @@ export const GameSidebar: React.FC<GameSidebarProps> = ({
     </>
   );
 };
+
+function arePaidTimersEqual(
+  a: PaidTimerDisplay | null | undefined,
+  b: PaidTimerDisplay | null | undefined
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.activeSide === b.activeSide &&
+    a.inReserve === b.inReserve &&
+    a.turnSecondsLeft === b.turnSecondsLeft &&
+    a.isTimedOut === b.isTimedOut &&
+    a.reserveSecondsLeft.white === b.reserveSecondsLeft.white &&
+    a.reserveSecondsLeft.black === b.reserveSecondsLeft.black
+  );
+}
+
+function areGameSidebarPropsEqual(
+  prev: GameSidebarProps,
+  next: GameSidebarProps
+): boolean {
+  if (
+    prev.secondsLeft !== next.secondsLeft ||
+    prev.autoRoll !== next.autoRoll ||
+    prev.muted !== next.muted ||
+    prev.canUndo !== next.canUndo ||
+    prev.canSurrender !== next.canSurrender ||
+    prev.waitingBusy !== next.waitingBusy ||
+    prev.onToggleAutoRoll !== next.onToggleAutoRoll ||
+    prev.onToggleMute !== next.onToggleMute ||
+    prev.onUndo !== next.onUndo ||
+    prev.onSurrender !== next.onSurrender ||
+    prev.onOpenProfile !== next.onOpenProfile ||
+    prev.onOpenOpponentProfile !== next.onOpenOpponentProfile ||
+    prev.onSendReaction !== next.onSendReaction ||
+    prev.onCancelWaiting !== next.onCancelWaiting
+  ) {
+    return false;
+  }
+
+  if (!arePaidTimersEqual(prev.paidTimerDisplay, next.paidTimerDisplay)) {
+    return false;
+  }
+
+  const pr = prev.room;
+  const nr = next.room;
+  if (pr === nr) return true;
+
+  return (
+    pr.roomId === nr.roomId &&
+    pr.roomCode === nr.roomCode &&
+    pr.status === nr.status &&
+    pr.opponent === nr.opponent &&
+    pr.localSide === nr.localSide &&
+    pr.mode === nr.mode &&
+    pr.targetScore === nr.targetScore &&
+    pr.scoringMode === nr.scoringMode &&
+    pr.stake === nr.stake &&
+    pr.pot === nr.pot &&
+    pr.turnDurationSec === nr.turnDurationSec &&
+    pr.scores.white === nr.scores.white &&
+    pr.scores.black === nr.scores.black &&
+    pr.players.white.id === nr.players.white.id &&
+    pr.players.white.name === nr.players.white.name &&
+    pr.players.white.rating === nr.players.white.rating &&
+    pr.players.white.avatar === nr.players.white.avatar &&
+    pr.players.black.id === nr.players.black.id &&
+    pr.players.black.name === nr.players.black.name &&
+    pr.players.black.rating === nr.players.black.rating &&
+    pr.players.black.avatar === nr.players.black.avatar &&
+    pr.boardState.currentPlayer === nr.boardState.currentPlayer &&
+    pr.boardState.turnPhase === nr.boardState.turnPhase &&
+    pr.boardState.openingRoll?.whiteDie === nr.boardState.openingRoll?.whiteDie &&
+    pr.boardState.openingRoll?.blackDie === nr.boardState.openingRoll?.blackDie &&
+    pr.boardState.openingRoll?.isTie === nr.boardState.openingRoll?.isTie &&
+    (pr.reserveBankMs?.white ?? 0) === (nr.reserveBankMs?.white ?? 0) &&
+    (pr.reserveBankMs?.black ?? 0) === (nr.reserveBankMs?.black ?? 0) &&
+    (pr.disconnectedAt?.white ?? null) === (nr.disconnectedAt?.white ?? null) &&
+    (pr.disconnectedAt?.black ?? null) === (nr.disconnectedAt?.black ?? null) &&
+    (pr.reactions?.white?.sentAtMs ?? 0) === (nr.reactions?.white?.sentAtMs ?? 0) &&
+    (pr.reactions?.white?.emoji ?? '') === (nr.reactions?.white?.emoji ?? '') &&
+    (pr.reactions?.black?.sentAtMs ?? 0) === (nr.reactions?.black?.sentAtMs ?? 0) &&
+    (pr.reactions?.black?.emoji ?? '') === (nr.reactions?.black?.emoji ?? '')
+  );
+}
+
+export const GameSidebar = React.memo(GameSidebarComponent, areGameSidebarPropsEqual);
+GameSidebar.displayName = 'GameSidebar';

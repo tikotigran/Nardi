@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
-import { Dices, Undo2 } from 'lucide-react';
 import {
   initAudioUnlock,
   playBearOffSound,
@@ -24,6 +23,7 @@ import { SplashScreen } from './components/SplashScreen';
 import { DailyBonusModal } from './components/DailyBonusModal';
 import { GameOverModal } from './components/GameOverModal';
 import { GameSidebar } from './components/GameSidebar';
+import { MatchBottomBar } from './components/MatchBottomBar';
 import { OnlineLobbyScreen } from './components/OnlineLobbyScreen';
 import { OpponentProfileModal } from './components/OpponentProfileModal';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
@@ -68,7 +68,10 @@ import {
   getSkinCatalogItem,
   resolveEquippedSkinAssets,
 } from './game/skinShop';
-import { preloadSkinAssets } from './game/skinImagePreloader';
+import {
+  preloadReactionStickersOnce,
+  preloadSkinAssets,
+} from './game/skinImagePreloader';
 import {
   applyMoveSequence,
   applyMoveStep,
@@ -2041,11 +2044,10 @@ export default function App() {
             matchesPendingRoom &&
               pending &&
               (incomingVersion >= pending.expectedStateVersion ||
-                nextRoom.status !== 'playing' ||
-                nextRoom.roundNumber !== prevRoom.roundNumber ||
-                nextRoom.boardState.currentPlayer !==
-                  pending.boardState.currentPlayer ||
-                (meta?.fromCache !== true && incomingVersion > prevVersion))
+                (meta?.fromCache !== true &&
+                  (nextRoom.status !== 'playing' ||
+                    nextRoom.roundNumber !== prevRoom.roundNumber ||
+                    incomingVersion > prevVersion)))
           );
 
           const effectivePrevBoard =
@@ -5412,6 +5414,27 @@ export default function App() {
     [gameState]
   );
 
+  useEffect(() => {
+    preloadReactionStickersOnce();
+  }, []);
+
+  const handleToggleAutoRoll = useCallback(
+    () => setAutoRoll((prev) => !prev),
+    []
+  );
+  const handleToggleMute = useCallback(() => setMuted((m) => !m), []);
+  const handleOpenPlayerProfileModal = useCallback(
+    () => setPlayerProfileModalOpen(true),
+    []
+  );
+  const handleOpenOpponentProfileModal = useCallback(
+    () => setOpponentProfileModalOpen(true),
+    []
+  );
+  const handleCancelWaitingClick = useCallback(() => {
+    void handleCancelWaitingTable();
+  }, [handleCancelWaitingTable]);
+
   const canClickBoardToRoll =
     canRollNow && !autoRoll && !isLocalDiceRolling && !isBoardAnimating;
 
@@ -5562,14 +5585,14 @@ export default function App() {
             muted={muted}
             canUndo={isHumanTurn && !isBoardAnimating && gameState.undoStack.length > 0}
             canSurrender={room.status === 'playing'}
-            onToggleAutoRoll={() => setAutoRoll((prev) => !prev)}
-            onToggleMute={() => setMuted((m) => !m)}
+            onToggleAutoRoll={handleToggleAutoRoll}
+            onToggleMute={handleToggleMute}
             onUndo={handleUndo}
             onSurrender={handleSurrender}
-            onOpenProfile={() => setPlayerProfileModalOpen(true)}
-            onOpenOpponentProfile={() => setOpponentProfileModalOpen(true)}
+            onOpenProfile={handleOpenPlayerProfileModal}
+            onOpenOpponentProfile={handleOpenOpponentProfileModal}
             onSendReaction={handleSendReaction}
-            onCancelWaiting={() => void handleCancelWaitingTable()}
+            onCancelWaiting={handleCancelWaitingClick}
             waitingBusy={onlineBusy}
           />
 
@@ -5643,71 +5666,15 @@ export default function App() {
               />
             </div>
 
-            {/* Desktop Action Bar */}
-            <div className="hidden lg:flex w-full max-w-[820px] shrink-0 flex-col">
-              <div className="w-full flex items-center justify-between gap-2 px-3 py-1 rounded-lg bg-[var(--color-surface)]/95 border border-[var(--color-border)] shadow-md">
-                <div className="min-w-0 flex-1 text-left">
-                  {noMovesNoticeVisible ? (
-                    <span
-                      role="status"
-                      aria-live="polite"
-                      data-testid="desktop-no-moves-hint"
-                      className="text-xs font-semibold text-amber-300"
-                    >
-                      {t('boardNoMovesBanner')}
-                    </span>
-                  ) : null}
-                </div>
-                <button
-                  type="button"
-                  onClick={handleRollDice}
-                  disabled={!canRollNow || isLocalDiceRolling || isBoardAnimating}
-                  data-testid="roll-dice-btn"
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--color-accent)] hover:brightness-110 disabled:bg-[var(--color-surface-elevated)] disabled:text-[var(--color-text-dim)] text-[var(--color-accent-text)] font-bold text-sm transition-all whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
-                >
-                  <Dices className="w-4 h-4" />
-                  <span>
-                    {room.opponent === 'online' && room.status === 'lobby'
-                      ? `${t('waitSlotTitle')}…`
-                      : gameState.turnPhase === 'opening_roll'
-                      ? t('boardRollBtnOpening')
-                      : t('boardRollBtnNormal')}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {/* Mobile / Telegram Mini App Subtle Bottom Tap-to-Roll Hint */}
-            <div
-              className="mobile-bottom-hint lg:hidden w-full max-w-[820px] shrink-0 flex items-center justify-center pb-0.5"
-              data-testid="mobile-bottom-hint"
-            >
-              {noMovesNoticeVisible ? (
-                <span
-                  role="status"
-                  aria-live="polite"
-                  data-testid="no-moves-bottom-hint"
-                  className="w-full py-1 text-[12px] font-semibold text-amber-300 tracking-[0.01em] text-center"
-                >
-                  {t('boardNoMovesBanner')}
-                </span>
-              ) : room.opponent === 'online' && room.status === 'lobby' ? (
-                <span className="text-[12px] text-white/45 tracking-[0.01em] text-center">
-                  {t('turnWaitOpp')}
-                </span>
-              ) : canRollNow && !isLocalDiceRolling && !isBoardAnimating ? (
-                <button
-                  type="button"
-                  onClick={handleRollDice}
-                  data-testid="mobile-tap-roll-hint"
-                  className="w-full py-1 text-[12px] font-medium text-white/60 hover:text-white/85 active:scale-[0.99] transition-all text-center cursor-pointer"
-                >
-                  {t('boardTapScreenToRoll')}
-                </button>
-              ) : (
-                <span className="text-[12px] text-white/30 select-none">&nbsp;</span>
-              )}
-            </div>
+            <MatchBottomBar
+              noMovesNoticeVisible={noMovesNoticeVisible}
+              isWaitingForOpponent={room.opponent === 'online' && room.status === 'lobby'}
+              isOpeningRoll={gameState.turnPhase === 'opening_roll'}
+              canRollNow={canRollNow}
+              isLocalDiceRolling={isLocalDiceRolling}
+              isBoardAnimating={isBoardAnimating}
+              onRollDice={handleRollDice}
+            />
           </div>
         </main>
       )}

@@ -177,7 +177,7 @@ function renderPresetSvg(id: PresetAvatarId) {
   }
 }
 
-export const AvatarDisplay: React.FC<AvatarDisplayProps> = ({
+const AvatarDisplayComponent: React.FC<AvatarDisplayProps> = ({
   avatar,
   name = 'Аватар',
   size = 'md',
@@ -192,7 +192,7 @@ export const AvatarDisplay: React.FC<AvatarDisplayProps> = ({
 
   return (
     <div
-      className={`relative shrink-0 overflow-hidden border transition-all ${SIZE_CLASSES[size]} ${
+      className={`relative shrink-0 overflow-hidden border transition-[border-color,box-shadow,opacity] duration-150 ${SIZE_CLASSES[size]} ${
         activeRing
           ? 'border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/45 shadow-[0_0_12px_var(--color-accent-soft)]'
           : 'border-[var(--color-border-strong)]'
@@ -212,3 +212,6 @@ export const AvatarDisplay: React.FC<AvatarDisplayProps> = ({
     </div>
   );
 };
+
+export const AvatarDisplay = React.memo(AvatarDisplayComponent);
+AvatarDisplay.displayName = 'AvatarDisplay';

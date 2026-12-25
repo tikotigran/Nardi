@@ -686,6 +686,8 @@ const PersistentCheckerSlot: React.FC<PersistentCheckerSlotProps> = React.memo(
           opacity: positioned ? opacity : 0,
           zIndex,
           transition,
+          backfaceVisibility: 'hidden',
+          WebkitBackfaceVisibility: 'hidden',
           willChange: 'transform, opacity',
           pointerEvents: 'none',
         }}
@@ -722,7 +724,7 @@ const PersistentCheckerSlot: React.FC<PersistentCheckerSlotProps> = React.memo(
 );
 PersistentCheckerSlot.displayName = 'PersistentCheckerSlot';
 
-export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
+const BackgammonBoardComponent: React.FC<BackgammonBoardProps> = ({
   state,
   viewerSide = 'white',
   theme,
@@ -1764,7 +1766,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                     'inset 0 1px 3px rgba(0,0,0,0.58), inset 0 -1px 0 rgba(255,255,255,0.05)',
                 }),
           }}
-          className={`flex-1 min-w-0 px-[3px] rounded-[4px] border flex items-center ${alignClass} transition-all ${
+          className={`flex-1 min-w-0 px-[3px] rounded-[4px] border flex items-center ${alignClass} transition-[border-color,background-color,box-shadow,filter] duration-150 ${
             canBear ? 'cursor-pointer hover:brightness-110' : 'cursor-default'
           }`}
         >
@@ -2113,6 +2115,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                         );
                       }
                     }}
+                    style={{
+                      transform: 'translate3d(0, 0, 0)',
+                      backfaceVisibility: 'hidden',
+                      WebkitBackfaceVisibility: 'hidden',
+                    }}
                     className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover"
                   />
                   <div
@@ -2137,6 +2144,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                         source: describeSkinImageSource(boardTrianglesImageUrl),
                       });
                     }
+                  }}
+                  style={{
+                    transform: 'translate3d(0, 0, 0)',
+                    backfaceVisibility: 'hidden',
+                    WebkitBackfaceVisibility: 'hidden',
                   }}
                   className="pointer-events-none absolute inset-0 z-[1] h-full w-full object-fill"
                 />
@@ -2178,6 +2190,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                           source: describeSkinImageSource(boardLeftImageUrl),
                         });
                       }
+                    }}
+                    style={{
+                      transform: 'translate3d(0, 0, 0)',
+                      backfaceVisibility: 'hidden',
+                      WebkitBackfaceVisibility: 'hidden',
                     }}
                     className={`pointer-events-none absolute inset-0 z-0 h-full w-full ${
                       useBakedPointsArt ? 'object-fill' : 'object-cover'
@@ -2233,6 +2250,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                           source: describeSkinImageSource(boardRightImageUrl),
                         });
                       }
+                    }}
+                    style={{
+                      transform: 'translate3d(0, 0, 0)',
+                      backfaceVisibility: 'hidden',
+                      WebkitBackfaceVisibility: 'hidden',
                     }}
                     className={`pointer-events-none absolute inset-0 z-0 h-full w-full ${
                       useBakedPointsArt ? 'object-fill' : 'object-cover'
@@ -2297,6 +2319,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
       {/* Persistent 30-Checker Layer: all 30 <img> elements stay mounted forever and move via GPU transform */}
       <div
+        style={{
+          transform: 'translate3d(0, 0, 0)',
+          backfaceVisibility: 'hidden',
+          WebkitBackfaceVisibility: 'hidden',
+        }}
         className={`pointer-events-none absolute inset-0 z-[15] overflow-visible${
           reshufflePulseSeq > 0 && rosterView.movingIds.size > 0
             ? ' animate-board-reshuffle'
@@ -2437,6 +2464,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
       {/* Legal Destination Ghost Hint Layer (above resting checkers, below dice) */}
       {effectiveIsHumanTurn && boardSlotRects && moveOptionsForSelected.length > 0 && (
         <div
+          style={{
+            transform: 'translate3d(0, 0, 0)',
+            backfaceVisibility: 'hidden',
+            WebkitBackfaceVisibility: 'hidden',
+          }}
           className="pointer-events-none absolute inset-0 z-[20] overflow-visible"
           data-testid="move-hint-layer"
           aria-hidden="true"
@@ -2638,3 +2670,6 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     </div>
   );
 };
+
+export const BackgammonBoard = React.memo(BackgammonBoardComponent);
+BackgammonBoard.displayName = 'BackgammonBoard';
