@@ -103,6 +103,34 @@ export function createSeededRng(seed: number): () => number {
 }
 
 /**
+ * Pure deterministic uint32 seed derived from (moveSeq, diceSeed, salt).
+ * Guarantees identical roll trajectories and landing spots across re-renders
+ * and between both clients in an online match.
+ */
+export function deriveDiceSeed(
+  moveSeq: number | null | undefined,
+  diceSeed: number | null | undefined,
+  salt = 0
+): number {
+  let h = 0x811c9dc5;
+  const inputs = [
+    (Number.isFinite(moveSeq) ? Math.floor(moveSeq as number) : 0) >>> 0,
+    (Number.isFinite(diceSeed) ? Math.floor(diceSeed as number) : 0) >>> 0,
+    (Number.isFinite(salt) ? Math.floor(salt) : 0) >>> 0,
+  ];
+  for (const val of inputs) {
+    h ^= val;
+    h = Math.imul(h, 0x01000193);
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return (h >>> 0) || 1;
+}
+
+/**
  * Computes responsive 3D die pixel size scaled by admin `diceSizePercent` (60..160, default 100),
  * bounded safely to the half-board dimensions so two rotated cubes always fit without overlap.
  */
@@ -156,7 +184,7 @@ export function generateNonOverlappingLandingSpots(params: {
   const maxXPct = 100 - minXPct;
 
   // Minimum center-to-center distance so rotated 3D cubes never touch or overlap
-  const minDistPx = safeDie * 1.52;
+  const minDistPx = safeDie * 1.55;
 
   // Hard vertical bounds keep the rotated cube strictly inside the half-board frame
   const hardMinYPct = clamp(((halfExtentPx + 6) / safeH) * 100, 14, 44);
@@ -175,6 +203,79 @@ export function generateNonOverlappingLandingSpots(params: {
     }
   }
   const maxYPct = 100 - minYPct;
+
+  // For the standard pair of dice, use two guaranteed separated horizontal slot zones
+  // (flipped & jittered by RNG) so dice never overlap even on tight viewports or doubles.
+  if (count === 2) {
+    const swapSides = rng() > 0.5;
+    const minDistPctX = (minDistPx / safeW) * 100;
+    const spanXPct = maxXPct - minXPct;
+    const maxSlotMargin = Math.max(0, (spanXPct - minDistPctX) / 2);
+
+    let slot0X: number;
+    let slot1X: number;
+    let slot0Y: number;
+    let slot1Y: number;
+
+    if (spanXPct >= minDistPctX) {
+      // Wide enough horizontally: place die 0 in left slot, die 1 in right slot (with guaranteed center gap)
+      const leftMin = minXPct;
+      const leftMax = Math.min(50 - minDistPctX * 0.42, minXPct + maxSlotMargin);
+      const rightMax = maxXPct;
+      const rightMin = Math.max(50 + minDistPctX * 0.42, maxXPct - maxSlotMargin);
+
+      // Jitter inside each non-overlapping slot while keeping the full safe corridor varied
+      const leftX = randRange(rng, leftMin, Math.max(leftMin, Math.min(leftMax, rightMax - minDistPctX)));
+      const guaranteedRightMin = clamp(leftX + minDistPctX, rightMin, rightMax);
+      const rightX = randRange(rng, guaranteedRightMin, Math.max(guaranteedRightMin, rightMax));
+
+      slot0X = swapSides ? rightX : leftX;
+      slot1X = swapSides ? leftX : rightX;
+      slot0Y = randRange(rng, minYPct, maxYPct);
+      slot1Y = randRange(rng, minYPct, maxYPct);
+    } else {
+      // Very narrow half-board: place diagonally across opposite corners inside safe bounds
+      const flipY = rng() > 0.5;
+      const leftX = randRange(rng, minXPct, Math.min(maxXPct, minXPct + Math.max(2, spanXPct * 0.25)));
+      const rightX = randRange(rng, Math.max(minXPct, maxXPct - Math.max(2, spanXPct * 0.25)), maxXPct);
+      const topY = minYPct;
+      const bottomY = maxYPct;
+      slot0X = swapSides ? rightX : leftX;
+      slot1X = swapSides ? leftX : rightX;
+      slot0Y = flipY ? bottomY : topY;
+      slot1Y = flipY ? topY : bottomY;
+    }
+
+    const spots: DiceLandingSpot[] = [
+      {
+        xPct: clamp(slot0X, minXPct, maxXPct),
+        yPct: clamp(slot0Y, minYPct, maxYPct),
+        angleZ: Math.round(randRange(rng, -35, 35) * 10) / 10,
+      },
+      {
+        xPct: clamp(slot1X, minXPct, maxXPct),
+        yPct: clamp(slot1Y, minYPct, maxYPct),
+        angleZ: Math.round(randRange(rng, -35, 35) * 10) / 10,
+      },
+    ];
+
+    // Hard final safety separation guard
+    const p0x = (spots[0].xPct / 100) * safeW;
+    const p0y = (spots[0].yPct / 100) * safeH;
+    const p1x = (spots[1].xPct / 100) * safeW;
+    const p1y = (spots[1].yPct / 100) * safeH;
+    const dist = Math.hypot(p1x - p0x, p1y - p0y);
+    if (dist < minDistPx) {
+      const leftFirst = spots[0].xPct <= spots[1].xPct;
+      const flipY = spots[0].yPct > spots[1].yPct;
+      spots[0].xPct = leftFirst ? minXPct : maxXPct;
+      spots[1].xPct = leftFirst ? maxXPct : minXPct;
+      spots[0].yPct = flipY ? maxYPct : minYPct;
+      spots[1].yPct = flipY ? minYPct : maxYPct;
+    }
+
+    return spots;
+  }
 
   const spots: DiceLandingSpot[] = [];
 
@@ -204,7 +305,6 @@ export function generateNonOverlappingLandingSpots(params: {
     }
 
     if (!chosen) {
-      // Deterministic push-apart fallback guaranteed to stay in bounds without overlap
       const dir = rng() > 0.5 ? 1 : -1;
       const baseAngle = randRange(rng, -0.55, 0.55);
       const sepX = Math.cos(baseAngle) * (minDistPx * 0.58) * (i === 0 ? -dir : dir);
@@ -219,38 +319,6 @@ export function generateNonOverlappingLandingSpots(params: {
     }
 
     spots.push(chosen);
-  }
-
-  // Final pairwise separation safety pass if fallback was triggered on large dice / tight viewports
-  if (spots.length === 2) {
-    const p0x = (spots[0].xPct / 100) * safeW;
-    const p0y = (spots[0].yPct / 100) * safeH;
-    const p1x = (spots[1].xPct / 100) * safeW;
-    const p1y = (spots[1].yPct / 100) * safeH;
-    const dist = Math.hypot(p1x - p0x, p1y - p0y);
-    if (dist < minDistPx) {
-      const ux = dist > 0.01 ? (p1x - p0x) / dist : 1;
-      const uy = dist > 0.01 ? (p1y - p0y) / dist : 0;
-      const need = (minDistPx - dist) * 0.54;
-      spots[0].xPct = clamp(((p0x - ux * need) / safeW) * 100, minXPct, maxXPct);
-      spots[0].yPct = clamp(((p0y - uy * need) / safeH) * 100, minYPct, maxYPct);
-      spots[1].xPct = clamp(((p1x + ux * need) / safeW) * 100, minXPct, maxXPct);
-      spots[1].yPct = clamp(((p1y + uy * need) / safeH) * 100, minYPct, maxYPct);
-
-      // If clamping against horizontal walls kept them too close, separate diagonally inside safe box
-      const afterDist = Math.hypot(
-        ((spots[1].xPct - spots[0].xPct) / 100) * safeW,
-        ((spots[1].yPct - spots[0].yPct) / 100) * safeH
-      );
-      if (afterDist < minDistPx) {
-        const flipY = spots[0].yPct > spots[1].yPct;
-        const leftFirst = spots[0].xPct <= spots[1].xPct;
-        spots[0].xPct = leftFirst ? minXPct : maxXPct;
-        spots[1].xPct = leftFirst ? maxXPct : minXPct;
-        spots[0].yPct = flipY ? maxYPct : minYPct;
-        spots[1].yPct = flipY ? minYPct : maxYPct;
-      }
-    }
   }
 
   return spots;

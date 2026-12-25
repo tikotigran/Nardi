@@ -66,7 +66,11 @@ export function buildDiceRollEventKey(
   const d0 = board.dice ? board.dice[0] : '_';
   const d1 = board.dice ? board.dice[1] : '_';
   const opAttempt = board.openingRoll ? `:op${board.openingRoll.attempt ?? 1}` : '';
-  return `${roomCode}:r${roundNumber}:t${board.turnNumber}:${board.currentPlayer}:${board.turnPhase}:${d0}-${d1}${opAttempt}`;
+  const seedPart =
+    board.diceSeed != null || board.moveSeq != null
+      ? `:ms${board.moveSeq ?? 0}:s${board.diceSeed ?? 0}`
+      : '';
+  return `${roomCode}:r${roundNumber}:t${board.turnNumber}:${board.currentPlayer}:${board.turnPhase}:${d0}-${d1}${opAttempt}${seedPart}`;
 }
 
 export interface OnlineDiceTransitionInput {

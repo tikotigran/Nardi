@@ -630,9 +630,11 @@ export function applyMoveSequence(
   }
 
   const winInfo = evaluateWinCondition(current);
+  const nextMoveSeq = (state.moveSeq ?? 0) + 1;
   if (winInfo) {
     return {
       ...current,
+      moveSeq: nextMoveSeq,
       undoStack: [...state.undoStack, snapshot],
       turnPhase: 'game_over',
       winInfo,
@@ -641,6 +643,7 @@ export function applyMoveSequence(
 
   return {
     ...current,
+    moveSeq: nextMoveSeq,
     undoStack: [...state.undoStack, snapshot],
   };
 }
@@ -657,6 +660,7 @@ export function undoLastMoveStep(state: GameState): GameState {
   const lastSnap = state.undoStack[state.undoStack.length - 1];
   return {
     ...state,
+    moveSeq: (state.moveSeq ?? 0) + 1,
     points: clonePoints(lastSnap.points),
     bar: { ...lastSnap.bar },
     borneOff: { ...lastSnap.borneOff },
@@ -691,6 +695,8 @@ export function startTurnWithDice(
     ...state,
     dice: [d1, d2],
     diceSlots,
+    diceSeed: generateDiceSeed(),
+    moveSeq: (state.moveSeq ?? 0) + 1,
     headMovesThisTurn: 0,
     undoStack: [],
     turnPhase: 'moving',
@@ -743,6 +749,15 @@ export function rollDicePair(): [number, number] {
   return [d1, d2];
 }
 
+export function generateDiceSeed(): number {
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+    const buf: Uint32Array<ArrayBuffer> = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(buf);
+    return (buf[0] >>> 0) || 1;
+  }
+  return Math.max(1, Math.floor(Math.random() * 0xffffffff) >>> 0);
+}
+
 export function resolveOpeningRollPair(
   state: GameState,
   whiteDie: number,
@@ -757,6 +772,8 @@ export function resolveOpeningRollPair(
       turnPhase: 'opening_roll',
       dice: [whiteDie, blackDie],
       diceSlots: [],
+      diceSeed: generateDiceSeed(),
+      moveSeq: (state.moveSeq ?? 0) + 1,
       openingRoll: {
         whiteDie,
         blackDie,
@@ -808,6 +825,8 @@ export function submitOpeningDie(
   if (whiteDie === null || blackDie === null) {
     return {
       ...state,
+      diceSeed: generateDiceSeed(),
+      moveSeq: (state.moveSeq ?? 0) + 1,
       openingRoll: {
         whiteDie,
         blackDie,
@@ -828,6 +847,8 @@ export function resetOpeningTie(state: GameState): GameState {
     ...state,
     dice: null,
     diceSlots: [],
+    diceSeed: null,
+    moveSeq: (state.moveSeq ?? 0) + 1,
     openingRoll: {
       whiteDie: null,
       blackDie: null,
@@ -853,6 +874,8 @@ export function confirmTurn(state: GameState): GameState {
     turnPhase: 'waiting_roll',
     dice: null,
     diceSlots: [],
+    diceSeed: null,
+    moveSeq: (state.moveSeq ?? 0) + 1,
     openingRoll: null,
     isFirstTurnForPlayer: {
       ...state.isFirstTurnForPlayer,

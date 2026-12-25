@@ -201,6 +201,8 @@ export interface FirestoreRoomDoc {
   updatedAt?: unknown;
   updatedAtMs?: number;
   createdAtMs?: number;
+  stateVersion?: number;
+  moveSeq?: number;
 }
 
 export function extractTimestampMs(value: unknown): number | null {
@@ -484,6 +486,14 @@ export function sanitizeBoardStateForFirestore(board: GameState): GameState {
       value: s.value,
       used: s.used,
     })),
+    diceSeed:
+      typeof board.diceSeed === 'number' && Number.isFinite(board.diceSeed)
+        ? Math.max(0, Math.round(board.diceSeed))
+        : null,
+    moveSeq:
+      typeof board.moveSeq === 'number' && Number.isFinite(board.moveSeq)
+        ? Math.max(0, Math.round(board.moveSeq))
+        : 0,
     openingRoll: board.openingRoll
       ? {
           whiteDie: board.openingRoll.whiteDie ?? null,
@@ -585,6 +595,14 @@ export function firestoreDocToRoomState(
     rematchOffer: sanitizeRematchOffer(docData.rematchOffer),
     reactions: sanitizeRoomReactions(docData.reactions),
     adminDiceRoll: docData.adminDiceRoll ?? null,
+    stateVersion:
+      typeof docData.stateVersion === 'number' && Number.isFinite(docData.stateVersion)
+        ? Math.max(0, Math.round(docData.stateVersion))
+        : 0,
+    moveSeq:
+      typeof docData.moveSeq === 'number' && Number.isFinite(docData.moveSeq)
+        ? Math.max(0, Math.round(docData.moveSeq))
+        : Math.max(0, Math.round(docData.boardState?.moveSeq ?? 0)),
   };
 }
 
@@ -898,6 +916,8 @@ export function buildNewOnlineRoomPayload(params: {
     },
     lastHeartbeatAtMs: Date.now(),
     expiresAtMs: Date.now() + WAITING_ROOM_TTL_MS,
+    stateVersion: 0,
+    moveSeq: 0,
   };
 }
 
@@ -1344,8 +1364,14 @@ export interface RoomSnapshotMeta {
 }
 
 export function shouldIgnoreStaleRoomSnapshot(params: {
-  docData: Pick<FirestoreRoomDoc, 'status' | 'hostUid' | 'guestUid'> | null;
-  prevRoom: Pick<RoomState, 'roomCode' | 'status' | 'guestUid' | 'hostUid' | 'opponent'>;
+  docData:
+    | (Pick<FirestoreRoomDoc, 'status' | 'hostUid' | 'guestUid'> &
+        Partial<
+          Pick<FirestoreRoomDoc, 'stateVersion' | 'roundNumber' | 'seriesNumber'>
+        >)
+    | null;
+  prevRoom: Pick<RoomState, 'roomCode' | 'status' | 'guestUid' | 'hostUid' | 'opponent'> &
+    Partial<Pick<RoomState, 'stateVersion' | 'roundNumber' | 'seriesNumber'>>;
   roomCode: string;
   actorId: string;
   meta?: RoomSnapshotMeta;
@@ -1391,6 +1417,49 @@ export function shouldIgnoreStaleRoomSnapshot(params: {
     }
   }
 
+  if (samePrevRoom) {
+    const prevVersion =
+      typeof prevRoom.stateVersion === 'number' && Number.isFinite(prevRoom.stateVersion)
+        ? Math.max(0, Math.round(prevRoom.stateVersion))
+        : 0;
+    const incomingVersion =
+      typeof docData.stateVersion === 'number' && Number.isFinite(docData.stateVersion)
+        ? Math.max(0, Math.round(docData.stateVersion))
+        : 0;
+
+    const prevSeries = prevRoom.seriesNumber ?? 1;
+    const incomingSeries = docData.seriesNumber ?? 1;
+    const prevRound = prevRoom.roundNumber ?? 1;
+    const incomingRound = docData.roundNumber ?? 1;
+
+    const isNewerSeriesOrRound =
+      incomingSeries > prevSeries ||
+      (incomingSeries === prevSeries && incomingRound > prevRound);
+
+    const prevIsTerminal =
+      prevRoom.status === 'match_over' ||
+      prevRoom.status === 'abandoned' ||
+      prevRoom.status === 'cancelled';
+    const incomingIsTerminal =
+      docData.status === 'match_over' ||
+      docData.status === 'abandoned' ||
+      docData.status === 'cancelled';
+    const isPhaseTransitionToTerminal = !prevIsTerminal && incomingIsTerminal;
+
+    const isPhaseTransitionToRoundOver =
+      prevRoom.status === 'playing' && docData.status === 'round_over';
+
+    if (
+      !isNewerSeriesOrRound &&
+      !isPhaseTransitionToTerminal &&
+      !isPhaseTransitionToRoundOver &&
+      prevVersion > 0 &&
+      incomingVersion < prevVersion
+    ) {
+      return true;
+    }
+  }
+
   return false;
 }
 
@@ -1432,6 +1501,15 @@ export interface OnlineMovePushResult {
   applied: boolean;
   reason?: 'not_found' | 'room_inactive';
   serverStatus?: FirestoreRoomDoc['status'] | null;
+  stateVersion?: number;
+  moveSeq?: number;
+}
+
+export interface OnlineRoundResolutionResult {
+  applied: boolean;
+  alreadyFinished?: boolean;
+  serverStatus?: FirestoreRoomDoc['status'] | null;
+  stateVersion?: number;
 }
 
 const WALLET_REQUIRED_KEYS = [
@@ -1836,8 +1914,28 @@ export async function pushOnlineMove(
           serverStatus: existing.status,
         };
       }
-      tx.update(roomRef, payload);
-      return { applied: true, serverStatus: existing.status };
+      const nextStateVersion = Math.max(0, Math.round(existing.stateVersion ?? 0)) + 1;
+      const nextMoveSeq = Math.max(
+        Math.max(0, Math.round(existing.moveSeq ?? 0)) + 1,
+        Math.max(0, Math.round(boardState.moveSeq ?? 0))
+      );
+      const boardPayload = sanitizeBoardStateForFirestore({
+        ...boardState,
+        moveSeq: nextMoveSeq,
+      });
+      const txPayload: Record<string, unknown> = {
+        ...payload,
+        boardState: boardPayload,
+        stateVersion: nextStateVersion,
+        moveSeq: nextMoveSeq,
+      };
+      tx.update(roomRef, txPayload);
+      return {
+        applied: true,
+        serverStatus: existing.status,
+        stateVersion: nextStateVersion,
+        moveSeq: nextMoveSeq,
+      };
     });
   } catch (error) {
     await logRoomPermissionDiagnostics(
@@ -1899,9 +1997,21 @@ export async function submitOnlineOpeningDie(
         ? Math.round(nowMs + turnDurationSec * 1000)
         : existing.turnDeadline ?? null;
 
+      const nextStateVersion = Math.max(0, Math.round(existing.stateVersion ?? 0)) + 1;
+      const nextMoveSeq = Math.max(
+        Math.max(0, Math.round(existing.moveSeq ?? 0)) + 1,
+        Math.max(0, Math.round(nextBoard.moveSeq ?? 0))
+      );
+      const boardWithSeq: GameState = {
+        ...nextBoard,
+        moveSeq: nextMoveSeq,
+      };
+
       const payload: Record<string, unknown> = {
-        boardState: sanitizeBoardStateForFirestore(nextBoard),
+        boardState: sanitizeBoardStateForFirestore(boardWithSeq),
         turnDeadline: nextDeadline === null ? null : Math.round(nextDeadline),
+        stateVersion: nextStateVersion,
+        moveSeq: nextMoveSeq,
         updatedAt: serverTimestamp(),
       };
       if (shouldResetClock) {
@@ -1911,7 +2021,7 @@ export async function submitOnlineOpeningDie(
 
       logRoomWrite('updateDoc', roomPath, payload, localRoomState);
       tx.update(roomRef, payload);
-      return nextBoard;
+      return boardWithSeq;
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, roomPath);
@@ -1944,11 +2054,21 @@ export async function resetOnlineOpeningTie(
       }
 
       const nextBoard = resetOpeningTie(currentBoard);
+      const nextStateVersion = Math.max(0, Math.round(existing.stateVersion ?? 0)) + 1;
+      const nextMoveSeq = Math.max(
+        Math.max(0, Math.round(existing.moveSeq ?? 0)) + 1,
+        Math.max(0, Math.round(nextBoard.moveSeq ?? 0))
+      );
       const payload = {
-        boardState: sanitizeBoardStateForFirestore(nextBoard),
+        boardState: sanitizeBoardStateForFirestore({
+          ...nextBoard,
+          moveSeq: nextMoveSeq,
+        }),
         turnDeadline: null,
         turnStartedAt: null,
         turnStartedAtMs: null,
+        stateVersion: nextStateVersion,
+        moveSeq: nextMoveSeq,
         updatedAt: serverTimestamp(),
       };
       logRoomWrite('updateDoc', roomPath, payload, localRoomState);
@@ -2137,7 +2257,7 @@ function applySettlementWritesInTx(params: {
 export async function pushOnlineRoundResolution(
   roomCode: string,
   room: RoomState
-): Promise<void> {
+): Promise<OnlineRoundResolutionResult> {
   const cleanCode = normalizeRoomCode(roomCode);
   const roomPath = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
@@ -2194,14 +2314,34 @@ export async function pushOnlineRoundResolution(
   let shouldWriteRematchAfterSettle = false;
 
   try {
-    await runTransaction(db, async (tx) => {
+    const txResult = await runTransaction(db, async (tx): Promise<OnlineRoundResolutionResult> => {
       const snap = await tx.get(roomRef);
-      if (!snap.exists()) return;
+      if (!snap.exists()) {
+        return { applied: false, alreadyFinished: true, serverStatus: null };
+      }
       const existing = snap.data() as FirestoreRoomDoc;
       if (existing.status !== 'playing' && existing.status !== 'round_over') {
-        return;
+        return {
+          applied: false,
+          alreadyFinished: true,
+          serverStatus: existing.status,
+          stateVersion: Math.max(0, Math.round(existing.stateVersion ?? 0)),
+        };
       }
-      if (existing.payoutSettled) return;
+      if (existing.payoutSettled) {
+        return {
+          applied: false,
+          alreadyFinished: true,
+          serverStatus: existing.status,
+          stateVersion: Math.max(0, Math.round(existing.stateVersion ?? 0)),
+        };
+      }
+
+      const nextStateVersion = Math.max(0, Math.round(existing.stateVersion ?? 0)) + 1;
+      const nextMoveSeq = Math.max(
+        Math.max(0, Math.round(existing.moveSeq ?? 0)) + 1,
+        Math.max(0, Math.round(room.boardState.moveSeq ?? 0))
+      );
 
       const stake = normalizeStake(existing.stake ?? 0);
       const isPaidMatchOver = room.status === 'match_over' && stake > 0;
@@ -2212,6 +2352,12 @@ export async function pushOnlineRoundResolution(
 
       const roomPayload: Record<string, unknown> = {
         ...basePayload,
+        boardState: sanitizeBoardStateForFirestore({
+          ...room.boardState,
+          moveSeq: nextMoveSeq,
+        }),
+        stateVersion: nextStateVersion,
+        moveSeq: nextMoveSeq,
         ...(includeRematchInTx ? { rematchOffer: requestedRematchOffer } : {}),
       };
       lastPayload = roomPayload;
@@ -2220,7 +2366,12 @@ export async function pushOnlineRoundResolution(
 
       if (!isPaidMatchOver) {
         tx.update(roomRef, roomPayload);
-        return;
+        return {
+          applied: true,
+          alreadyFinished: false,
+          serverStatus: room.status === 'lobby' ? 'playing' : room.status,
+          stateVersion: nextStateVersion,
+        };
       }
 
       if (!existing.guestUid) {
@@ -2307,6 +2458,13 @@ export async function pushOnlineRoundResolution(
         myWalletBalanceAfterLoss:
           myWallet && myUid === loserUid ? Math.round(myWallet.balance) : null,
       });
+
+      return {
+        applied: true,
+        alreadyFinished: false,
+        serverStatus: 'match_over',
+        stateVersion: nextStateVersion,
+      };
     });
 
     if (shouldWriteRematchAfterSettle && requestedRematchOffer) {
@@ -2317,6 +2475,8 @@ export async function pushOnlineRoundResolution(
         console.warn('[pushOnlineRoundResolution] follow-up rematchOffer skipped:', rematchErr);
       });
     }
+
+    return txResult;
   } catch (error) {
     if (validationError && error === validationError) {
       throw validationError;
@@ -2371,8 +2531,17 @@ export async function claimOnlineTimeoutVictory(
         return existing;
       }
 
+      const nextStateVersion = Math.max(0, Math.round(existing.stateVersion ?? 0)) + 1;
+      const nextMoveSeq = Math.max(
+        Math.max(0, Math.round(existing.moveSeq ?? 0)) + 1,
+        Math.max(0, Math.round(nextRoom.boardState.moveSeq ?? 0))
+      );
+
       const payload: Record<string, unknown> = {
-        boardState: sanitizeBoardStateForFirestore(nextRoom.boardState),
+        boardState: sanitizeBoardStateForFirestore({
+          ...nextRoom.boardState,
+          moveSeq: nextMoveSeq,
+        }),
         turnDeadline: null,
         turnStartedAt: null,
         turnStartedAtMs: null,
@@ -2389,6 +2558,8 @@ export async function claimOnlineTimeoutVictory(
           : null,
         nextRoundStarter: nextRoom.nextRoundStarter ?? null,
         winReason: 'timeout' as const,
+        stateVersion: nextStateVersion,
+        moveSeq: nextMoveSeq,
         updatedAt: serverTimestamp(),
       };
       lastPayloadKeys = Object.keys(payload);
@@ -2543,7 +2714,20 @@ export async function pushOnlineNextRoundOrRematch(
       ) {
         return;
       }
-      tx.update(roomRef, payload);
+      const nextStateVersion = Math.max(0, Math.round(existing.stateVersion ?? 0)) + 1;
+      const nextMoveSeq = Math.max(
+        Math.max(0, Math.round(existing.moveSeq ?? 0)) + 1,
+        Math.max(0, Math.round(room.boardState.moveSeq ?? 0))
+      );
+      tx.update(roomRef, {
+        ...payload,
+        boardState: sanitizeBoardStateForFirestore({
+          ...room.boardState,
+          moveSeq: nextMoveSeq,
+        }),
+        stateVersion: nextStateVersion,
+        moveSeq: nextMoveSeq,
+      });
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, roomPath, payload);

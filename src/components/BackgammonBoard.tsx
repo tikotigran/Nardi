@@ -2628,6 +2628,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
               diceImageUrl={diceImageUrl}
               diceFaceImages={stableWhiteDiceFaces}
               diceSizePercent={resolvedTheme.diceSizePercent}
+              diceSeed={state.diceSeed ?? null}
+              moveSeq={state.moveSeq ?? 0}
               diceAnimationType={resolvedTheme.diceAnimationType}
               diceAnimationDurationMs={resolvedTheme.diceAnimationDurationMs}
             />

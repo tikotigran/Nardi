@@ -5,6 +5,7 @@ import {
   buildDiceThrowTrajectories,
   computeScaledDieSizePx,
   createSeededRng,
+  deriveDiceSeed,
   sampleDiceTrajectory,
 } from '../game/dicePhysics';
 import { DiceFaceKey, DiceFacesMap, describeSkinImageSource } from '../game/skinShop';
@@ -1015,6 +1016,8 @@ export interface PersistentBoardDiceProps {
   diceSizePercent: number;
   diceAnimationType: DiceAnimationType;
   diceAnimationDurationMs: number;
+  diceSeed?: number | null;
+  moveSeq?: number;
 }
 
 const PersistentBoardDiceComponent: React.FC<PersistentBoardDiceProps> = ({
@@ -1041,6 +1044,8 @@ const PersistentBoardDiceComponent: React.FC<PersistentBoardDiceProps> = ({
   diceSizePercent,
   diceAnimationType,
   diceAnimationDurationMs,
+  diceSeed,
+  moveSeq,
 }) => {
   const carrierRefs = useRef<Array<HTMLDivElement | null>>([null, null]);
   const cubeRefs = useRef<Array<HTMLDivElement | null>>([null, null]);
@@ -1082,6 +1087,18 @@ const PersistentBoardDiceComponent: React.FC<PersistentBoardDiceProps> = ({
     { key: '', seed: 11 },
     { key: '', seed: 29 },
   ]);
+  const playedRollKeysRef = useRef<Array<string>>([]);
+  const hasPlayedRollKey = (key: string) =>
+    key.length > 0 && playedRollKeysRef.current.includes(key);
+  const markPlayedRollKey = (key: string) => {
+    if (!key) return;
+    const list = playedRollKeysRef.current;
+    if (list.includes(key)) return;
+    list.push(key);
+    if (list.length > 48) {
+      list.splice(0, list.length - 48);
+    }
+  };
 
   const die0Rect =
     mode === 'opening' ? leftRect : throwFromSide === 'left' ? leftRect : rightRect;
@@ -1114,10 +1131,17 @@ const PersistentBoardDiceComponent: React.FC<PersistentBoardDiceProps> = ({
   const safeV0 = Math.max(1, Math.min(6, Math.round(die0Value) || 1));
   const safeV1 = Math.max(1, Math.min(6, Math.round(die1Value) || 1));
 
+  const hasServerSeed =
+    typeof diceSeed === 'number' && Number.isFinite(diceSeed) && diceSeed > 0;
+
+  // Turn roll key stays stable across checker moves/undos (moveSeq changes on moves, diceSeed only on new rolls)
   const turnRollKey =
     mode === 'turn'
-      ? `turn-${throwFromSide}-${die0RollNonce}-${safeV0}-${safeV1}`
+      ? hasServerSeed
+        ? `turn-s${Math.round(diceSeed!)}-${safeV0}-${safeV1}`
+        : `turn-${throwFromSide}-${die0RollNonce}-${safeV0}-${safeV1}`
       : '';
+  // Opening dice stay independent so die 0 never jumps or replays when die 1 arrives
   const die0Key =
     mode === 'opening'
       ? `open0-${die0RollNonce}-${safeV0}`
@@ -1134,13 +1158,19 @@ const PersistentBoardDiceComponent: React.FC<PersistentBoardDiceProps> = ({
   if (seedRef.current[0].key !== die0Key) {
     seedRef.current[0] = {
       key: die0Key,
-      seed: Math.floor(Math.random() * 0x7fffffff) || 1,
+      seed:
+        mode === 'turn' && hasServerSeed
+          ? deriveDiceSeed(0, diceSeed, safeV0 * 7 + safeV1)
+          : deriveDiceSeed(die0RollNonce, hasServerSeed ? diceSeed : moveSeq ?? 0, safeV0 * 13 + 1),
     };
   }
   if (seedRef.current[1].key !== die1Key) {
     seedRef.current[1] = {
       key: die1Key,
-      seed: Math.floor(Math.random() * 0x7fffffff) || 1,
+      seed:
+        mode === 'turn' && hasServerSeed
+          ? deriveDiceSeed(0, diceSeed, safeV0 * 7 + safeV1 + 97)
+          : deriveDiceSeed(die1RollNonce, hasServerSeed ? diceSeed : moveSeq ?? 0, safeV1 * 17 + 2),
     };
   }
   const seed0 = seedRef.current[0].seed;
@@ -1247,8 +1277,10 @@ const PersistentBoardDiceComponent: React.FC<PersistentBoardDiceProps> = ({
         continue;
       }
 
+      const playedId = `${s.idx}:${s.key}`;
       const anim = animStateRef.current[s.idx];
-      if (anim.rollKey === s.key && anim.finished) {
+      if ((anim.rollKey === s.key && anim.finished) || hasPlayedRollKey(playedId)) {
+        animStateRef.current[s.idx] = { rollKey: s.key, startTime: 0, finished: true };
         applyProgress(1);
         continue;
       }
@@ -1264,6 +1296,7 @@ const PersistentBoardDiceComponent: React.FC<PersistentBoardDiceProps> = ({
       applyProgress(initialProgress);
       if (initialProgress >= 1) {
         animStateRef.current[s.idx] = { rollKey: s.key, startTime, finished: true };
+        markPlayedRollKey(playedId);
         continue;
       }
 
@@ -1274,6 +1307,7 @@ const PersistentBoardDiceComponent: React.FC<PersistentBoardDiceProps> = ({
           rafRef.current[s.idx] = window.requestAnimationFrame(step);
         } else {
           animStateRef.current[s.idx] = { rollKey: s.key, startTime, finished: true };
+          markPlayedRollKey(playedId);
           rafRef.current[s.idx] = null;
         }
       };

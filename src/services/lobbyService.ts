@@ -23,6 +23,7 @@ import {
   HOST_ONLINE_TIMEOUT_MS,
   LocalRoomStateSnapshot,
   OnlineMovePushResult,
+  OnlineRoundResolutionResult,
   REMATCH_OFFER_TIMEOUT_MS,
   ReconnectCleanupCandidate,
   RoomSnapshotMeta,
@@ -772,20 +773,33 @@ export async function pushTableMove(
   if (existing.status !== 'playing') {
     return { applied: false, reason: 'room_inactive', serverStatus: existing.status };
   }
+  const nextStateVersion = Math.max(0, Math.round(existing.stateVersion ?? 0)) + 1;
+  const nextMoveSeq = Math.max(
+    Math.max(0, Math.round(existing.moveSeq ?? 0)) + 1,
+    Math.max(0, Math.round(boardState.moveSeq ?? 0))
+  );
+  const boardWithSeq: GameState = { ...boardState, moveSeq: nextMoveSeq };
   writeLocalTableMap({
     ...current,
     [tableId]: {
       ...existing,
-      boardState,
+      boardState: boardWithSeq,
       turnDeadline,
       turnStartedAtMs: clockMeta?.resetTurnClock
         ? clockMeta.turnStartedAtMs ?? Date.now()
         : existing.turnStartedAtMs ?? null,
       reserveBankMs: clockMeta?.reserveBankMs ?? existing.reserveBankMs,
+      stateVersion: nextStateVersion,
+      moveSeq: nextMoveSeq,
       updatedAtMs: Date.now(),
     },
   });
-  return { applied: true, serverStatus: existing.status };
+  return {
+    applied: true,
+    serverStatus: existing.status,
+    stateVersion: nextStateVersion,
+    moveSeq: nextMoveSeq,
+  };
 }
 
 export async function submitTableOpeningDie(
@@ -825,17 +839,25 @@ export async function submitTableOpeningDie(
     ? Math.round(nowMs + existing.turnDurationSec * 1000)
     : existing.turnDeadline;
 
+  const nextStateVersion = Math.max(0, Math.round(existing.stateVersion ?? 0)) + 1;
+  const nextMoveSeq = Math.max(
+    Math.max(0, Math.round(existing.moveSeq ?? 0)) + 1,
+    Math.max(0, Math.round(nextBoard.moveSeq ?? 0))
+  );
+  const boardWithSeq: GameState = { ...nextBoard, moveSeq: nextMoveSeq };
   writeLocalTableMap({
     ...current,
     [tableId]: {
       ...existing,
-      boardState: nextBoard,
+      boardState: boardWithSeq,
       turnDeadline: nextDeadline,
       turnStartedAtMs: shouldResetClock ? nowMs : existing.turnStartedAtMs ?? null,
+      stateVersion: nextStateVersion,
+      moveSeq: nextMoveSeq,
       updatedAtMs: nowMs,
     },
   });
-  return nextBoard;
+  return boardWithSeq;
 }
 
 export async function resetTableOpeningTie(
@@ -858,13 +880,21 @@ export async function resetTableOpeningTie(
   ) {
     return;
   }
+  const nextBoard = resetOpeningTie(curBoard);
+  const nextStateVersion = Math.max(0, Math.round(existing.stateVersion ?? 0)) + 1;
+  const nextMoveSeq = Math.max(
+    Math.max(0, Math.round(existing.moveSeq ?? 0)) + 1,
+    Math.max(0, Math.round(nextBoard.moveSeq ?? 0))
+  );
   writeLocalTableMap({
     ...current,
     [tableId]: {
       ...existing,
-      boardState: resetOpeningTie(curBoard),
+      boardState: { ...nextBoard, moveSeq: nextMoveSeq },
       turnDeadline: null,
       turnStartedAtMs: null,
+      stateVersion: nextStateVersion,
+      moveSeq: nextMoveSeq,
       updatedAtMs: Date.now(),
     },
   });
@@ -874,18 +904,25 @@ export async function pushTableRoundResolution(
   transport: LobbyTransportKind,
   tableId: string,
   room: RoomState
-): Promise<void> {
+): Promise<OnlineRoundResolutionResult> {
   if (transport === 'firebase') {
     return pushOnlineRoundResolution(tableId, room);
   }
   const current = readLocalTableMap();
   const existing = current[tableId];
+  if (!existing) {
+    return { applied: false, alreadyFinished: true, serverStatus: null };
+  }
   if (
-    !existing ||
     (existing.status !== 'playing' && existing.status !== 'round_over') ||
     existing.payoutSettled
   ) {
-    return;
+    return {
+      applied: false,
+      alreadyFinished: true,
+      serverStatus: existing.status,
+      stateVersion: Math.max(0, Math.round(existing.stateVersion ?? 0)),
+    };
   }
   const nextStatus =
     room.status === 'round_over' || room.status === 'match_over'
@@ -947,11 +984,16 @@ export async function pushTableRoundResolution(
     });
   }
 
+  const nextStateVersion = Math.max(0, Math.round(existing.stateVersion ?? 0)) + 1;
+  const nextMoveSeq = Math.max(
+    Math.max(0, Math.round(existing.moveSeq ?? 0)) + 1,
+    Math.max(0, Math.round(room.boardState.moveSeq ?? 0))
+  );
   writeLocalTableMap({
     ...current,
     [tableId]: {
       ...existing,
-      boardState: room.boardState,
+      boardState: { ...room.boardState, moveSeq: nextMoveSeq },
       turnDeadline: room.turnDeadline,
       turnStartedAtMs: null,
       reserveBankMs: room.reserveBankMs ?? existing.reserveBankMs,
@@ -972,9 +1014,17 @@ export async function pushTableRoundResolution(
       winAmount,
       payoutSettled,
       payoutWinnerUid,
+      stateVersion: nextStateVersion,
+      moveSeq: nextMoveSeq,
       updatedAtMs: Date.now(),
     },
   });
+  return {
+    applied: true,
+    alreadyFinished: false,
+    serverStatus: nextStatus,
+    stateVersion: nextStateVersion,
+  };
 }
 
 export async function claimTimeoutVictory(
@@ -1056,9 +1106,14 @@ export async function claimTimeoutVictory(
     winAmount = settlement.winAmount;
   }
 
+  const nextStateVersion = Math.max(0, Math.round(existing.stateVersion ?? 0)) + 1;
+  const nextMoveSeq = Math.max(
+    Math.max(0, Math.round(existing.moveSeq ?? 0)) + 1,
+    Math.max(0, Math.round(nextRoom.boardState.moveSeq ?? 0))
+  );
   const updated: OnlineTableDoc & { updatedAtMs?: number } = {
     ...existing,
-    boardState: nextRoom.boardState,
+    boardState: { ...nextRoom.boardState, moveSeq: nextMoveSeq },
     turnDeadline: null,
     turnStartedAtMs: null,
     status: 'match_over',
@@ -1075,6 +1130,8 @@ export async function claimTimeoutVictory(
     winAmount,
     payoutSettled,
     payoutWinnerUid,
+    stateVersion: nextStateVersion,
+    moveSeq: nextMoveSeq,
     updatedAtMs: Date.now(),
   };
 
@@ -1106,6 +1163,11 @@ export async function pushTableNextRoundOrRematch(
     return;
   }
   const nowMs = Date.now();
+  const nextStateVersion = Math.max(0, Math.round(existing.stateVersion ?? 0)) + 1;
+  const nextMoveSeq = Math.max(
+    Math.max(0, Math.round(existing.moveSeq ?? 0)) + 1,
+    Math.max(0, Math.round(room.boardState.moveSeq ?? 0))
+  );
   writeLocalTableMap({
     ...current,
     [tableId]: {
@@ -1117,9 +1179,11 @@ export async function pushTableNextRoundOrRematch(
       marsCount: room.marsCount ?? { white: 0, black: 0 },
       lastRoundResult: null,
       nextRoundStarter: room.nextRoundStarter ?? null,
-      boardState: room.boardState,
+      boardState: { ...room.boardState, moveSeq: nextMoveSeq },
       turnDeadline: room.turnDeadline,
       turnStartedAtMs: room.turnStartedAtMs ?? nowMs,
+      stateVersion: nextStateVersion,
+      moveSeq: nextMoveSeq,
       updatedAtMs: nowMs,
     },
   });

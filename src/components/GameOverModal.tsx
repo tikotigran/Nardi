@@ -25,6 +25,9 @@ export interface MatchRatingFeedback {
 interface GameOverModalProps {
   room: RoomState;
   ratingFeedback?: MatchRatingFeedback | null;
+  syncError?: string | null;
+  syncBusy?: boolean;
+  onRetrySync?: () => void;
   rematchSecondsLeft?: number | null;
   rematchBusy?: boolean;
   onRematchYes?: () => void;
@@ -37,6 +40,9 @@ interface GameOverModalProps {
 export const GameOverModal: React.FC<GameOverModalProps> = ({
   room,
   ratingFeedback = null,
+  syncError = null,
+  syncBusy = false,
+  onRetrySync,
   rematchSecondsLeft = null,
   rematchBusy = false,
   onRematchYes,
@@ -374,6 +380,28 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                   </span>
                 )}
               </div>
+            )}
+          </div>
+        )}
+
+        {syncError && (
+          <div
+            role="alert"
+            data-testid="gameover-sync-error"
+            className="mt-4 rounded-xl border border-[#6b342e]/85 bg-[#2a1513] px-3.5 py-2.5 text-left text-xs text-[#fca5a5] flex flex-wrap items-center justify-between gap-2"
+          >
+            <span className="flex-1 min-w-[160px]">{syncError}</span>
+            {onRetrySync && (
+              <button
+                type="button"
+                data-testid="gameover-retry-sync-btn"
+                disabled={syncBusy}
+                onClick={onRetrySync}
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#d4af37]/50 bg-[#1a332a] hover:bg-[#234539] disabled:opacity-60 text-[#f5e7b5] font-semibold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{syncBusy ? 'Повтор…' : 'Повторить'}</span>
+              </button>
             )}
           </div>
         )}

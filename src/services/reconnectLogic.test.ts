@@ -18,6 +18,7 @@ import {
   pickMostRecentActiveRoom,
   sanitizeDisconnectedAt,
   sanitizeRematchOffer,
+  shouldIgnoreStaleRoomSnapshot,
 } from './onlineRoomService';
 
 function makeActiveOnlineRoom(
@@ -469,5 +470,110 @@ test('canClientAbandonRoom mirrors firestore.rules and skips non-expired active 
   assert.equal(canClientAbandonRoom({ status: 'match_over', stake: 100 }, now), false);
 });
 
+test('shouldIgnoreStaleRoomSnapshot enforces monotonic stateVersion while allowing round and terminal transitions', () => {
+  const prevRoom = {
+    roomCode: 'NRD-VER1',
+    status: 'playing' as const,
+    guestUid: 'guest_1',
+    hostUid: 'host_1',
+    opponent: 'online' as const,
+    stateVersion: 5,
+    roundNumber: 1,
+    seriesNumber: 1,
+  };
 
+  // Older stateVersion on same round while playing -> ignored
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: {
+        status: 'playing',
+        hostUid: 'host_1',
+        guestUid: 'guest_1',
+        stateVersion: 4,
+        roundNumber: 1,
+        seriesNumber: 1,
+      },
+      prevRoom,
+      roomCode: 'NRD-VER1',
+      actorId: 'host_1',
+      meta: { fromCache: false },
+    }),
+    true
+  );
 
+  // Equal stateVersion -> accepted
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: {
+        status: 'playing',
+        hostUid: 'host_1',
+        guestUid: 'guest_1',
+        stateVersion: 5,
+        roundNumber: 1,
+        seriesNumber: 1,
+      },
+      prevRoom,
+      roomCode: 'NRD-VER1',
+      actorId: 'host_1',
+      meta: { fromCache: false },
+    }),
+    false
+  );
+
+  // Higher stateVersion -> accepted
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: {
+        status: 'playing',
+        hostUid: 'host_1',
+        guestUid: 'guest_1',
+        stateVersion: 6,
+        roundNumber: 1,
+        seriesNumber: 1,
+      },
+      prevRoom,
+      roomCode: 'NRD-VER1',
+      actorId: 'host_1',
+      meta: { fromCache: false },
+    }),
+    false
+  );
+
+  // Terminal transition (match_over) allowed even if version is lower
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: {
+        status: 'match_over',
+        hostUid: 'host_1',
+        guestUid: 'guest_1',
+        stateVersion: 4,
+        roundNumber: 1,
+        seriesNumber: 1,
+      },
+      prevRoom,
+      roomCode: 'NRD-VER1',
+      actorId: 'host_1',
+      meta: { fromCache: false },
+    }),
+    false
+  );
+
+  // Next round transition allowed even if version is lower
+  assert.equal(
+    shouldIgnoreStaleRoomSnapshot({
+      docData: {
+        status: 'playing',
+        hostUid: 'host_1',
+        guestUid: 'guest_1',
+        stateVersion: 1,
+        roundNumber: 2,
+        seriesNumber: 1,
+      },
+      prevRoom,
+      roomCode: 'NRD-VER1',
+      actorId: 'host_1',
+      meta: { fromCache: false },
+    }),
+    false
+  );
+});

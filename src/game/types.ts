@@ -171,6 +171,8 @@ export interface GameState {
   turnPhase: TurnPhase;
   dice: [number, number] | null;
   diceSlots: DieSlot[];
+  diceSeed?: number | null;
+  moveSeq?: number;
   openingRoll?: OpeningRollState | null;
   isFirstTurnForPlayer: Record<Player, boolean>;
   headMovesThisTurn: number;
@@ -600,6 +602,8 @@ export interface RoomState {
     Record<Player, { emoji: string; sentAtMs: number; expiresAtMs: number } | null>
   >;
   adminDiceRoll?: AdminDiceRollMeta | null;
+  stateVersion?: number;
+  moveSeq?: number;
 }
 
 export type RematchVote = 'yes' | 'no' | null;

@@ -543,6 +543,14 @@ export default function App() {
   const [playerProfileModalOpen, setPlayerProfileModalOpen] = useState(false);
   const [opponentProfileModalOpen, setOpponentProfileModalOpen] = useState(false);
   const [surrenderChoiceOpen, setSurrenderChoiceOpen] = useState(false);
+  const [isSubmittingForfeit, setIsSubmittingForfeit] = useState(false);
+  const [surrenderSyncError, setSurrenderSyncError] = useState<string | null>(null);
+  const [pendingMove, setPendingMove] = useState<{
+    roomCode: string;
+    expectedStateVersion: number;
+    boardState: GameState;
+  } | null>(null);
+  const [, setIsCommittingMove] = useState(false);
   const [roundResetNonce, setRoundResetNonce] = useState(0);
   const [roundNotice, setRoundNotice] = useState<string | null>(null);
   const [economyNowMs, setEconomyNowMs] = useState(() => Date.now());
@@ -572,13 +580,25 @@ export default function App() {
   const recordedMatchIdRef = useRef<string | null>(null);
   const timeoutClaimedKeyRef = useRef<string | null>(null);
   const roomRef = useRef<RoomState>(room);
+  const pendingMoveRef = useRef<{
+    roomCode: string;
+    expectedStateVersion: number;
+    boardState: GameState;
+  } | null>(null);
+  const isCommittingMoveRef = useRef(false);
+  const isSubmittingForfeitRef = useRef(false);
+  const pendingSurrenderRoomRef = useRef<RoomState | null>(null);
   const profileRef = useRef<PlayerProfile>(profile);
   const screenRef = useRef(screen);
   const mutedRef = useRef(muted);
   const transportRef = useRef<LobbyTransportKind>(lobbyTransport);
   const onlineUnsubRef = useRef<(() => void) | null>(null);
   const activeOnlineCodeRef = useRef<string | null>(null);
+  const activeOnlineKeyRef = useRef<string | null>(null);
   const joiningOrJoinedRoomCodeRef = useRef<string | null>(null);
+  const resetDiceRollVisualsRef = useRef<() => void>(() => {});
+  const startNormalDiceAnimationRef = useRef<(playSound: boolean) => void>(() => {});
+  const startOpeningDiceAnimationRef = useRef<(sides: Player[], playSound: boolean) => void>(() => {});
   const didAutoJoinUrlRef = useRef(false);
   const isSigningInRef = useRef(false);
   const manualTelegramSignOutRef = useRef(false);
@@ -587,12 +607,18 @@ export default function App() {
   const closedStaleTablesRef = useRef<Set<string>>(new Set());
 
   roomRef.current = room;
+  pendingMoveRef.current = pendingMove;
   profileRef.current = profile;
   screenRef.current = screen;
   mutedRef.current = muted;
   transportRef.current = lobbyTransport;
 
-  const gameState = room.boardState;
+  const gameState =
+    pendingMove &&
+    room.opponent === 'online' &&
+    pendingMove.roomCode === (room.roomCode ?? '')
+      ? pendingMove.boardState
+      : room.boardState;
 
   const clearDiceTimers = useCallback(() => {
     if (normalDiceTimerRef.current !== null) {
@@ -679,6 +705,10 @@ export default function App() {
     []
   );
 
+  resetDiceRollVisualsRef.current = resetDiceRollVisuals;
+  startNormalDiceAnimationRef.current = startNormalDiceAnimation;
+  startOpeningDiceAnimationRef.current = startOpeningDiceAnimation;
+
   const clearScheduledTimers = useCallback(() => {
     timersRef.current.forEach((id) => window.clearTimeout(id));
     timersRef.current = [];
@@ -695,7 +725,12 @@ export default function App() {
     onlineUnsubRef.current?.();
     onlineUnsubRef.current = null;
     activeOnlineCodeRef.current = null;
+    activeOnlineKeyRef.current = null;
     joiningOrJoinedRoomCodeRef.current = null;
+    pendingMoveRef.current = null;
+    setPendingMove(null);
+    isCommittingMoveRef.current = false;
+    setIsCommittingMove(false);
   }, []);
 
   const inMiniApp = useMemo(() => isTelegramMiniApp(), []);
@@ -1874,8 +1909,22 @@ export default function App() {
       options?: { protectJoined?: boolean }
     ) => {
       const normalizedCode = normalizeRoomCode(code);
+      const subscriptionKey = `${normalizedCode}|${actorId}|${transport}`;
+
+      // Keep existing onSnapshot alive across UI/timer/reaction updates
+      if (
+        onlineUnsubRef.current &&
+        activeOnlineKeyRef.current === subscriptionKey
+      ) {
+        if (options?.protectJoined) {
+          joiningOrJoinedRoomCodeRef.current = normalizedCode;
+        }
+        return;
+      }
+
       detachOnlineRoom();
       activeOnlineCodeRef.current = code;
+      activeOnlineKeyRef.current = subscriptionKey;
       if (options?.protectJoined) {
         joiningOrJoinedRoomCodeRef.current = normalizedCode;
       }
@@ -1890,16 +1939,28 @@ export default function App() {
           const isProtectedJoin =
             joiningOrJoinedRoomCodeRef.current === normalizedCode;
 
-          if (
-            shouldIgnoreStaleRoomSnapshot({
-              docData,
-              prevRoom,
-              roomCode: code,
-              actorId,
-              meta,
-              protectJoinedRoom: isProtectedJoin,
-            })
-          ) {
+          const ignored = shouldIgnoreStaleRoomSnapshot({
+            docData,
+            prevRoom,
+            roomCode: code,
+            actorId,
+            meta,
+            protectJoinedRoom: isProtectedJoin,
+          });
+
+          console.debug('[roomSnapshot]', {
+            roomId: docData?.roomId ?? null,
+            roomCode: normalizedCode,
+            stateVersion: docData?.stateVersion ?? 0,
+            moveSeq: docData?.moveSeq ?? 0,
+            turnPlayerId: docData?.boardState?.currentPlayer ?? null,
+            status: docData?.status ?? 'missing',
+            fromCache: meta?.fromCache === true,
+            hasPendingWrites: meta?.hasPendingWrites === true,
+            ignored,
+          });
+
+          if (ignored) {
             return;
           }
 
@@ -1954,8 +2015,12 @@ export default function App() {
               recordedMatchIdRef.current = null;
               timeoutClaimedKeyRef.current = null;
               setMatchRatingFeedback(null);
-              resetDiceRollVisuals();
+              setSurrenderSyncError(null);
+              pendingSurrenderRoomRef.current = null;
+              resetDiceRollVisualsRef.current();
             }
+            pendingMoveRef.current = null;
+            setPendingMove(null);
             roomRef.current = nextRoom;
             setRoom(nextRoom);
             if (screenRef.current !== 'playing') {
@@ -1964,6 +2029,29 @@ export default function App() {
             }
             return;
           }
+
+          const pending = pendingMoveRef.current;
+          const matchesPendingRoom = Boolean(
+            pending && pending.roomCode === (nextRoom.roomCode ?? '')
+          );
+          const incomingVersion = nextRoom.stateVersion ?? 0;
+          const prevVersion = prevRoom.stateVersion ?? 0;
+
+          const shouldClearPending = Boolean(
+            matchesPendingRoom &&
+              pending &&
+              (incomingVersion >= pending.expectedStateVersion ||
+                nextRoom.status !== 'playing' ||
+                nextRoom.roundNumber !== prevRoom.roundNumber ||
+                nextRoom.boardState.currentPlayer !==
+                  pending.boardState.currentPlayer ||
+                (meta?.fromCache !== true && incomingVersion > prevVersion))
+          );
+
+          const effectivePrevBoard =
+            matchesPendingRoom && pending
+              ? pending.boardState
+              : prevRoom.boardState;
 
           const adminRollChanged = Boolean(
             nextRoom.adminDiceRoll &&
@@ -1983,6 +2071,8 @@ export default function App() {
               recordedMatchIdRef.current = null;
               timeoutClaimedKeyRef.current = null;
               setMatchRatingFeedback(null);
+              setSurrenderSyncError(null);
+              pendingSurrenderRoomRef.current = null;
             }
             if (
               (nextRoom.status === 'round_over' ||
@@ -1994,7 +2084,7 @@ export default function App() {
               const decision = classifyOnlineDiceTransition({
                 roomCode: nextRoom.roomCode ?? code,
                 roundNumber: nextRoom.roundNumber,
-                prevBoard: prevRoom.boardState,
+                prevBoard: effectivePrevBoard,
                 nextBoard: nextRoom.boardState,
                 adminRollChanged,
                 adminRollId: nextRoom.adminDiceRoll?.rollId ?? null,
@@ -2007,7 +2097,7 @@ export default function App() {
 
               if (decision.kind === 'opening_die') {
                 triggeredAnimationInThisSnapshot = true;
-                startOpeningDiceAnimation(
+                startOpeningDiceAnimationRef.current(
                   decision.animateOpeningSides,
                   decision.playDiceSound
                 );
@@ -2016,7 +2106,7 @@ export default function App() {
                 if (decision.kind === 'admin_roll') {
                   setSelectedSource(null);
                 }
-                startNormalDiceAnimation(decision.playDiceSound);
+                startNormalDiceAnimationRef.current(decision.playDiceSound);
               } else if (decision.playNoMovesSound) {
                 playNoMovesSound(mutedRef.current);
               }
@@ -2024,7 +2114,7 @@ export default function App() {
           }
 
           const isOpeningRollResult =
-            prevRoom.boardState.turnPhase === 'opening_roll' &&
+            effectivePrevBoard.turnPhase === 'opening_roll' &&
             (nextRoom.boardState.turnPhase === 'moving' ||
               Boolean(nextRoom.boardState.openingRoll?.isTie));
 
@@ -2032,24 +2122,29 @@ export default function App() {
             prevRoom.roundNumber !== nextRoom.roundNumber ||
             prevRoom.status !== nextRoom.status ||
             nextRoom.status !== 'playing' ||
-            prevRoom.boardState.openingRoll?.attempt !==
+            effectivePrevBoard.openingRoll?.attempt !==
               nextRoom.boardState.openingRoll?.attempt ||
-            (prevRoom.boardState.currentPlayer !==
+            (effectivePrevBoard.currentPlayer !==
               nextRoom.boardState.currentPlayer &&
               !isOpeningRollResult);
 
           if (
             shouldResetRollVisual ||
-            prevRoom.boardState.currentPlayer !==
+            effectivePrevBoard.currentPlayer !==
               nextRoom.boardState.currentPlayer ||
-            prevRoom.boardState.openingRoll?.isTie !==
+            effectivePrevBoard.openingRoll?.isTie !==
               nextRoom.boardState.openingRoll?.isTie
           ) {
             setSelectedSource(null);
           }
 
           if (shouldResetRollVisual && !triggeredAnimationInThisSnapshot) {
-            resetDiceRollVisuals();
+            resetDiceRollVisualsRef.current();
+          }
+
+          if (shouldClearPending) {
+            pendingMoveRef.current = null;
+            setPendingMove(null);
           }
 
           roomRef.current = nextRoom;
@@ -2074,12 +2169,7 @@ export default function App() {
         }
       );
     },
-    [
-      detachOnlineRoom,
-      resetDiceRollVisuals,
-      startNormalDiceAnimation,
-      startOpeningDiceAnimation,
-    ]
+    [detachOnlineRoom]
   );
 
   // Live 1s countdown clock for active turn timer
@@ -2804,62 +2894,133 @@ export default function App() {
     (updater: (prev: GameState) => GameState) => {
       const currentRoom = roomRef.current;
       if (currentRoom.status !== 'playing') return;
-      const ts = Date.now();
-      const nextBoard = updater(currentRoom.boardState);
-      const nextRoom = updateBoardInRoom(currentRoom, nextBoard, ts);
-      roomRef.current = nextRoom;
-      setRoom(nextRoom);
 
-      if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
-        if (
-          nextRoom.status === 'round_over' ||
-          nextRoom.status === 'match_over'
-        ) {
-          void pushTableRoundResolution(
-            transportRef.current,
-            currentRoom.roomCode,
-            nextRoom
-          ).catch((err) => {
-            console.error('Failed to push round resolution:', err);
-          });
-        } else {
-          void pushTableMove(
-            transportRef.current,
-            currentRoom.roomCode,
-            nextRoom.boardState,
-            nextRoom.turnDeadline,
-            {
-              hostUid: currentRoom.hostUid,
-              guestUid: currentRoom.guestUid,
-              status: currentRoom.status,
-            },
-            {
-              resetTurnClock:
-                nextRoom.turnStartedAtMs !== currentRoom.turnStartedAtMs,
-              turnStartedAtMs: nextRoom.turnStartedAtMs,
-              reserveBankMs: nextRoom.reserveBankMs,
-            }
-          )
-            .then((result) => {
-              if (!result.applied) {
-                setOnlineError(
-                  result.reason === 'not_found'
-                    ? 'Комната больше не существует.'
-                    : 'Ход не сохранён: матч уже завершён или закрыт.'
-                );
-              }
-            })
-            .catch((err) => {
-              console.error('Failed to push online move:', err);
-              const isPerm = isPermissionDeniedError(err);
-              setOnlineError(
-                isPerm
-                  ? 'Нет прав Firestore для сохранения хода (permission-denied). Возможно, матч уже завершён, либо не опубликованы актуальные firestore.rules.'
-                  : 'Не удалось сохранить ход. Проверьте соединение.'
-              );
-            });
-        }
+      const isOnline =
+        currentRoom.opponent === 'online' && Boolean(currentRoom.roomCode);
+
+      if (isOnline && isCommittingMoveRef.current) {
+        return;
       }
+
+      const ts = Date.now();
+      const baseBoard =
+        isOnline &&
+        pendingMoveRef.current &&
+        pendingMoveRef.current.roomCode === (currentRoom.roomCode ?? '')
+          ? pendingMoveRef.current.boardState
+          : currentRoom.boardState;
+
+      const nextBoard = updater(baseBoard);
+      const nextRoom = updateBoardInRoom(currentRoom, nextBoard, ts);
+
+      if (!isOnline) {
+        roomRef.current = nextRoom;
+        setRoom(nextRoom);
+        return;
+      }
+
+      const roomCode = currentRoom.roomCode!;
+
+      if (
+        nextRoom.status === 'round_over' ||
+        nextRoom.status === 'match_over'
+      ) {
+        pendingMoveRef.current = null;
+        setPendingMove(null);
+        roomRef.current = nextRoom;
+        setRoom(nextRoom);
+        isCommittingMoveRef.current = true;
+        setIsCommittingMove(true);
+
+        void pushTableRoundResolution(
+          transportRef.current,
+          roomCode,
+          nextRoom
+        )
+          .catch((err) => {
+            console.error('Failed to push round resolution:', err);
+            const isPerm = isPermissionDeniedError(err);
+            setOnlineError(
+              isPerm
+                ? 'Нет прав Firestore для завершения раунда (permission-denied).'
+                : 'Не удалось сохранить итог раунда. Проверьте соединение.'
+            );
+          })
+          .finally(() => {
+            isCommittingMoveRef.current = false;
+            setIsCommittingMove(false);
+          });
+        return;
+      }
+
+      const expectedStateVersion =
+        Math.max(0, Math.round(currentRoom.stateVersion ?? 0)) + 1;
+      const pendingEntry = {
+        roomCode,
+        expectedStateVersion,
+        boardState: nextRoom.boardState,
+      };
+      pendingMoveRef.current = pendingEntry;
+      setPendingMove(pendingEntry);
+      isCommittingMoveRef.current = true;
+      setIsCommittingMove(true);
+
+      void pushTableMove(
+        transportRef.current,
+        roomCode,
+        nextRoom.boardState,
+        nextRoom.turnDeadline,
+        {
+          hostUid: currentRoom.hostUid,
+          guestUid: currentRoom.guestUid,
+          status: currentRoom.status,
+        },
+        {
+          resetTurnClock:
+            nextRoom.turnStartedAtMs !== currentRoom.turnStartedAtMs,
+          turnStartedAtMs: nextRoom.turnStartedAtMs,
+          reserveBankMs: nextRoom.reserveBankMs,
+        }
+      )
+        .then((result) => {
+          if (!result.applied) {
+            if (pendingMoveRef.current === pendingEntry) {
+              pendingMoveRef.current = null;
+              setPendingMove(null);
+            }
+            setOnlineError(
+              result.reason === 'not_found'
+                ? 'Комната больше не существует.'
+                : 'Ход не сохранён: матч уже завершён или закрыт.'
+            );
+            return;
+          }
+          if (
+            typeof result.stateVersion === 'number' &&
+            (roomRef.current.stateVersion ?? 0) >= result.stateVersion &&
+            pendingMoveRef.current === pendingEntry
+          ) {
+            pendingMoveRef.current = null;
+            setPendingMove(null);
+          }
+        })
+        .catch((err) => {
+          console.error('Failed to push online move:', err);
+          if (pendingMoveRef.current === pendingEntry) {
+            pendingMoveRef.current = null;
+            setPendingMove(null);
+          }
+          const isPerm = isPermissionDeniedError(err);
+          setOnlineError(
+            isPerm
+              ? 'Нет прав Firestore для сохранения хода (permission-denied). Возможно, матч уже завершён, либо не опубликованы актуальные firestore.rules.'
+              : 'Не удалось сохранить ход. Проверьте соединение.'
+          );
+        })
+        .finally(() => {
+          isCommittingMoveRef.current = false;
+          setIsCommittingMove(false);
+        });
     },
     []
   );
@@ -3967,6 +4128,8 @@ export default function App() {
     lastDiceRollKeyRef.current = null;
     resetDiceRollVisuals();
     setSelectedSource(null);
+    setSurrenderSyncError(null);
+    pendingSurrenderRoomRef.current = null;
 
     const currentRoom = roomRef.current;
     const wasOnline = currentRoom.opponent === 'online';
@@ -4481,14 +4644,60 @@ export default function App() {
     }
   }, [clearScheduledTimers, resetDiceRollVisuals]);
 
+  const submitForfeitResolution = useCallback(
+    async (roomCode: string, forfeitedRoom: RoomState) => {
+      if (isSubmittingForfeitRef.current) return;
+      isSubmittingForfeitRef.current = true;
+      setIsSubmittingForfeit(true);
+      setSurrenderSyncError(null);
+      pendingSurrenderRoomRef.current = forfeitedRoom;
+      try {
+        const res = await pushTableRoundResolution(
+          transportRef.current,
+          roomCode,
+          forfeitedRoom
+        );
+        if (res?.alreadyFinished) {
+          console.info('[surrender] Match already finished on server:', res.serverStatus);
+        }
+        pendingSurrenderRoomRef.current = null;
+        setSurrenderSyncError(null);
+        setOnlineError(null);
+      } catch (err) {
+        console.warn('Failed to push match surrender (kept result screen open):', err);
+        const message = isPermissionDeniedError(err)
+          ? 'Не удалось сохранить сдачу партии (permission-denied). Нажмите «Повторить».'
+          : 'Не удалось синхронизировать сдачу партии с сервером. Нажмите «Повторить».';
+        setSurrenderSyncError(message);
+        setOnlineError(message);
+      } finally {
+        isSubmittingForfeitRef.current = false;
+        setIsSubmittingForfeit(false);
+      }
+    },
+    [setOnlineError]
+  );
+
+  const handleRetrySurrenderSync = useCallback(() => {
+    const targetRoom = pendingSurrenderRoomRef.current;
+    if (!targetRoom || !targetRoom.roomCode) return;
+    void submitForfeitResolution(targetRoom.roomCode, targetRoom);
+  }, [submitForfeitResolution]);
+
   const executeSurrenderMatch = useCallback(() => {
+    if (isSubmittingForfeitRef.current) return;
     setSurrenderChoiceOpen(false);
     const currentRoom = roomRef.current;
-    if (currentRoom.status !== 'playing') return;
+    if (currentRoom.status !== 'playing') {
+      // Match already finished on server — keep/open result screen without rewriting
+      return;
+    }
     clearScheduledTimers();
     aiRunningTurnRef.current = null;
     lastOpeningRollKeyRef.current = null;
     lastDiceRollKeyRef.current = null;
+    pendingMoveRef.current = null;
+    setPendingMove(null);
     resetDiceRollVisuals();
     setSelectedSource(null);
     const surrenderingSide =
@@ -4517,24 +4726,9 @@ export default function App() {
     setNowMs(Date.now());
 
     if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
-      void (async () => {
-        try {
-          await pushTableRoundResolution(
-            transportRef.current,
-            currentRoom.roomCode!,
-            forfeited
-          );
-        } catch (err) {
-          console.warn('Failed to push match surrender (kept result screen open):', err);
-          setOnlineError(
-            isPermissionDeniedError(err)
-              ? 'Матч завершён локально, но Firestore отклонил обновление комнаты (permission-denied).'
-              : 'Матч завершён, но не удалось синхронизировать результат с сервером.'
-          );
-        }
-      })();
+      void submitForfeitResolution(currentRoom.roomCode, forfeited);
     }
-  }, [clearScheduledTimers, resetDiceRollVisuals, setOnlineError]);
+  }, [clearScheduledTimers, resetDiceRollVisuals, submitForfeitResolution]);
 
   const executeSurrenderRound = useCallback(() => {
     setSurrenderChoiceOpen(false);
@@ -4788,6 +4982,7 @@ export default function App() {
     if (gameState.turnPhase === 'opening_roll') {
       const currentRoom = roomRef.current;
       if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
+        if (isCommittingMoveRef.current) return;
         const die = rollSingleDie();
         const optimisticBoard = submitOpeningDie(
           currentRoom.boardState,
@@ -4815,13 +5010,17 @@ export default function App() {
           );
         }
 
-        const optimisticRoom = updateBoardInRoom(
-          currentRoom,
-          optimisticBoard,
-          Date.now()
-        );
-        roomRef.current = optimisticRoom;
-        setRoom(optimisticRoom);
+        const expectedStateVersion =
+          Math.max(0, Math.round(currentRoom.stateVersion ?? 0)) + 1;
+        const pendingEntry = {
+          roomCode,
+          expectedStateVersion,
+          boardState: optimisticBoard,
+        };
+        pendingMoveRef.current = pendingEntry;
+        setPendingMove(pendingEntry);
+        isCommittingMoveRef.current = true;
+        setIsCommittingMove(true);
 
         if (optimisticBoard.turnPhase === 'opening_roll') {
           startOpeningDiceAnimation([localOnlineSide], true);
@@ -4839,16 +5038,21 @@ export default function App() {
             guestUid: currentRoom.guestUid,
             status: currentRoom.status,
           }
-        ).catch((err) => {
-          console.error('Failed to submit online opening die:', err);
-          if (roomRef.current === optimisticRoom) {
-            lastOpeningRollKeyRef.current = prevOpeningKey;
-            lastDiceRollKeyRef.current = prevDiceKey;
-            roomRef.current = currentRoom;
-            setRoom(currentRoom);
-            resetDiceRollVisuals();
-          }
-        });
+        )
+          .catch((err) => {
+            console.error('Failed to submit online opening die:', err);
+            if (pendingMoveRef.current === pendingEntry) {
+              lastOpeningRollKeyRef.current = prevOpeningKey;
+              lastDiceRollKeyRef.current = prevDiceKey;
+              pendingMoveRef.current = null;
+              setPendingMove(null);
+              resetDiceRollVisuals();
+            }
+          })
+          .finally(() => {
+            isCommittingMoveRef.current = false;
+            setIsCommittingMove(false);
+          });
         return;
       }
 
@@ -5388,6 +5592,17 @@ export default function App() {
               >
                 <span className="flex-1 min-w-[180px]">{onlineError}</span>
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {surrenderSyncError && (
+                    <button
+                      type="button"
+                      data-testid="retry-surrender-sync-btn"
+                      disabled={isSubmittingForfeit}
+                      onClick={handleRetrySurrenderSync}
+                      className="px-2.5 py-1 rounded-md border border-[#d4af37]/50 bg-[#1a332a] hover:bg-[#234539] disabled:opacity-60 text-[#f5e7b5] font-semibold whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      {isSubmittingForfeit ? 'Повтор…' : 'Повторить'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleForceLeaveStuckMatch}
@@ -5612,6 +5827,7 @@ export default function App() {
 
       <SurrenderChoiceModal
         isOpen={surrenderChoiceOpen && screen === 'playing' && room.status === 'playing'}
+        isSubmitting={isSubmittingForfeit}
         onSurrenderRound={executeSurrenderRound}
         onSurrenderMatch={executeSurrenderMatch}
         onCancel={() => setSurrenderChoiceOpen(false)}
@@ -5624,6 +5840,9 @@ export default function App() {
           room.status === 'cancelled') && (
           <GameOverModal
             room={room}
+            syncError={surrenderSyncError}
+            syncBusy={isSubmittingForfeit}
+            onRetrySync={handleRetrySurrenderSync}
             ratingFeedback={
               matchRatingFeedback &&
               matchRatingFeedback.matchKey ===

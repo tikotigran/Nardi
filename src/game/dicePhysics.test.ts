@@ -5,6 +5,7 @@ import {
   buildDiceThrowTrajectories,
   computeScaledDieSizePx,
   createSeededRng,
+  deriveDiceSeed,
   generateNonOverlappingLandingSpots,
   getOrientationForDieValue,
   sampleDiceTrajectory,
@@ -276,4 +277,40 @@ test('dynamic shadow offset and blur scale proportionally with die size', () => 
   assert.ok(small.rest.shadowOffsetY < std.rest.shadowOffsetY);
   assert.ok(std.rest.shadowOffsetY < large.rest.shadowOffsetY);
   assert.ok(small.air.shadowBlurPx < large.air.shadowBlurPx);
+});
+
+test('deriveDiceSeed produces deterministic distinct uint32 seeds for roll tuples', () => {
+  const sA1 = deriveDiceSeed(10, 424242, 0);
+  const sA2 = deriveDiceSeed(10, 424242, 0);
+  const sB = deriveDiceSeed(10, 424243, 0);
+  const sC = deriveDiceSeed(11, 424242, 0);
+  const sD = deriveDiceSeed(10, 424242, 1);
+
+  assert.equal(sA1, sA2);
+  assert.ok(sA1 > 0 && Number.isInteger(sA1));
+  assert.notEqual(sA1, sB);
+  assert.notEqual(sA1, sC);
+  assert.notEqual(sA1, sD);
+
+  // Two clients using the same (moveSeq, diceSeed) get identical non-overlapping landing spots
+  const spots1 = generateNonOverlappingLandingSpots({
+    count: 2,
+    containerWidthPx: 220,
+    containerHeightPx: 260,
+    dieSizePx: 36,
+    rng: createSeededRng(deriveDiceSeed(0, 99999, 17)),
+  });
+  const spots2 = generateNonOverlappingLandingSpots({
+    count: 2,
+    containerWidthPx: 220,
+    containerHeightPx: 260,
+    dieSizePx: 36,
+    rng: createSeededRng(deriveDiceSeed(0, 99999, 17)),
+  });
+  assert.deepEqual(spots1, spots2);
+  const dist = Math.hypot(
+    ((spots1[1].xPct - spots1[0].xPct) / 100) * 220,
+    ((spots1[1].yPct - spots1[0].yPct) / 100) * 260
+  );
+  assert.ok(dist >= 36 * 1.55 - 0.5, `Expected guaranteed separation, got ${dist}`);
 });
