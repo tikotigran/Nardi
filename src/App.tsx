@@ -186,7 +186,10 @@ import {
 } from './services/profileService';
 import {
   buildMatchRatingReceiptKey,
+  formatRatingSyncErrorMessage,
+  isBotMatchRoom,
   resolveSeriesMarsCounts,
+  shouldRecordOnlineMatchInFirestore,
 } from './services/playerStatsLogic';
 import {
   buildDefaultProfileFromGoogleUser,
@@ -402,6 +405,7 @@ export default function App() {
     errorCode?: string;
     message?: string;
   } | null>(null);
+  const [ratingRetryNonce, setRatingRetryNonce] = useState(0);
   const [reconnectCandidate, setReconnectCandidate] =
     useState<OnlineTableDoc | null>(null);
   const [reconnectBusy, setReconnectBusy] = useState(false);
@@ -2710,9 +2714,7 @@ export default function App() {
   useEffect(() => {
     if (
       screen !== 'playing' ||
-      room.status !== 'match_over' ||
-      !room.lastRoundResult ||
-      room.opponent !== 'online'
+      !shouldRecordOnlineMatchInFirestore(room)
     ) {
       return;
     }
@@ -2825,9 +2827,7 @@ export default function App() {
               matchKey,
               status: 'error',
               errorCode: isPermDenied ? 'permission-denied' : 'write-failed',
-              message: isPermDenied
-                ? 'Нет прав Firestore для записи рейтинга и статистики (permission-denied). Опубликуйте обновлённые firestore.rules в Firebase Console (Админ-панель → Магазин → «Скопировать firestore.rules»).'
-                : 'Ошибка сохранения рейтинга и статистики матча в Firestore. Подробности записаны в консоль.',
+              message: formatRatingSyncErrorMessage(isPermDenied),
             });
             persistActiveMatchId(null);
           });
@@ -2877,11 +2877,15 @@ export default function App() {
     authUser,
     currentActorId,
     lobbyTransport,
+    ratingRetryNonce,
+    room.guestUid,
     room.lastRoundResult,
     room.localSide,
     room.marsCount,
     room.mode,
     room.opponent,
+    room.players.black.isBot,
+    room.players.white.isBot,
     room.roomCode,
     room.roomId,
     room.roundNumber,
@@ -4085,6 +4089,9 @@ export default function App() {
     }) => {
       clearScheduledTimers();
       setMatchRatingFeedback(null);
+      setSurrenderSyncError(null);
+      setOnlineError(null);
+      pendingSurrenderRoomRef.current = null;
       aiRunningTurnRef.current = null;
       recordedMatchIdRef.current = null;
       lastOpeningRollKeyRef.current = null;
@@ -4686,6 +4693,13 @@ export default function App() {
     void submitForfeitResolution(targetRoom.roomCode, targetRoom);
   }, [submitForfeitResolution]);
 
+  const handleRetryMatchRating = useCallback(() => {
+    const currentRoom = roomRef.current;
+    if (!shouldRecordOnlineMatchInFirestore(currentRoom)) return;
+    recordedMatchIdRef.current = null;
+    setRatingRetryNonce((n) => n + 1);
+  }, []);
+
   const executeSurrenderMatch = useCallback(() => {
     if (isSubmittingForfeitRef.current) return;
     setSurrenderChoiceOpen(false);
@@ -4727,8 +4741,17 @@ export default function App() {
     setRoom(forfeited);
     setNowMs(Date.now());
 
-    if (currentRoom.opponent === 'online' && currentRoom.roomCode) {
+    if (
+      !isBotMatchRoom(currentRoom) &&
+      currentRoom.opponent === 'online' &&
+      currentRoom.roomCode
+    ) {
       void submitForfeitResolution(currentRoom.roomCode, forfeited);
+    } else {
+      pendingSurrenderRoomRef.current = null;
+      setSurrenderSyncError(null);
+      setMatchRatingFeedback(null);
+      setOnlineError(null);
     }
   }, [clearScheduledTimers, resetDiceRollVisuals, submitForfeitResolution]);
 
@@ -5422,7 +5445,15 @@ export default function App() {
     () => setAutoRoll((prev) => !prev),
     []
   );
-  const handleToggleMute = useCallback(() => setMuted((m) => !m), []);
+  const handleToggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      if (!next) {
+        unlockAudioNow();
+      }
+      return next;
+    });
+  }, []);
   const handleOpenPlayerProfileModal = useCallback(
     () => setPlayerProfileModalOpen(true),
     []
@@ -5570,7 +5601,17 @@ export default function App() {
         />
       ) : (
         <main
-          style={boardLayoutMetrics.cssVars as React.CSSProperties}
+          style={
+            {
+              ...boardLayoutMetrics.cssVars,
+              '--avatar-size-desktop': `${
+                boardThemeProfiles.desktop.desktopAvatarSizePx ?? 48
+              }px`,
+              '--avatar-size-mobile': `${
+                boardThemeProfiles.mobile.mobileAvatarSizePx ?? 60
+              }px`,
+            } as React.CSSProperties
+          }
           data-board-height-mode={boardLayoutMetrics.isMaxHeightMode ? 'max' : 'custom'}
           className="relative flex-1 min-h-0 w-full max-w-[1140px] mx-auto px-1 py-1 sm:px-2 sm:py-1.5 md:p-3 lg:max-h-[var(--main-lg-max-h,695px)] lg:my-auto flex flex-col lg:flex-row items-stretch gap-1 md:gap-2 lg:gap-4 touch-none overscroll-none"
         >
@@ -5807,10 +5848,13 @@ export default function App() {
           room.status === 'cancelled') && (
           <GameOverModal
             room={room}
-            syncError={surrenderSyncError}
+            syncError={isBotMatchRoom(room) ? null : surrenderSyncError}
             syncBusy={isSubmittingForfeit}
             onRetrySync={handleRetrySurrenderSync}
+            onRetryRating={handleRetryMatchRating}
             ratingFeedback={
+              !isBotMatchRoom(room) &&
+              room.opponent === 'online' &&
               matchRatingFeedback &&
               matchRatingFeedback.matchKey ===
                 buildMatchRatingReceiptKey(

@@ -465,6 +465,8 @@ export interface BoardThemeConfig {
   boardBorderRadiusPx: number; // 0..28
   boardMaxHeightPercent: number; // 35..100
   borneOffTrayHeight?: number; // 24..72
+  desktopAvatarSizePx?: number; // 40..100
+  mobileAvatarSizePx?: number; // 32..72
   showPointNumbers: boolean;
   showMoveBadges?: boolean;
   frameColor: string;

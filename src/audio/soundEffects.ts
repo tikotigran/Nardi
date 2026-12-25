@@ -80,6 +80,27 @@ function getContext(): AudioContext | null {
   return audioCtx;
 }
 
+function withRunningContext(ctx: AudioContext, playFn: () => void): void {
+  if (ctx.state === 'running') {
+    playFn();
+    return;
+  }
+  try {
+    const res = ctx.resume();
+    if (res && typeof res.then === 'function') {
+      res
+        .then(() => {
+          if (ctx.state === 'running') {
+            playFn();
+          }
+        })
+        .catch(() => {});
+    }
+  } catch {
+    // Ignore autoplay errors before user gesture
+  }
+}
+
 function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
   if (noiseBuffer && noiseBuffer.sampleRate === ctx.sampleRate) {
     return noiseBuffer;
@@ -122,24 +143,22 @@ export function initAudioUnlock(): () => void {
   audioUnlockInitialized = true;
 
   const handleGesture = () => {
-    unlockAudioNow();
-    if (activeDiceSoundUrl) {
+    const needsResume = !audioCtx || audioCtx.state !== 'running';
+    if (needsResume) {
+      unlockAudioNow();
+    }
+    if (activeDiceSoundUrl && audioCtx && audioCtx.state === 'running') {
       void preloadCustomDiceSound(activeDiceSoundUrl);
     }
-    if (activeCheckerSoundUrl) {
+    if (activeCheckerSoundUrl && audioCtx && audioCtx.state === 'running') {
       void preloadCustomCheckerSound(activeCheckerSoundUrl);
-    }
-    if (audioCtx && audioCtx.state === 'running') {
-      cleanup();
     }
   };
 
-  const cleanup = () => {
-    window.removeEventListener('pointerdown', handleGesture, true);
-    window.removeEventListener('touchstart', handleGesture, true);
-    window.removeEventListener('click', handleGesture, true);
-    window.removeEventListener('keydown', handleGesture, true);
-    audioUnlockInitialized = false;
+  const handleVisibilityChange = () => {
+    if (document.visibilityState === 'visible' && audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
   };
 
   window.addEventListener('pointerdown', handleGesture, {
@@ -158,8 +177,16 @@ export function initAudioUnlock(): () => void {
     capture: true,
     passive: true,
   });
+  document.addEventListener('visibilitychange', handleVisibilityChange);
 
-  return cleanup;
+  return () => {
+    window.removeEventListener('pointerdown', handleGesture, true);
+    window.removeEventListener('touchstart', handleGesture, true);
+    window.removeEventListener('click', handleGesture, true);
+    window.removeEventListener('keydown', handleGesture, true);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    audioUnlockInitialized = false;
+  };
 }
 
 export function setActiveDiceSoundUrl(url?: string | null): void {
@@ -657,21 +684,27 @@ export function playDiceRollSound(
       if (seq !== dicePlaySeq) return;
       const fallbackCtx = getContext();
       if (fallbackCtx) {
-        playSynthesizedDiceRoll(fallbackCtx, resolvedDurationMs);
+        withRunningContext(fallbackCtx, () => {
+          playSynthesizedDiceRoll(fallbackCtx, resolvedDurationMs);
+        });
       }
     };
 
     if (ctx) {
       const cached = decodedAudioCache.get(resolvedUrl);
       if (cached) {
-        playDecodedBufferForDuration(ctx, cached, resolvedDurationMs);
+        withRunningContext(ctx, () => {
+          playDecodedBufferForDuration(ctx, cached, resolvedDurationMs);
+        });
         return;
       }
 
       void decodeCustomAudioBuffer(ctx, resolvedUrl).then((buffer) => {
         if (seq !== dicePlaySeq) return;
         if (buffer) {
-          playDecodedBufferForDuration(ctx, buffer, resolvedDurationMs);
+          withRunningContext(ctx, () => {
+            playDecodedBufferForDuration(ctx, buffer, resolvedDurationMs);
+          });
         } else {
           playHtmlAudioFallback(resolvedUrl, resolvedDurationMs, fallbackToSynth);
         }
@@ -684,7 +717,9 @@ export function playDiceRollSound(
   }
 
   if (!ctx) return;
-  playSynthesizedDiceRoll(ctx, resolvedDurationMs);
+  withRunningContext(ctx, () => {
+    playSynthesizedDiceRoll(ctx, resolvedDurationMs);
+  });
 }
 
 export function previewDiceRollSound(
@@ -896,21 +931,27 @@ export function playCheckerPlaceSound(
       if (seq !== checkerPlaySeq) return;
       const fallbackCtx = getContext();
       if (fallbackCtx) {
-        playSynthesizedCheckerLand(fallbackCtx, variant);
+        withRunningContext(fallbackCtx, () => {
+          playSynthesizedCheckerLand(fallbackCtx, variant);
+        });
       }
     };
 
     if (ctx) {
       const cached = decodedAudioCache.get(resolvedUrl);
       if (cached) {
-        playDecodedOneShotBuffer(ctx, cached);
+        withRunningContext(ctx, () => {
+          playDecodedOneShotBuffer(ctx, cached);
+        });
         return;
       }
 
       void decodeCustomAudioBuffer(ctx, resolvedUrl).then((buffer) => {
         if (seq !== checkerPlaySeq) return;
         if (buffer) {
-          playDecodedOneShotBuffer(ctx, buffer);
+          withRunningContext(ctx, () => {
+            playDecodedOneShotBuffer(ctx, buffer);
+          });
         } else {
           playCheckerHtmlAudioFallback(resolvedUrl, fallbackToSynth);
         }
@@ -923,7 +964,9 @@ export function playCheckerPlaceSound(
   }
 
   if (!ctx) return;
-  playSynthesizedCheckerLand(ctx, variant);
+  withRunningContext(ctx, () => {
+    playSynthesizedCheckerLand(ctx, variant);
+  });
 }
 
 export function previewCheckerPlaceSound(customSoundUrl?: string | null): void {
@@ -951,8 +994,10 @@ export function playNoMovesSound(muted: boolean): void {
   const ctx = getContext();
   if (!ctx) return;
 
-  const now = ctx.currentTime;
-  playWoodTap(ctx, now, 210, 0.14, 0.11);
+  withRunningContext(ctx, () => {
+    const now = ctx.currentTime;
+    playWoodTap(ctx, now, 210, 0.14, 0.11);
+  });
 }
 
 export function playVictorySound(muted: boolean): void {
@@ -960,22 +1005,24 @@ export function playVictorySound(muted: boolean): void {
   const ctx = getContext();
   if (!ctx) return;
 
-  const now = ctx.currentTime;
-  const notes = [392.0, 493.88, 587.33, 783.99];
-  notes.forEach((freq, i) => {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    const start = now + i * 0.09;
-    osc.frequency.setValueAtTime(freq, start);
+  withRunningContext(ctx, () => {
+    const now = ctx.currentTime;
+    const notes = [392.0, 493.88, 587.33, 783.99];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const start = now + i * 0.09;
+      osc.frequency.setValueAtTime(freq, start);
 
-    gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.linearRampToValueAtTime(0.11, start + 0.025);
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.55);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.11, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.55);
 
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(start);
-    osc.stop(start + 0.58);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.58);
+    });
   });
 }

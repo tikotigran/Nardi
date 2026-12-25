@@ -8,9 +8,12 @@ import {
   computeWinRatePercent,
   createEmptyPlayerModeStats,
   deriveNumericPlayerId,
+  formatRatingSyncErrorMessage,
   getPlayerRank,
+  isBotMatchRoom,
   resolveProfileDisplayStats,
   resolveSeriesMarsCounts,
+  shouldRecordOnlineMatchInFirestore,
 } from './playerStatsLogic';
 import {
   calculateRoundPoints,
@@ -346,3 +349,105 @@ test('resolveScoringModeForTarget disables mars scoring for 1-game matches and e
   assert.equal(seriesAfterMars.scores.white, 2);
   assert.deepEqual(seriesAfterMars.marsCount, { white: 1, black: 0 });
 });
+
+test('isBotMatchRoom and shouldRecordOnlineMatchInFirestore strictly separate bot matches from real online matches', () => {
+  const sampleResult = { winner: 'white', rank: 'oin' };
+
+  // Bot matches (any marker) must NEVER record rating in Firestore
+  assert.equal(isBotMatchRoom({ opponent: 'ai' }), true);
+  assert.equal(isBotMatchRoom({ mode: 'bot' }), true);
+  assert.equal(isBotMatchRoom({ isBotMatch: true }), true);
+  assert.equal(
+    isBotMatchRoom({ opponent: 'online', players: { black: { isBot: true } } }),
+    true
+  );
+  assert.equal(
+    shouldRecordOnlineMatchInFirestore({
+      opponent: 'ai',
+      mode: 'short',
+      status: 'match_over',
+      roomCode: 'BOT-1',
+      guestUid: 'ai_bot',
+      lastRoundResult: sampleResult,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRecordOnlineMatchInFirestore({
+      opponent: 'online',
+      mode: 'bot',
+      status: 'match_over',
+      roomCode: 'NRD-BOT',
+      guestUid: 'u2',
+      lastRoundResult: sampleResult,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRecordOnlineMatchInFirestore({
+      opponent: 'online',
+      isBotMatch: true,
+      status: 'match_over',
+      roomCode: 'NRD-BOT2',
+      guestUid: 'u2',
+      lastRoundResult: sampleResult,
+    }),
+    false
+  );
+
+  // Real online matches (1-round and up-to-5 series) MUST record rating when match_over
+  assert.equal(
+    shouldRecordOnlineMatchInFirestore({
+      opponent: 'online',
+      mode: 'short',
+      status: 'match_over',
+      roomCode: 'NRD-ONE1',
+      guestUid: 'real_guest_uid',
+      lastRoundResult: sampleResult,
+      players: { white: { isBot: false }, black: { isBot: false } },
+    }),
+    true
+  );
+  assert.equal(
+    shouldRecordOnlineMatchInFirestore({
+      opponent: 'online',
+      mode: 'long',
+      status: 'match_over',
+      roomCode: 'NRD-FIVE',
+      guestUid: 'real_guest_uid',
+      lastRoundResult: sampleResult,
+      players: { white: { isBot: false }, black: { isBot: false } },
+    }),
+    true
+  );
+
+  // Non-terminal or incomplete online rooms must NOT record
+  assert.equal(
+    shouldRecordOnlineMatchInFirestore({
+      opponent: 'online',
+      mode: 'short',
+      status: 'round_over',
+      roomCode: 'NRD-FIVE',
+      guestUid: 'real_guest_uid',
+      lastRoundResult: sampleResult,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRecordOnlineMatchInFirestore({
+      opponent: 'online',
+      mode: 'short',
+      status: 'match_over',
+      roomCode: 'NRD-WAIT',
+      guestUid: null,
+      lastRoundResult: sampleResult,
+    }),
+    false
+  );
+
+  const permMsg = formatRatingSyncErrorMessage(true);
+  assert.match(permMsg, /permission-denied/i);
+  assert.match(permMsg, /firestore\.rules/i);
+  assert.match(permMsg, /Firebase Console/i);
+});
+

@@ -106,8 +106,8 @@
 }
 
 .mobile-avatar-ring {
-  width: 80px;
-  height: 80px;
+  width: var(--avatar-size, 60px);
+  height: var(--avatar-size, 60px);
 }
 
 .mobile-avatar-inner {
@@ -137,18 +137,20 @@
 }
 
 .match-playing-shell {
+  --avatar-size: var(--avatar-size-mobile, 60px);
   padding-bottom: calc(0.75rem + var(--app-safe-bottom));
+}
+
+@media (min-width: 1024px) {
+  .match-playing-shell {
+    --avatar-size: var(--avatar-size-desktop, 48px);
+  }
 }
 
 @media (max-height: 750px) {
   .mobile-top-hud {
     gap: 0.25rem;
     padding-top: 0.125rem;
-  }
-
-  .mobile-avatar-ring {
-    width: 60px;
-    height: 60px;
   }
 
   .mobile-hud-score {
@@ -191,11 +193,6 @@
   .mobile-top-hud {
     gap: 0.1875rem;
     padding-top: 0;
-  }
-
-  .mobile-avatar-ring {
-    width: 50px;
-    height: 50px;
   }
 
   .mobile-hud-score {

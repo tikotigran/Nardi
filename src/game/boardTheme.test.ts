@@ -574,4 +574,35 @@ test('borneOffTrayHeight is clamped (24..72, default 40), serialized, and integr
   assert.equal(hydrated.mobile.borneOffTrayHeight, 54);
 });
 
+test('desktopAvatarSizePx (40..100, default 48) and mobileAvatarSizePx (32..72, default 60) clamp, serialize, emit CSS vars, and match firestore.rules', () => {
+  const defaults = sanitizeBoardThemeConfig({});
+  assert.equal(defaults.desktopAvatarSizePx, 48);
+  assert.equal(defaults.mobileAvatarSizePx, 60);
+
+  assert.equal(sanitizeBoardThemeConfig({ desktopAvatarSizePx: 10 }).desktopAvatarSizePx, 40);
+  assert.equal(sanitizeBoardThemeConfig({ desktopAvatarSizePx: 180 }).desktopAvatarSizePx, 100);
+  assert.equal(sanitizeBoardThemeConfig({ mobileAvatarSizePx: 10 }).mobileAvatarSizePx, 32);
+  assert.equal(sanitizeBoardThemeConfig({ mobileAvatarSizePx: 120 }).mobileAvatarSizePx, 72);
+
+  const a = sanitizeBoardThemeConfig({ ...DEFAULT_BOARD_THEME, desktopAvatarSizePx: 48, mobileAvatarSizePx: 60 });
+  const b = sanitizeBoardThemeConfig({ ...DEFAULT_BOARD_THEME, desktopAvatarSizePx: 72, mobileAvatarSizePx: 52 });
+  assert.equal(areBoardThemesEqual(a, b), false);
+
+  const vars = deriveAppThemeCssVars(b);
+  assert.equal(vars['--avatar-size-desktop'], '72px');
+  assert.equal(vars['--avatar-size-mobile'], '52px');
+
+  const serialized = serializeBoardThemeProfilesForFirestore(
+    {
+      desktop: { ...DEFAULT_BOARD_THEME, desktopAvatarSizePx: 76, mobileAvatarSizePx: 56 },
+      mobile: { ...DEFAULT_MOBILE_BOARD_THEME, desktopAvatarSizePx: 76, mobileAvatarSizePx: 56 },
+    },
+    'admin_test'
+  );
+  const hydrated = extractBoardThemeProfiles(serialized);
+  assert.equal(hydrated.desktop.desktopAvatarSizePx, 76);
+  assert.equal(hydrated.mobile.mobileAvatarSizePx, 56);
+});
+
+
 

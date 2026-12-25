@@ -36,6 +36,8 @@ export const BOARD_THEME_BOUNDS = {
   boardBorderRadiusPx: { min: 0, max: 28, defaultVal: 16 },
   boardMaxHeightPercent: { min: 35, max: 100, defaultVal: 55 },
   borneOffTrayHeight: { min: 24, max: 72, defaultVal: 40 },
+  desktopAvatarSizePx: { min: 40, max: 100, defaultVal: 48 },
+  mobileAvatarSizePx: { min: 32, max: 72, defaultVal: 60 },
   diceSizePercent: { min: 60, max: 160, defaultVal: 100 },
   checkerAnimationDurationMs: { min: 100, max: 1000, defaultVal: 280 },
   diceAnimationDurationMs: { min: 400, max: 2500, defaultVal: 750 },
@@ -63,6 +65,8 @@ export const DEFAULT_BOARD_THEME: BoardThemeConfig = {
   boardBorderRadiusPx: 16,
   boardMaxHeightPercent: 55,
   borneOffTrayHeight: 40,
+  desktopAvatarSizePx: 48,
+  mobileAvatarSizePx: 60,
   showPointNumbers: false,
   showMoveBadges: false,
   frameColor: '#311c0f',
@@ -352,6 +356,18 @@ export function sanitizeBoardThemeConfig(
       b.borneOffTrayHeight.max,
       b.borneOffTrayHeight.defaultVal
     ),
+    desktopAvatarSizePx: clampInt(
+      src.desktopAvatarSizePx,
+      b.desktopAvatarSizePx.min,
+      b.desktopAvatarSizePx.max,
+      b.desktopAvatarSizePx.defaultVal
+    ),
+    mobileAvatarSizePx: clampInt(
+      src.mobileAvatarSizePx,
+      b.mobileAvatarSizePx.min,
+      b.mobileAvatarSizePx.max,
+      b.mobileAvatarSizePx.defaultVal
+    ),
     showPointNumbers:
       typeof src.showPointNumbers === 'boolean'
         ? src.showPointNumbers
@@ -477,6 +493,10 @@ export function areBoardThemesEqual(
     a.boardMaxHeightPercent === b.boardMaxHeightPercent &&
     (a.borneOffTrayHeight ?? BOARD_THEME_BOUNDS.borneOffTrayHeight.defaultVal) ===
       (b.borneOffTrayHeight ?? BOARD_THEME_BOUNDS.borneOffTrayHeight.defaultVal) &&
+    (a.desktopAvatarSizePx ?? BOARD_THEME_BOUNDS.desktopAvatarSizePx.defaultVal) ===
+      (b.desktopAvatarSizePx ?? BOARD_THEME_BOUNDS.desktopAvatarSizePx.defaultVal) &&
+    (a.mobileAvatarSizePx ?? BOARD_THEME_BOUNDS.mobileAvatarSizePx.defaultVal) ===
+      (b.mobileAvatarSizePx ?? BOARD_THEME_BOUNDS.mobileAvatarSizePx.defaultVal) &&
     a.showPointNumbers === b.showPointNumbers &&
     Boolean(a.showMoveBadges) === Boolean(b.showMoveBadges) &&
     a.frameColor === b.frameColor &&
@@ -528,6 +548,10 @@ export function serializeBoardThemeForFirestore(
     boardMaxHeightPercent: s.boardMaxHeightPercent,
     borneOffTrayHeight:
       s.borneOffTrayHeight ?? BOARD_THEME_BOUNDS.borneOffTrayHeight.defaultVal,
+    desktopAvatarSizePx:
+      s.desktopAvatarSizePx ?? BOARD_THEME_BOUNDS.desktopAvatarSizePx.defaultVal,
+    mobileAvatarSizePx:
+      s.mobileAvatarSizePx ?? BOARD_THEME_BOUNDS.mobileAvatarSizePx.defaultVal,
     showPointNumbers: s.showPointNumbers,
     showMoveBadges: Boolean(s.showMoveBadges),
     frameColor: s.frameColor,
@@ -582,6 +606,10 @@ export function serializeBoardThemeProfilePatchForFirestore(
     boardMaxHeightPercent: s.boardMaxHeightPercent,
     borneOffTrayHeight:
       s.borneOffTrayHeight ?? BOARD_THEME_BOUNDS.borneOffTrayHeight.defaultVal,
+    desktopAvatarSizePx:
+      s.desktopAvatarSizePx ?? BOARD_THEME_BOUNDS.desktopAvatarSizePx.defaultVal,
+    mobileAvatarSizePx:
+      s.mobileAvatarSizePx ?? BOARD_THEME_BOUNDS.mobileAvatarSizePx.defaultVal,
     showPointNumbers: s.showPointNumbers,
     showMoveBadges: Boolean(s.showMoveBadges),
     frameColor: s.frameColor,
@@ -856,6 +884,18 @@ export function deriveAppThemeCssVars(
     '--app-accent': normalizedAccent,
     '--app-accent-hover': accentHover,
     '--app-accent-text': accentText,
+    '--avatar-size-desktop': `${clampInt(
+      theme.desktopAvatarSizePx,
+      BOARD_THEME_BOUNDS.desktopAvatarSizePx.min,
+      BOARD_THEME_BOUNDS.desktopAvatarSizePx.max,
+      BOARD_THEME_BOUNDS.desktopAvatarSizePx.defaultVal
+    )}px`,
+    '--avatar-size-mobile': `${clampInt(
+      theme.mobileAvatarSizePx,
+      BOARD_THEME_BOUNDS.mobileAvatarSizePx.min,
+      BOARD_THEME_BOUNDS.mobileAvatarSizePx.max,
+      BOARD_THEME_BOUNDS.mobileAvatarSizePx.defaultVal
+    )}px`,
   };
 }
 

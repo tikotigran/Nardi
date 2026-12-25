@@ -505,7 +505,7 @@ service cloud.firestore {
 
     function isValidBoardThemeProfileMap(data) {
       return data is map
-        && data.size() <= 36
+        && data.size() <= 40
         && data.checkerStepPercent is int && data.checkerStepPercent >= 30 && data.checkerStepPercent <= 95
         && data.maxStackHeightPercent is int && data.maxStackHeightPercent >= 60 && data.maxStackHeightPercent <= 95
         && data.checkerSizePercent is int && data.checkerSizePercent >= 70 && data.checkerSizePercent <= 105
@@ -513,6 +513,8 @@ service cloud.firestore {
         && data.barWidthPx is int && data.barWidthPx >= 5 && data.barWidthPx <= 64
         && (!('boardMaxHeightPercent' in data) || (data.boardMaxHeightPercent is int && data.boardMaxHeightPercent >= 35 && data.boardMaxHeightPercent <= 100))
         && (!('borneOffTrayHeight' in data) || (data.borneOffTrayHeight is int && data.borneOffTrayHeight >= 24 && data.borneOffTrayHeight <= 72))
+        && (!('desktopAvatarSizePx' in data) || (data.desktopAvatarSizePx is int && data.desktopAvatarSizePx >= 40 && data.desktopAvatarSizePx <= 100))
+        && (!('mobileAvatarSizePx' in data) || (data.mobileAvatarSizePx is int && data.mobileAvatarSizePx >= 32 && data.mobileAvatarSizePx <= 72))
         && (!('showPointNumbers' in data) || data.showPointNumbers is bool)
         && (!('showMoveBadges' in data) || data.showMoveBadges is bool)
         && (!('showRailGroove' in data) || data.showRailGroove is bool)
@@ -536,7 +538,8 @@ service cloud.firestore {
           'whiteCheckerColor', 'whiteCheckerInnerColor',
           'blackCheckerColor', 'blackCheckerInnerColor',
           'appBgColor', 'panelBgColor', 'accentColor', 'checkerStyle', 'diceStyle',
-          'boardMaxHeightPercent', 'borneOffTrayHeight', 'diceSizePercent',
+          'boardMaxHeightPercent', 'borneOffTrayHeight',
+          'desktopAvatarSizePx', 'mobileAvatarSizePx', 'diceSizePercent',
           'checkerAnimationDurationMs', 'diceAnimationType', 'diceAnimationDurationMs',
           'diceSoundUrl', 'checkerSoundUrl',
           'desktop', 'mobile',

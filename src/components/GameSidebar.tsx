@@ -403,19 +403,24 @@ const GameSidebarComponent: React.FC<GameSidebarProps> = ({
               {(() => {
                 const activeEmoji = getActiveReactionEmoji(room, side, reactionTickMs);
                 const activeSentAt = room.reactions?.[side]?.sentAtMs ?? 0;
+                const desktopAvatarStyle: React.CSSProperties = {
+                  width: 'var(--avatar-size, 48px)',
+                  height: 'var(--avatar-size, 48px)',
+                };
                 if (activeEmoji) {
                   const stickerUrl = getReactionStickerUrl(activeEmoji);
                   return (
                     <div
                       data-testid={`avatar-reaction-${side}`}
-                      className="relative w-11 h-11 flex items-center justify-center overflow-visible select-none z-30"
+                      style={desktopAvatarStyle}
+                      className="relative flex items-center justify-center overflow-visible select-none z-30"
                     >
                       <AvatarDisplay
                         avatar={player.avatar}
                         name={player.name}
                         size="md"
                         activeRing={isTurn}
-                        className="opacity-25 scale-[0.98]"
+                        className="!w-full !h-full opacity-25 scale-[0.98]"
                       />
                       {stickerUrl ? (
                         <img
@@ -429,7 +434,8 @@ const GameSidebarComponent: React.FC<GameSidebarProps> = ({
                       ) : (
                         <span
                           key={`${activeEmoji}-${activeSentAt}`}
-                          className="animate-reaction-pop absolute inset-0 z-30 inline-flex items-center justify-center text-[38px] leading-none pointer-events-none select-none"
+                          style={{ fontSize: 'calc(var(--avatar-size, 48px) * 0.78)' }}
+                          className="animate-reaction-pop absolute inset-0 z-30 inline-flex items-center justify-center leading-none pointer-events-none select-none"
                         >
                           {activeEmoji}
                         </span>
@@ -438,12 +444,15 @@ const GameSidebarComponent: React.FC<GameSidebarProps> = ({
                   );
                 }
                 return (
-                  <AvatarDisplay
-                    avatar={player.avatar}
-                    name={player.name}
-                    size="md"
-                    activeRing={isTurn}
-                  />
+                  <div style={desktopAvatarStyle} className="relative flex items-center justify-center">
+                    <AvatarDisplay
+                      avatar={player.avatar}
+                      name={player.name}
+                      size="md"
+                      activeRing={isTurn}
+                      className="!w-full !h-full"
+                    />
+                  </div>
                 );
               })()}
             </button>
@@ -715,7 +724,8 @@ const GameSidebarComponent: React.FC<GameSidebarProps> = ({
                     <span
                       key={`${activeEmoji}-${activeSentAt}`}
                       data-testid={`mobile-avatar-reaction-${side}`}
-                      className="animate-reaction-pop absolute inset-0 z-30 inline-flex items-center justify-center text-[58px] leading-none pointer-events-none select-none"
+                      style={{ fontSize: 'calc(var(--avatar-size, 60px) * 0.72)' }}
+                      className="animate-reaction-pop absolute inset-0 z-30 inline-flex items-center justify-center leading-none pointer-events-none select-none"
                     >
                       {activeEmoji}
                     </span>
@@ -811,30 +821,32 @@ const GameSidebarComponent: React.FC<GameSidebarProps> = ({
             )}
           </div>
 
-          <div
-            className="flex items-center justify-center gap-4 py-1.5 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border-subtle)]"
-            data-testid="match-score"
-          >
-            <div className="flex flex-col items-center">
-              <span className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
-                {t('white')}
+          {targetScore > 1 && (
+            <div
+              className="flex items-center justify-center gap-4 py-1.5 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border-subtle)]"
+              data-testid="match-score"
+            >
+              <div className="flex flex-col items-center">
+                <span className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
+                  {t('white')}
+                </span>
+                <span className="font-mono-tabular text-2xl font-bold text-[var(--color-text)] leading-tight">
+                  {scores.white}
+                </span>
+              </div>
+              <span className="font-mono-tabular text-xl font-bold text-[var(--color-text-dim)]">
+                :
               </span>
-              <span className="font-mono-tabular text-2xl font-bold text-[var(--color-text)] leading-tight">
-                {scores.white}
-              </span>
+              <div className="flex flex-col items-center">
+                <span className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
+                  {t('black')}
+                </span>
+                <span className="font-mono-tabular text-2xl font-bold text-[var(--color-text)] leading-tight">
+                  {scores.black}
+                </span>
+              </div>
             </div>
-            <span className="font-mono-tabular text-xl font-bold text-[var(--color-text-dim)]">
-              :
-            </span>
-            <div className="flex flex-col items-center">
-              <span className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
-                {t('black')}
-              </span>
-              <span className="font-mono-tabular text-2xl font-bold text-[var(--color-text)] leading-tight">
-                {scores.black}
-              </span>
-            </div>
-          </div>
+          )}
 
           <div className="flex items-center gap-1.5">
             <button
@@ -939,22 +951,31 @@ const GameSidebarComponent: React.FC<GameSidebarProps> = ({
         <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 px-3 shrink-0">
           {renderMobilePlayerCard(mobileLeftSide)}
 
-          <div className="mobile-hud-center flex flex-col items-center justify-center min-w-[88px] text-center">
-            <div
-              className="mobile-hud-score flex items-baseline justify-center gap-1.5 font-mono-tabular font-bold leading-none tracking-[0.04em] text-white"
-              data-testid="mobile-match-score"
-            >
-              <span>{scores.white}</span>
-              <span className="text-white/55 text-[0.8em]">:</span>
-              <span>{scores.black}</span>
-              {targetScore > 1 && (
+          <div
+            className={`mobile-hud-center flex flex-col items-center justify-center min-w-[88px] text-center ${
+              targetScore <= 1 ? 'self-center !pt-0' : ''
+            }`}
+          >
+            {targetScore > 1 && (
+              <div
+                className="mobile-hud-score flex items-baseline justify-center gap-1.5 font-mono-tabular font-bold leading-none tracking-[0.04em] text-white"
+                data-testid="mobile-match-score"
+              >
+                <span>{scores.white}</span>
+                <span className="text-white/55 text-[0.8em]">:</span>
+                <span>{scores.black}</span>
                 <span className="text-[11px] font-normal text-white/45 ml-0.5">
                   /{targetScore}
                 </span>
-              )}
-            </div>
+              </div>
+            )}
 
-            <div className="mobile-hud-meta mt-1.5 text-[11px] font-medium text-white/65 leading-tight whitespace-nowrap">
+            <div
+              className={`mobile-hud-meta font-medium text-white/65 leading-tight whitespace-nowrap ${
+                targetScore > 1 ? 'mt-1.5 text-[11px]' : 'text-[12px]'
+              }`}
+              data-testid="mobile-hud-meta"
+            >
               {mode === 'short' ? t('lobbyFilterShort') : t('lobbyFilterLong')}
               <span className="mx-1 text-white/35">•</span>
               <span className="font-mono-tabular">{centerTimerSummary}</span>

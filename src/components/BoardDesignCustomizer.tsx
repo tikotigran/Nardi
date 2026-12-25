@@ -550,6 +550,25 @@ export const BoardDesignCustomizer = forwardRef<
     );
   };
 
+  const updateSharedAvatarSize = (
+    key: 'desktopAvatarSizePx' | 'mobileAvatarSizePx',
+    value: number
+  ) => {
+    hasLocalEditsRef.current = true;
+    setSaveError(null);
+    setSaveNotice(null);
+    setDraftProfiles((prev) => ({
+      desktop: sanitizeBoardThemeConfig({
+        ...prev.desktop,
+        [key]: value,
+      }),
+      mobile: sanitizeBoardThemeConfig({
+        ...prev.mobile,
+        [key]: value,
+      }),
+    }));
+  };
+
   const updateColorField = (key: ColorThemeKey, value: string) => {
     hasLocalEditsRef.current = true;
     setSaveError(null);
@@ -1475,6 +1494,76 @@ export const BoardDesignCustomizer = forwardRef<
                 </div>
               );
             })}
+
+            <div className="pt-3 mt-1 border-t border-[var(--color-border-subtle)] space-y-3">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-accent)]">
+                Размер аватаров игроков
+              </div>
+              {(
+                [
+                  {
+                    key: 'desktopAvatarSizePx' as const,
+                    label: 'Размер аватара (ПК / широкий экран)',
+                    hint: 'Применяется на экранах от 1024 px (40–100 px)',
+                  },
+                  {
+                    key: 'mobileAvatarSizePx' as const,
+                    label: 'Размер аватара (Мобильный / Telegram Mini App)',
+                    hint: 'Применяется на узких экранах и в Telegram Mini App (32–72 px)',
+                  },
+                ] as const
+              ).map((item) => {
+                const bounds = BOARD_THEME_BOUNDS[item.key];
+                const value = draftProfiles.desktop[item.key] ?? bounds.defaultVal;
+                return (
+                  <div key={item.key} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <label
+                        htmlFor={`slider-${item.key}`}
+                        className="font-medium text-[var(--color-text-secondary)]"
+                      >
+                        {item.label}
+                      </label>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <input
+                          type="number"
+                          min={bounds.min}
+                          max={bounds.max}
+                          step={1}
+                          value={value}
+                          onChange={(e) => {
+                            const next = Number(e.target.value);
+                            if (Number.isFinite(next)) {
+                              updateSharedAvatarSize(item.key, next);
+                            }
+                          }}
+                          aria-label={item.label}
+                          data-testid={`design-input-${item.key}`}
+                          className="w-14 px-1.5 py-0.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] text-right font-mono-tabular text-xs font-bold text-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+                        />
+                        <span className="font-mono-tabular text-[11px] text-[var(--color-text-muted)]">
+                          px
+                        </span>
+                      </div>
+                    </div>
+                    <input
+                      id={`slider-${item.key}`}
+                      type="range"
+                      min={bounds.min}
+                      max={bounds.max}
+                      step={1}
+                      value={value}
+                      onChange={(e) =>
+                        updateSharedAvatarSize(item.key, Number(e.target.value))
+                      }
+                      data-testid={`design-slider-${item.key}`}
+                      className="admin-range w-full cursor-pointer"
+                    />
+                    <p className="text-[11px] text-[var(--color-text-dim)]">{item.hint}</p>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           {/* Card 3: Checker Style & Dice Style (3 options each with live previews) */}

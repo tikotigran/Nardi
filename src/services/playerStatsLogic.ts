@@ -409,3 +409,60 @@ export function buildMatchRatingReceiptKey(
     ? `${cleanCode}_s${safeSeries}_${safeRound}`
     : `${cleanCode}_${safeRound}`;
 }
+
+export interface RatingEligibilityRoomInput {
+  opponent?: string | null;
+  mode?: string | null;
+  status?: string | null;
+  roomCode?: string | null;
+  guestUid?: string | null;
+  lastRoundResult?: unknown;
+  isBotMatch?: boolean | null;
+  players?: {
+    white?: { isBot?: boolean | null } | null;
+    black?: { isBot?: boolean | null } | null;
+  } | null;
+}
+
+/**
+ * Returns true for any match played against a bot (AI) or marked with bot mode.
+ * Bot matches must never write rating/stats to Firestore or display Firestore
+ * permission-denied banners on the match summary screen.
+ */
+export function isBotMatchRoom(room: RatingEligibilityRoomInput | null | undefined): boolean {
+  if (!room) return false;
+  if (room.isBotMatch === true) return true;
+  if (room.opponent === 'ai') return true;
+  if (room.mode === 'bot') return true;
+  if (room.players?.white?.isBot === true || room.players?.black?.isBot === true) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Returns true strictly when a finished online match against a real opponent
+ * (both 1-round matches and multi-round series up to 5) must record rating
+ * and statistics in Firestore.
+ */
+export function shouldRecordOnlineMatchInFirestore(
+  room: RatingEligibilityRoomInput | null | undefined
+): boolean {
+  if (!room) return false;
+  if (isBotMatchRoom(room)) return false;
+  if (room.opponent !== 'online') return false;
+  if (room.status !== 'match_over') return false;
+  if (!room.lastRoundResult) return false;
+  const cleanCode = typeof room.roomCode === 'string' ? room.roomCode.trim() : '';
+  const cleanGuestUid = typeof room.guestUid === 'string' ? room.guestUid.trim() : '';
+  if (!cleanCode || !cleanGuestUid) return false;
+  return true;
+}
+
+export function formatRatingSyncErrorMessage(isPermissionDenied: boolean): string {
+  if (isPermissionDenied) {
+    return 'Нет прав Firestore для записи рейтинга и статистики (permission-denied). Опубликуйте обновлённые firestore.rules в Firebase Console (Админ-панель → Магазин → «Скопировать firestore.rules»).';
+  }
+  return 'Ошибка сохранения рейтинга и статистики матча в Firestore. Нажмите «Повторить» или проверьте соединение.';
+}
+

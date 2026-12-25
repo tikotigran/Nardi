@@ -8,6 +8,7 @@ import {
   calculateMatchSettlement,
   formatCoins,
 } from '../services/walletLogic';
+import { isBotMatchRoom } from '../services/playerStatsLogic';
 import { AvatarDisplay } from './AvatarDisplay';
 
 export interface MatchRatingFeedback {
@@ -28,6 +29,7 @@ interface GameOverModalProps {
   syncError?: string | null;
   syncBusy?: boolean;
   onRetrySync?: () => void;
+  onRetryRating?: () => void;
   rematchSecondsLeft?: number | null;
   rematchBusy?: boolean;
   onRematchYes?: () => void;
@@ -43,6 +45,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   syncError = null,
   syncBusy = false,
   onRetrySync,
+  onRetryRating,
   rematchSecondsLeft = null,
   rematchBusy = false,
   onRematchYes,
@@ -64,8 +67,10 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   }
 
   const isMatchOver = status === 'match_over';
+  const isBotMatch = isBotMatchRoom(room);
+  const isRealOnlineMatch = !isBotMatch && room.opponent === 'online';
   const stake = room.stake ?? 0;
-  const isPaidMatch = room.opponent === 'online' && stake > 0;
+  const isPaidMatch = isRealOnlineMatch && stake > 0;
   const pot = room.pot ?? stake * 2;
   const rakePercent = PLATFORM_FEE_ENABLED
     ? room.rakePercent ?? DEFAULT_RAKE_PERCENT
@@ -286,7 +291,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           </div>
         )}
 
-        {!isAbandoned && isMatchOver && room.opponent === 'online' && ratingFeedback && (
+        {!isAbandoned && isMatchOver && isRealOnlineMatch && ratingFeedback && (
           <div
             className={`mt-3.5 rounded-xl border px-3.5 py-2.5 text-xs ${
               ratingFeedback.status === 'error'
@@ -330,12 +335,30 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               </div>
             )}
             {ratingFeedback.status === 'error' && (
-              <div className="leading-snug">{ratingFeedback.message}</div>
+              <div
+                className="flex flex-wrap items-center justify-between gap-2"
+                role="alert"
+              >
+                <div className="flex-1 min-w-[160px] leading-snug">
+                  {ratingFeedback.message}
+                </div>
+                {onRetryRating && (
+                  <button
+                    type="button"
+                    data-testid="gameover-retry-rating-btn"
+                    onClick={onRetryRating}
+                    className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#d4af37]/50 bg-[#1a332a] hover:bg-[#234539] text-[#f5e7b5] font-semibold text-xs transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Повторить</span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}
 
-        {!isAbandoned && isMatchOver && room.opponent === 'ai' && (
+        {!isAbandoned && isMatchOver && isBotMatch && (
           <div className="mt-3 text-center text-[11px] text-[var(--color-text-dim)]">
             Матч против бота не влияет на рейтинг ELO и статистику.
           </div>
@@ -384,7 +407,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           </div>
         )}
 
-        {syncError && (
+        {isRealOnlineMatch && syncError && (
           <div
             role="alert"
             data-testid="gameover-sync-error"
