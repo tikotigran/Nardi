@@ -193,8 +193,8 @@ function buildPointSvgPath(params: {
     allowFullHeightRange = false,
   } = params;
   const cx = W / 2;
-  const halfBase = Math.min(W / 2 - 0.85, Math.max(checkerRadius + 1.25, W * 0.43));
-  const baseEdgeY = isTop ? 0.85 : H - 0.85;
+  const halfBase = W / 2;
+  const baseEdgeY = isTop ? 0 : H;
   const hRatio = allowFullHeightRange
     ? Math.max(0.05, Math.min(1, triangleHeightPercent / 100))
     : Math.max(0.65, Math.min(0.9, triangleHeightPercent / 100));
@@ -367,7 +367,7 @@ const PointTriangleSvg: React.FC<PointTriangleSvgProps> = React.memo(
         data-point-slot-color={pointSlotColor}
         data-point-slot-height={pointSlotHeight}
         style={{ opacity: isVisible ? 1 : 0 }}
-        className="pointer-events-none absolute inset-0 h-full w-full"
+        className="pointer-events-none absolute inset-0 h-full w-full overflow-hidden"
         aria-hidden="true"
       >
         <path d={pointPathD} fill={`url(#${fillId})`} />
@@ -1903,10 +1903,10 @@ const BackgammonBoardComponent: React.FC<BackgammonBoardProps> = ({
   const showRightGroove = Boolean(
     grooveEnabled && grooveHeight > 0 && (explicitBorderGroove !== undefined || !useCustomRightHalf)
   );
-  const fieldBorderColor =
-    explicitBorderGroove !== undefined && !grooveEnabled
-      ? 'transparent'
-      : adjustHexColor(grooveColor, -8);
+  const innerFieldRadiusPx = Math.max(
+    0,
+    resolvedTheme.boardBorderRadiusPx - resolvedTheme.frameWidthPx - 1
+  );
 
   const isForcedMobile = layoutMode === 'mobile';
   const isForcedDesktop = layoutMode === 'desktop';
@@ -2113,7 +2113,7 @@ const BackgammonBoardComponent: React.FC<BackgammonBoardProps> = ({
             <div
               style={{
                 ...fieldHeightStyle,
-                borderColor: fieldBorderColor,
+                borderRadius: `${innerFieldRadiusPx}px`,
               }}
               data-board-skin={skinAssets?.boardId ?? 'board_default'}
               data-board-skin-image={
@@ -2125,7 +2125,7 @@ const BackgammonBoardComponent: React.FC<BackgammonBoardProps> = ({
                   ? 'fallback'
                   : 'preset'
               }
-              className={`relative ${fieldHeightClass} rounded-lg wood-field border-2 shadow-inner overflow-hidden grid ${fieldBarColsClass}`}
+              className={`relative ${fieldHeightClass} w-full wood-field border-0 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.16),inset_0_2px_8px_rgba(0,0,0,0.34)] overflow-hidden grid ${fieldBarColsClass}`}
             >
               {useCustomBoardImage && boardImageUrl && (
                 <>
@@ -2241,11 +2241,15 @@ const BackgammonBoardComponent: React.FC<BackgammonBoardProps> = ({
                   heightPx={grooveHeight}
                   color={grooveColor}
                 />
+                {!useBakedPointsArt && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 top-1/2 z-[1] h-px bg-[#b99c70]/45"
+                  />
+                )}
                 <div
                   ref={quadrantTopLeftRef}
-                  className={`relative z-[1] grid grid-cols-6 h-full min-h-0 ${
-                    useBakedPointsArt ? '' : 'border-b border-[#b99c70]/45'
-                  }`}
+                  className="relative z-[1] grid grid-cols-6 h-full min-h-0"
                   data-testid="quadrant-top-left"
                 >
                   {boardLayout.topLeft.map((p) => renderPoint(p, true))}
@@ -2301,10 +2305,14 @@ const BackgammonBoardComponent: React.FC<BackgammonBoardProps> = ({
                   heightPx={grooveHeight}
                   color={grooveColor}
                 />
+                {!useBakedPointsArt && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 top-1/2 z-[1] h-px bg-[#b99c70]/45"
+                  />
+                )}
                 <div
-                  className={`relative z-[1] grid grid-cols-6 h-full min-h-0 ${
-                    useBakedPointsArt ? '' : 'border-b border-[#b99c70]/45'
-                  }`}
+                  className="relative z-[1] grid grid-cols-6 h-full min-h-0"
                   data-testid="quadrant-top-right"
                 >
                   {boardLayout.topRight.map((p) => renderPoint(p, true))}
