@@ -65,6 +65,7 @@ import {
   stopActiveDiceSound,
   unlockAudioNow,
 } from '../audio/soundEffects';
+import { AvatarDisplay } from './AvatarDisplay';
 import { BackgammonBoard } from './BackgammonBoard';
 import { CheckerPiece } from './CheckerPiece';
 import { DieFace } from './DiceTray';
@@ -684,12 +685,31 @@ export const BoardDesignCustomizer = forwardRef<
     [draftTheme, activeDevice]
   );
 
+  const previewDesktopAvatarPx =
+    draftProfiles.desktop.desktopAvatarSizePx ??
+    BOARD_THEME_BOUNDS.desktopAvatarSizePx.defaultVal;
+  const previewMobileAvatarPx =
+    draftProfiles.mobile.mobileAvatarSizePx ??
+    BOARD_THEME_BOUNDS.mobileAvatarSizePx.defaultVal;
+
   const previewEnvCssVars = useMemo<Record<string, string>>(
     () => ({
       ...deriveAppThemeCssVars(draftTheme),
       ...previewLayoutMetrics.cssVars,
+      '--avatar-size-desktop': `${previewDesktopAvatarPx}px`,
+      '--avatar-size-mobile': `${previewMobileAvatarPx}px`,
+      '--avatar-size':
+        activeDevice === 'mobile'
+          ? `${previewMobileAvatarPx}px`
+          : `${previewDesktopAvatarPx}px`,
     }),
-    [draftTheme, previewLayoutMetrics]
+    [
+      activeDevice,
+      draftTheme,
+      previewDesktopAvatarPx,
+      previewLayoutMetrics,
+      previewMobileAvatarPx,
+    ]
   );
 
   const handleDiceSoundUrlChange = (rawUrl: string) => {
@@ -2173,16 +2193,27 @@ export const BoardDesignCustomizer = forwardRef<
 
                 {/* Inner viewport is 390×844 CSS px (max-w-[394px] accounts for border-2) */}
                 <div
-                  style={previewEnvCssVars as React.CSSProperties}
-                  className="wood-table-bg w-full max-w-[394px] aspect-[390/844] mx-auto rounded-[28px] border-2 border-[var(--color-accent-border)]/60 p-1 pb-4 shadow-[0_18px_40px_rgba(0,0,0,0.5)] flex flex-col justify-between gap-1 overflow-hidden touch-none"
+                  style={
+                    {
+                      ...previewEnvCssVars,
+                      '--avatar-size': `${previewMobileAvatarPx}px`,
+                    } as React.CSSProperties
+                  }
+                  className="wood-table-bg w-full max-w-[394px] aspect-[390/844] mx-auto rounded-[28px] border-2 border-[var(--color-accent-border)]/60 p-1 pb-4 shadow-[0_18px_40px_rgba(0,0,0,0.5)] flex flex-col justify-start gap-1 overflow-hidden touch-none"
                   data-testid="design-live-preview-wrapper"
                   data-preview-device="mobile"
                 >
-                  {/* Mock mobile minimalist top HUD matching GameSidebar 1-to-1 */}
-                  <div className="shrink-0 flex flex-col gap-2 pt-1">
-                    <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 px-3">
+                  {/* Mock mobile minimalist top HUD matching GameSidebar 1-to-1, centered vertically between top edge and board */}
+                  <div
+                    className="my-auto w-full shrink-0 flex flex-col justify-center items-center gap-2 py-1"
+                    data-testid="preview-mobile-top-hud"
+                  >
+                    <div className="w-full grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 px-3">
                       <div className="flex flex-col items-center gap-1.5 pt-0.5">
-                        <div className="relative w-[80px] h-[80px] flex items-center justify-center shrink-0">
+                        <div
+                          className="mobile-avatar-ring relative flex items-center justify-center shrink-0"
+                          data-testid="preview-mobile-avatar-ring-player"
+                        >
                           <svg
                             viewBox="0 0 80 80"
                             className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
@@ -2209,7 +2240,14 @@ export const BoardDesignCustomizer = forwardRef<
                               style={{ filter: 'drop-shadow(0 0 5px rgba(242,211,127,0.65))' }}
                             />
                           </svg>
-                          <div className="w-[66px] h-[66px] rounded-full bg-[#0d1915]" />
+                          <div className="mobile-avatar-inner relative rounded-full bg-[#0d1915] overflow-hidden flex items-center justify-center">
+                            <AvatarDisplay
+                              avatar={{ type: 'preset', id: 'crown' }}
+                              name="Вы"
+                              size="fill"
+                              className="rounded-full border-0"
+                            />
+                          </div>
                           <span className="absolute -top-0.5 -right-2 font-mono-tabular text-[11px] font-bold leading-none px-1.5 py-[3px] rounded-full border border-[#dfc078]/70 bg-[#2a2416]/95 text-[#f8e7be]">
                             38s
                           </span>
@@ -2220,7 +2258,7 @@ export const BoardDesignCustomizer = forwardRef<
                         </div>
                       </div>
 
-                      <div className="flex flex-col items-center justify-center pt-3 min-w-[92px] text-center">
+                      <div className="flex flex-col items-center justify-center pt-2 min-w-[92px] text-center">
                         <div className="font-mono-tabular text-[26px] font-bold leading-none tracking-[0.04em] text-white">
                           0 : 0
                         </div>
@@ -2236,7 +2274,10 @@ export const BoardDesignCustomizer = forwardRef<
                       </div>
 
                       <div className="flex flex-col items-center gap-1.5 pt-0.5">
-                        <div className="relative w-[80px] h-[80px] flex items-center justify-center shrink-0">
+                        <div
+                          className="mobile-avatar-ring relative flex items-center justify-center shrink-0"
+                          data-testid="preview-mobile-avatar-ring-bot"
+                        >
                           <svg
                             viewBox="0 0 80 80"
                             className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
@@ -2259,7 +2300,14 @@ export const BoardDesignCustomizer = forwardRef<
                               strokeWidth="3.8"
                             />
                           </svg>
-                          <div className="w-[66px] h-[66px] rounded-full bg-[#0d1915]" />
+                          <div className="mobile-avatar-inner relative rounded-full bg-[#0d1915] overflow-hidden flex items-center justify-center">
+                            <AvatarDisplay
+                              avatar={{ type: 'preset', id: 'owl' }}
+                              name="Нард-Бот"
+                              size="fill"
+                              className="rounded-full border-0"
+                            />
+                          </div>
                           <span className="absolute -top-0.5 -right-2 font-mono-tabular text-[11px] font-bold leading-none px-1.5 py-[3px] rounded-full border border-white/15 bg-[#101c19]/92 text-white/75">
                             60s
                           </span>
@@ -2271,7 +2319,7 @@ export const BoardDesignCustomizer = forwardRef<
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 px-3.5">
+                    <div className="w-full flex items-center justify-between gap-2 px-3.5">
                       <div className="flex items-center gap-2.5">
                         <span className="w-10 h-[36px] rounded-lg border border-white/[0.12] bg-[#14231f]/75 flex items-center justify-center text-[#e7c374]">
                           <Volume2 className="w-[17px] h-[17px]" aria-hidden="true" />
@@ -2291,8 +2339,11 @@ export const BoardDesignCustomizer = forwardRef<
                     </div>
                   </div>
 
-                  {/* Real BackgammonBoard in the exact same flex-1 min-h-0 justify-center slot as App.tsx */}
-                  <div className="relative flex-1 min-w-0 min-h-0 flex flex-col justify-center items-center">
+                  {/* Real BackgammonBoard positioned with balanced auto bottom margin matching live screen */}
+                  <div
+                    className="relative flex-none mb-auto w-full min-w-0 min-h-0 flex flex-col justify-center items-center"
+                    data-testid="preview-mobile-board-slot"
+                  >
                     <BackgammonBoard
                       state={previewState}
                       viewerSide={previewSide}
@@ -2330,8 +2381,13 @@ export const BoardDesignCustomizer = forwardRef<
               </div>
             ) : (
               <div
-                style={previewEnvCssVars as React.CSSProperties}
-                className="wood-table-bg flex flex-col gap-2 overflow-hidden transition-all duration-200 w-full rounded-xl border border-[var(--color-border-subtle)]/80 p-2 sm:p-3"
+                style={
+                  {
+                    ...previewEnvCssVars,
+                    '--avatar-size': `${previewDesktopAvatarPx}px`,
+                  } as React.CSSProperties
+                }
+                className="wood-table-bg flex flex-col gap-2 overflow-hidden w-full rounded-xl border border-[var(--color-border-subtle)]/80 p-2 sm:p-3"
                 data-testid="design-live-preview-wrapper"
                 data-preview-device="desktop"
               >
@@ -2341,8 +2397,63 @@ export const BoardDesignCustomizer = forwardRef<
                     <span>Пропорции ПК (широкий экран)</span>
                   </span>
                   <span className="font-mono-tabular text-[var(--color-accent)]">
-                    Бар {draftTheme.barWidthPx}px
+                    Бар {draftTheme.barWidthPx}px · Аватар {previewDesktopAvatarPx}px
                   </span>
+                </div>
+
+                {/* Live Desktop Avatar Size Preview matching GameSidebar */}
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2.5 px-3 py-2 rounded-xl border border-[var(--color-border-subtle)]"
+                  style={{ backgroundColor: draftTheme.panelBgColor }}
+                  data-testid="preview-desktop-avatar-strip"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      style={{
+                        width: 'var(--avatar-size, 48px)',
+                        height: 'var(--avatar-size, 48px)',
+                      }}
+                      className="relative shrink-0 flex items-center justify-center"
+                      data-testid="preview-desktop-avatar-player"
+                    >
+                      <AvatarDisplay
+                        avatar={{ type: 'preset', id: 'crown' }}
+                        name="Вы"
+                        size="fill"
+                        activeRing
+                        className="rounded-xl"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[var(--color-text)] truncate">Вы</div>
+                      <div className="text-[10px] font-mono-tabular text-[var(--color-accent)]">
+                        {previewDesktopAvatarPx}×{previewDesktopAvatarPx} px
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="min-w-0 text-right">
+                      <div className="text-xs font-bold text-[var(--color-text)] truncate">Нард-Бот</div>
+                      <div className="text-[10px] font-mono-tabular text-[var(--color-text-dim)]">
+                        0 : 0
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        width: 'var(--avatar-size, 48px)',
+                        height: 'var(--avatar-size, 48px)',
+                      }}
+                      className="relative shrink-0 flex items-center justify-center"
+                      data-testid="preview-desktop-avatar-bot"
+                    >
+                      <AvatarDisplay
+                        avatar={{ type: 'preset', id: 'owl' }}
+                        name="Нард-Бот"
+                        size="fill"
+                        className="rounded-xl"
+                      />
+                    </div>
+                  </div>
                 </div>
 
                 <BackgammonBoard

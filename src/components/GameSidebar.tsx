@@ -418,9 +418,9 @@ const GameSidebarComponent: React.FC<GameSidebarProps> = ({
                       <AvatarDisplay
                         avatar={player.avatar}
                         name={player.name}
-                        size="md"
+                        size="fill"
                         activeRing={isTurn}
-                        className="!w-full !h-full opacity-25 scale-[0.98]"
+                        className="rounded-xl opacity-25 scale-[0.98]"
                       />
                       {stickerUrl ? (
                         <img
@@ -448,9 +448,9 @@ const GameSidebarComponent: React.FC<GameSidebarProps> = ({
                     <AvatarDisplay
                       avatar={player.avatar}
                       name={player.name}
-                      size="md"
+                      size="fill"
                       activeRing={isTurn}
-                      className="!w-full !h-full"
+                      className="rounded-xl"
                     />
                   </div>
                 );
@@ -559,7 +559,7 @@ const GameSidebarComponent: React.FC<GameSidebarProps> = ({
           data-testid="mobile-waiting-opponent-slot"
           aria-live="polite"
         >
-          <div className="relative w-[80px] h-[80px] rounded-full border border-dashed border-[var(--color-accent)]/50 bg-emerald-950/25 flex items-center justify-center">
+          <div className="mobile-avatar-ring relative rounded-full border border-dashed border-[var(--color-accent)]/50 bg-emerald-950/25 flex items-center justify-center shrink-0">
             <span
               className="absolute inset-0 rounded-full border border-[var(--color-accent)]/25 animate-waiting-ring pointer-events-none"
               aria-hidden="true"
@@ -701,8 +701,8 @@ const GameSidebarComponent: React.FC<GameSidebarProps> = ({
               <AvatarDisplay
                 avatar={player.avatar}
                 name={player.name}
-                size="lg"
-                className={`!w-full !h-full !rounded-full !border-0 transition-opacity ${
+                size="fill"
+                className={`rounded-full border-0 transition-opacity ${
                   activeEmoji ? 'opacity-20' : 'opacity-100'
                 }`}
               />
@@ -944,11 +944,11 @@ const GameSidebarComponent: React.FC<GameSidebarProps> = ({
 
       {/* Mobile / Telegram Mini App Minimalist Top Avatar Row + Quick Action Bar */}
       <div
-        className="mobile-top-hud lg:hidden flex flex-col shrink-0"
+        className="mobile-top-hud lg:hidden flex flex-col justify-center items-center w-full shrink-0"
         data-testid="mobile-top-hud"
       >
         {/* Row 1: Borderless Avatars + Center Score / Mode & Time / Pot */}
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 px-3 shrink-0">
+        <div className="w-full grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 px-3 shrink-0">
           {renderMobilePlayerCard(mobileLeftSide)}
 
           <div
@@ -1001,7 +1001,7 @@ const GameSidebarComponent: React.FC<GameSidebarProps> = ({
         </div>
 
         {/* Row 2: Thin Action Row (Mute + Auto-roll left, Undo + White Flag icon right) */}
-        <div className="flex items-center justify-between gap-2 px-3.5 shrink-0">
+        <div className="w-full flex items-center justify-between gap-2 px-3.5 shrink-0">
           <div className="flex items-center gap-2.5">
             <button
               type="button"

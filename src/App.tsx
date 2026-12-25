@@ -5638,7 +5638,7 @@ export default function App() {
           />
 
           {/* Right Main Zone: Adaptive Board + Status Row + Compact Action Bar */}
-          <div className="relative flex-1 min-w-0 min-h-0 flex flex-col justify-between items-center gap-1 md:gap-2">
+          <div className="contents lg:relative lg:flex-1 lg:min-w-0 lg:min-h-0 lg:flex lg:flex-col lg:justify-between lg:items-center lg:gap-2">
             {roundNotice && (
               <div
                 data-testid="round-surrendered-notice"
@@ -5677,7 +5677,7 @@ export default function App() {
                 </div>
               </div>
             )}
-            <div className="flex-1 min-h-0 min-w-0 w-full flex items-center justify-center">
+            <div className="mobile-board-slot min-w-0">
               <BackgammonBoard
                 state={gameState}
                 viewerSide={room.localSide ?? 'white'}

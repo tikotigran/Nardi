@@ -103,6 +103,27 @@
 .mobile-top-hud {
   gap: 0.5rem;
   padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  margin-top: auto;
+  margin-bottom: auto;
+}
+
+.mobile-board-slot {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 100%;
+  width: 100%;
+  margin-bottom: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (min-width: 1024px) {
+  .mobile-board-slot {
+    flex: 1 1 0%;
+    margin-bottom: 0;
+  }
 }
 
 .mobile-avatar-ring {

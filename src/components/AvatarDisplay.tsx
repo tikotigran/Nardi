@@ -4,7 +4,7 @@ import { PlayerAvatar, PresetAvatarId } from '../game/types';
 interface AvatarDisplayProps {
   avatar: PlayerAvatar;
   name?: string;
-  size?: 'sm' | 'md' | 'lg' | 'xl';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | 'fill';
   activeRing?: boolean;
   className?: string;
 }
@@ -14,6 +14,7 @@ const SIZE_CLASSES: Record<NonNullable<AvatarDisplayProps['size']>, string> = {
   md: 'w-11 h-11 rounded-xl',
   lg: 'w-14 h-14 rounded-xl',
   xl: 'w-16 h-16 rounded-2xl',
+  fill: 'w-full h-full',
 };
 
 const PRESET_PALETTES: Record<

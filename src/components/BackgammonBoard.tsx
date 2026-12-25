@@ -997,7 +997,36 @@ const BackgammonBoardComponent: React.FC<BackgammonBoardProps> = ({
       const parent = boardRootRef.current?.parentElement;
       if (!parent) return;
       const w = parent.clientWidth;
-      const h = parent.clientHeight;
+      let h = parent.clientHeight;
+      if (layoutMode === 'mobile') {
+        const mainEl = parent.closest('main');
+        if (mainEl) {
+          const mainStyle = getComputedStyle(mainEl);
+          const padY =
+            (parseFloat(mainStyle.paddingTop) || 0) +
+            (parseFloat(mainStyle.paddingBottom) || 0);
+          let otherH = 0;
+          const collectHeight = (container: Element) => {
+            for (const child of Array.from(container.children)) {
+              if (child === parent || child.classList.contains('hidden')) continue;
+              const cs = getComputedStyle(child);
+              if (cs.position === 'absolute' || cs.position === 'fixed' || cs.display === 'none') {
+                continue;
+              }
+              if (cs.display === 'contents') {
+                collectHeight(child);
+                continue;
+              }
+              otherH += (child as HTMLElement).getBoundingClientRect().height;
+            }
+          };
+          collectHeight(mainEl);
+          const availInMain = Math.floor(mainEl.clientHeight - padY - otherH - 8);
+          if (availInMain > 0) {
+            h = availInMain;
+          }
+        }
+      }
       if (w > 0 && h > 0) {
         setContainerBounds((prev) =>
           prev && Math.abs(prev.width - w) < 1 && Math.abs(prev.height - h) < 1
@@ -1018,6 +1047,10 @@ const BackgammonBoardComponent: React.FC<BackgammonBoardProps> = ({
       if (boardRootRef.current) ro.observe(boardRootRef.current);
       if (boardRootRef.current?.parentElement) {
         ro.observe(boardRootRef.current.parentElement);
+      }
+      if (layoutMode === 'mobile') {
+        const mainEl = boardRootRef.current?.parentElement?.closest('main');
+        if (mainEl) ro.observe(mainEl);
       }
       if (quadrantTopLeftRef.current) ro.observe(quadrantTopLeftRef.current);
       return () => ro.disconnect();
@@ -1990,7 +2023,7 @@ const BackgammonBoardComponent: React.FC<BackgammonBoardProps> = ({
   const rootFlexClass =
     previewMode && isForcedDesktop
       ? ''
-      : liveFit && !isForcedMobile
+      : isForcedMobile || liveFit
         ? 'flex-none min-h-0 max-h-full justify-center'
         : 'flex-1 min-h-0 max-h-full justify-center';
   const frameFlexClass = useMobileUnifiedSizing
